@@ -146,6 +146,7 @@ impl Writer {
             signal_median: None,
             shape: Vec::new(),
             lock_template_kept: false,
+            rate_guessed: false,
         };
         Writer {
             dir: w.take.join(DIR),

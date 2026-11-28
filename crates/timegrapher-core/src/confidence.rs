@@ -295,8 +295,11 @@ pub(crate) fn lag_one(values: &[f64]) -> Option<f64> {
 /// runs between gaps), read as one: each stretch less its own
 /// least-squares line, the products of neighbours within each stretch
 /// and the squares summed over all of them, each sum over its count of
-/// terms, as [`crate::steadiness::acf`] takes a lag. Stretches of fewer
-/// than three values are passed over.
+/// terms: the mean product of neighbours over the mean square. (The
+/// Steadiness autocorrelation, [`crate::steadiness::acf`], takes each lag
+/// over its own pairs' squares instead, #2370; this AR(1) estimate keeps
+/// its form, Norm on #2586.) Stretches of fewer than three values are
+/// passed over.
 #[cfg(test)]
 pub(crate) fn pooled_lag_one<'a>(stretches: impl IntoIterator<Item = &'a [f64]>) -> Option<f64> {
     pooled_lag_one_levels(&own_levels(stretches))
@@ -473,8 +476,9 @@ fn line_lag_one_bias(r: f64, n: f64) -> f64 {
 /// to `max_lag` once a least-squares polynomial with `params` terms
 /// (1, t, t², …) has been taken out of the readings present on a uniform
 /// grid (`present[i]`): each lag read as products of readings `k` apart,
-/// both present, over their count, over the mean square, as
-/// [`crate::steadiness`] reads its autocorrelation. Under noise of
+/// both present, over their count, over the mean square (the mean-product
+/// form [`pooled_lag_one`] reads, not the Steadiness autocorrelation's
+/// own-pairs form, #2370). Under noise of
 /// variance σ² the residuals' covariance is σ²(I − H), H the fit's hat
 /// matrix, so the mean square is about σ²(n − p)/n and a pair's product
 /// −σ²H_ij: the lag's correlation is −n/(n − p) times the mean H_ij over
@@ -1914,11 +1918,15 @@ mod tests {
         let wave =
             |k: usize| -> Vec<f64> { (0..200).map(|i| ((i + k) as f64 * 0.3).sin()).collect() };
         let (a, b) = (wave(0), wave(7));
-        // One stretch: the same as acf at lag one of the values less their line.
+        // One stretch: the mean product of neighbours over the mean
+        // square, of the values less their line and mean.
         let mut x = a.clone();
         crate::dsp::detrend_line(&mut x);
-        let acf = crate::steadiness::acf(&x, 1)[1];
-        assert!((pooled_lag_one([a.as_slice()]).unwrap() - acf).abs() < 1e-12);
+        let m = x.iter().sum::<f64>() / x.len() as f64;
+        x.iter_mut().for_each(|v| *v -= m);
+        let own = (x.windows(2).map(|w| w[0] * w[1]).sum::<f64>() / (x.len() - 1) as f64)
+            / (x.iter().map(|v| v * v).sum::<f64>() / x.len() as f64);
+        assert!((pooled_lag_one([a.as_slice()]).unwrap() - own).abs() < 1e-12);
         // A step in level and slope between two stretches is not memory:
         // the second raised by 50 and tilted reads as the two alone do.
         let raised: Vec<f64> = b
