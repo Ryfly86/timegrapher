@@ -279,7 +279,14 @@ cmd_uninstall() {
     (cd "$dir" && sudo -u "$USER_NAME" ./config.sh remove --token "$token" || true)
   done
   systemctl daemon-reload
-  userdel -r "$USER_NAME" 2>/dev/null || true
+  # A home that is a disk of its own (the workstation's tg-ci SSD) stays:
+  # deleting the home with the account would empty the whole disk.
+  if mountpoint -q "$HOME_DIR"; then
+    userdel "$USER_NAME" 2>/dev/null || true
+    say "kept $HOME_DIR: it is a mounted disk, not removed"
+  else
+    userdel -r "$USER_NAME" 2>/dev/null || true
+  fi
   rm -f "$CONF" /usr/local/bin/tg-runner
   rm -rf "$(dirname "$HOOK")"
   say "removed"

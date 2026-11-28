@@ -74,6 +74,14 @@ class Hook(unittest.TestCase):
         self.assertIn("* 3 / 4 / n / 1048576 ))", INSTALL)
         self.assertIn('[ "$mem" -le 24 ] || mem=24', INSTALL)
 
+    def test_uninstall_keeps_a_runner_home_that_is_its_own_disk(self):
+        body = INSTALL.split("cmd_uninstall() {", 1)[1].split("\n}\n", 1)[0]
+        keep, wipe = body.split('if mountpoint -q "$HOME_DIR"; then', 1)[1].split("else", 1)
+        self.assertIn('userdel "$USER_NAME"', keep)
+        self.assertNotIn("-r", keep)
+        self.assertIn('userdel -r "$USER_NAME"', wipe)
+        self.assertEqual(body.count("userdel -r"), 1)
+
     def test_install_needs_a_token_only_for_a_runner_not_yet_registered(self):
         body = INSTALL.split("cmd_install() {", 1)[1].split("\n}\n", 1)[0]
         self.assertIn('if [ -z "$token" ] || [ "$token" = - ]; then', body)
