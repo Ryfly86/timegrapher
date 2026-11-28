@@ -1918,11 +1918,15 @@ mod tests {
         let wave =
             |k: usize| -> Vec<f64> { (0..200).map(|i| ((i + k) as f64 * 0.3).sin()).collect() };
         let (a, b) = (wave(0), wave(7));
-        // One stretch: the same as acf at lag one of the values less their line.
+        // One stretch: the mean product of neighbours over the mean
+        // square, of the values less their line and mean.
         let mut x = a.clone();
         crate::dsp::detrend_line(&mut x);
-        let acf = crate::steadiness::acf(&x, 1)[1];
-        assert!((pooled_lag_one([a.as_slice()]).unwrap() - acf).abs() < 1e-12);
+        let m = x.iter().sum::<f64>() / x.len() as f64;
+        x.iter_mut().for_each(|v| *v -= m);
+        let own = (x.windows(2).map(|w| w[0] * w[1]).sum::<f64>() / (x.len() - 1) as f64)
+            / (x.iter().map(|v| v * v).sum::<f64>() / x.len() as f64);
+        assert!((pooled_lag_one([a.as_slice()]).unwrap() - own).abs() < 1e-12);
         // A step in level and slope between two stretches is not memory:
         // the second raised by 50 and tilted reads as the two alone do.
         let raised: Vec<f64> = b
