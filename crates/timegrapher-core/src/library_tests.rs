@@ -2364,3 +2364,66 @@ fn a_watch_rate_outside_the_range_is_set_aside() {
     assert_eq!(w.bph, None);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A take being recorded now (its lock held, [`crate::recorder::in_use`])
+/// is not renamed, moved, deleted or replaced: each is refused with
+/// nothing changed, and goes ahead once the recording is finished (#2553).
+#[test]
+fn a_take_being_recorded_is_not_renamed_moved_deleted_or_replaced() {
+    use crate::recorder::{Recorder, SessionInfo};
+    let root = scratch("take-recording");
+    let mut lib = Library::create(&root).unwrap();
+    let a = lib.add(&Watch::new("Pepsi")).unwrap();
+    lib.add(&Watch::new("Daytona")).unwrap();
+    let b_id = lib.find("Daytona").unwrap().watch.id.clone();
+    let info = SessionInfo {
+        watch: "Pepsi".into(),
+        position: "DU".into(),
+        lift_deg: 52.0,
+        bph: None,
+        device: "test".into(),
+        sample_rate: 8000,
+        bits: 16,
+        software: "test".into(),
+        calibre: String::new(),
+        escapement: None,
+    };
+    let r = Recorder::start(&a.join(TAKES), info).unwrap();
+    let t = r.dir().to_path_buf();
+    lib.scan();
+    assert!(crate::recorder::in_use(&t) && lib.watch_of(&t).is_some());
+    let files = |d: &Path| {
+        let mut f: Vec<_> = fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        f.sort();
+        f
+    };
+    let before = files(&t);
+    let refused = |e: String| assert!(e.contains("is being recorded now"), "{e}");
+    refused(lib.rename_take(&t, "Other").unwrap_err());
+    refused(lib.move_take(&t, &b_id).unwrap_err());
+    refused(lib.delete_take(&t).unwrap_err());
+    let kept = crate::analysis_take::kept_beside(&t);
+    fs::create_dir_all(kept.join(crate::analysis_take::DIR)).unwrap();
+    fs::write(
+        kept.join(crate::analysis_take::DIR)
+            .join(crate::analysis_take::HEADER),
+        "{}",
+    )
+    .unwrap();
+    fs::write(kept.join("session.toml"), "audio = false\n").unwrap();
+    refused(lib.replace_take(&t, &kept).unwrap_err());
+    assert!(!crate::analysis_take::is_analysis_only(&t));
+    assert_eq!(files(&t), before);
+    assert!(lib.find("Daytona").unwrap().takes.is_empty());
+    let _ = fs::remove_dir_all(&kept);
+
+    // Finished, it is a take like any other.
+    let t = r.finish(None).unwrap();
+    assert!(!crate::recorder::in_use(&t));
+    let moved = lib.move_take(&t, &b_id).unwrap();
+    assert!(!t.exists() && moved.is_dir());
+    let _ = fs::remove_dir_all(&root);
+}

@@ -2328,12 +2328,8 @@ impl TimegrapherApp {
                 Err(TryRecvError::Empty) => break,
                 event => event,
             };
-            if matches!(event, Ok(Event::Audio(_))) {
-                taken += 1;
-                // Heard as it arrives, though core's gap rule may hold it a
-                // while.
-                self.bench.recording.audio_at = Some(Instant::now());
-            }
+            let audio = matches!(event, Ok(Event::Audio(_)));
+            taken += usize::from(audio);
             let (came, end, fail) = self.input_event(event, is_file);
             ended |= end;
             if fail.is_some() {
@@ -2342,6 +2338,12 @@ impl TimegrapherApp {
             if let Err(e) = came.into_iter().try_for_each(|l| self.take_live(l)) {
                 failure = Some(e);
                 break;
+            }
+            if audio {
+                // Heard, though core's gap rule may hold it a while. Stamped
+                // once taken in: the seconds the app spends saving and
+                // reading a block are never the input's quiet (#2137).
+                self.bench.recording.audio_at = Some(Instant::now());
             }
             if ended {
                 break;
@@ -2432,6 +2434,7 @@ impl TimegrapherApp {
                         breaks,
                         unlisted,
                         profiles,
+                        unkept: _,
                     } = o;
                     self.put_take_clock(clock, clock_source);
                     self.put_take_breaks(Some(breaks), unlisted);
@@ -2673,6 +2676,9 @@ pub(super) struct Opened {
     pub(super) breaks: Vec<timegrapher_core::breaks::Break>,
     pub(super) unlisted: Option<timegrapher_core::breaks::Unlisted>,
     profiles: Option<Vec<analysis_take::StretchProfiles>>,
+    /// The beats as the sound gave them, when it was still being written:
+    /// the Stop read's, for its saved copy to keep (#2167).
+    pub(super) unkept: Option<timegrapher_core::beat_cache::Unkept>,
 }
 
 /// What an opened take's engine and first readings rest on: taken from
@@ -2916,6 +2922,7 @@ pub(super) fn open_in_background(
                         breaks: o.breaks,
                         unlisted: o.unlisted,
                         profiles: o.profiles,
+                        unkept: o.unkept,
                     })
                 }));
             }
