@@ -321,14 +321,8 @@ fn record(o: &Options) -> Result<(Options, Report, serde_json::Value), String> {
     Ok((o, rep, settings))
 }
 
-/// Say that the calibre's beat rate was set aside, when no other rate is
-/// set, so the take is read on Auto (Norm on #2321).
-fn say_calibre_set_aside(calibre: Option<&take::Calibre>, bph: Option<u32>) {
-    if let Some(note) = calibre_set_aside_note(calibre, bph) {
-        eprintln!("{note}");
-    }
-}
-
+/// The note that the calibre's beat rate was set aside, when no other
+/// rate is set, so the take is read on Auto (Norm on #2321).
 fn calibre_set_aside_note(calibre: Option<&take::Calibre>, bph: Option<u32>) -> Option<String> {
     use timegrapher_core::set_rate;
     let why = set_rate::set_aside_why(calibre).filter(|_| bph.is_none())?;
@@ -427,6 +421,13 @@ fn record_in(
 }
 
 fn settings(o: &Options) -> Result<Settings, String> {
+    let (m, user) = session_file(o)?;
+    settings_with(o, m, &user)
+}
+
+/// The session folder's session file, if it has one, and the user's
+/// calibres when a calibre is named.
+fn session_file(o: &Options) -> Result<(Option<Manifest>, UserCalibres), String> {
     let file = o.dir().join(MANIFEST);
     let m: Option<Manifest> = if file.is_file() {
         let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -451,14 +452,31 @@ fn settings(o: &Options) -> Result<Settings, String> {
     } else {
         UserCalibres::default()
     };
-    settings_with(o, m, &user)
+    Ok((m, user))
 }
 
+/// The settings [`resolved`] gives, saying first when the calibre's beat
+/// rate is set aside.
 fn settings_with(
     o: &Options,
     m: Option<Manifest>,
     user: &UserCalibres,
 ) -> Result<Settings, String> {
+    let (set, note) = resolved(o, m, user)?;
+    if let Some(note) = note {
+        eprintln!("{note}");
+    }
+    Ok(set)
+}
+
+/// The settings a take recorded with `o` into a folder with session file
+/// `m` gets, or why they can't join it, and the note saying the
+/// calibre's beat rate is set aside, if it is.
+fn resolved(
+    o: &Options,
+    m: Option<Manifest>,
+    user: &UserCalibres,
+) -> Result<(Settings, Option<String>), String> {
     let file = o.dir().join(MANIFEST);
     let named = o
         .calibre
@@ -480,8 +498,8 @@ fn settings_with(
     // The lift every reader reads (#2226).
     let lift = take::lift_setting(o.lift, m.as_ref(), table);
     let Some(m) = m else {
-        say_calibre_set_aside(table, bph);
-        return Ok(Settings {
+        let note = calibre_set_aside_note(table, bph);
+        let set = Settings {
             watch: o.watch.clone(),
             calibre,
             bph,
@@ -490,7 +508,8 @@ fn settings_with(
             lift_known: lift.known,
             lift_from: lift.from,
             settle_s: None,
-        });
+        };
+        return Ok((set, note));
     };
     // A session's takes must agree on how they are measured.
     let differs = |what: &str, given: String, there: String| {
@@ -527,8 +546,8 @@ fn settings_with(
             file.display()
         ));
     }
-    say_calibre_set_aside(table, m.bph.or(bph));
-    Ok(Settings {
+    let note = calibre_set_aside_note(table, m.bph.or(bph));
+    let set = Settings {
         watch: m.watch.or(o.watch.clone()),
         calibre: m.calibre.or(calibre),
         bph: m.bph.or(bph),
@@ -537,7 +556,8 @@ fn settings_with(
         lift_known: lift.known,
         lift_from: lift.from,
         settle_s: m.settle_s,
-    })
+    };
+    Ok((set, note))
 }
 
 /// Record into a new take folder under the session folder.
@@ -1210,6 +1230,43 @@ fn session_lock(dir: &Path) -> Result<fs::File, String> {
         .map_err(|e| format!("{}: {e}", p.display()))
 }
 
+/// Whether a take recorded with `set` still joins the session file as it
+/// is now, read under [`session_lock`]: the settings were chosen before
+/// the take was recorded, and another `record` into the same folder can
+/// have written the file since (#2407). It joins when the file, read as
+/// it is now, would give the take the beat rate and lift it was recorded
+/// with.
+fn still_joins(o: &Options, set: &Settings) -> Result<(), String> {
+    let (m, user) = session_file(o)?;
+    let Some(m) = m else {
+        return Ok(());
+    };
+    let file = o.dir().join(MANIFEST);
+    let bph = |b: Option<u32>| b.map_or("no bph".to_string(), |b| format!("bph {b}"));
+    if m.bph.is_some_and(|b| set.bph != Some(b)) {
+        return Err(format!(
+            "{} now says {}, and this take was recorded with {}",
+            file.display(),
+            bph(m.bph),
+            bph(set.bph)
+        ));
+    }
+    let (now, _) = resolved(o, Some(m), &user)?;
+    let lift = timegrapher_core::measure::lift_words;
+    if now.bph != set.bph || (now.lift - set.lift).abs() > 1e-9 || now.lift_known != set.lift_known
+    {
+        return Err(format!(
+            "{} now gives {}, {}, and this take was recorded with {}, {}",
+            file.display(),
+            bph(now.bph),
+            lift(now.lift, now.lift_known),
+            bph(set.bph),
+            lift(set.lift, set.lift_known)
+        ));
+    }
+    Ok(())
+}
+
 /// List the take in the session folder's session file, writing the file
 /// first when there is none. The entry is appended, so the rest of the
 /// file, comments included, is left as it was. The file is read under
@@ -1226,6 +1283,14 @@ fn add_to_session(
 ) -> Result<PathBuf, String> {
     let file = o.dir().join(MANIFEST);
     let lock = session_lock(o.dir())?;
+    still_joins(o, set).map_err(|why| {
+        format!(
+            "another record added a take to {} while this one recorded, so this take is not \
+             added to it: {why}. The take is kept on its own at {}",
+            file.display(),
+            take.display()
+        )
+    })?;
     let before = match fs::read_to_string(&file) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => format!(
