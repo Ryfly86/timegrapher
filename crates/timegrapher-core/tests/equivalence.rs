@@ -1489,6 +1489,41 @@ fn settle_judges_the_open_chunk_as_a_saved_read_does() {
 /// README says "No watch: the stand's noise only".
 const EMPTY_STAND_TAKE: &str = "ym42_DU_65h_excerpt_emptystand";
 
+/// A 5 s cut of an empty stand gives no beat rate, live, stopped or
+/// opened (Norm on #2548): a rate guessed from the stand's noise, which
+/// listening never locks on to, is no rate heard, though under 10 s no
+/// verdict is given yet. Its peaks stay numbered for the readings.
+///
+/// Runs where `TIMEGRAPHER_CORPUS` is set.
+#[test]
+fn a_short_cut_of_an_empty_stand_reads_no_beat_rate() {
+    let Some(path) = corpus_takes(&[EMPTY_STAND_TAKE]).pop() else {
+        return;
+    };
+    let mut audio = load(&path).unwrap();
+    audio.samples.truncate(5 * audio.sample_rate as usize);
+    let fs = audio.sample_rate;
+    let mut live = LiveAnalyzer::new(fs, LiveConfig::default());
+    for (k, b) in audio.samples.chunks(fs as usize / 10).enumerate() {
+        live.push(b);
+        assert_eq!(live.bph(), None, "live at block {k}");
+    }
+    live.settle();
+    let log =
+        timegrapher_core::stream::analyze_samples(&audio.samples, fs, &StreamConfig::default());
+    assert!(log.rate_guessed, "the log's rate {} is a guess", log.bph);
+    let opened = LiveAnalyzer::from_log(log, LiveConfig::default());
+    for (how, a) in [("stopped", &live), ("opened", &opened)] {
+        assert_eq!(a.bph(), None, "{how}");
+        for t in 1..=5 {
+            for average_s in timegrapher_core::live::AVERAGES {
+                let r = a.reading_at(t as f64, average_s);
+                assert_eq!(r.bph, None, "{how}, {average_s} s at {t} s");
+            }
+        }
+    }
+}
+
 /// An empty stand is no watch on every path a take is read on (#1965): as
 /// a whole, live as its sound comes in, and opened, where the engine is
 /// built from its beat log. Opened, one 10 s reading at 390 s scattered
