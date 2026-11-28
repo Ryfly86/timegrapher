@@ -183,14 +183,19 @@ cmd_install() {
   tarball="$(runner_tarball)"
   for i in $(seq 1 "$n"); do
     dir="$HOME_DIR/runner-$i"
-    if [ -f "$dir/.runner" ]; then say "runner $i is already registered; leaving it"; continue; fi
-    install -d -o "$USER_NAME" -g "$USER_NAME" "$dir" "$HOME_DIR/cache/$i"
-    sudo -u "$USER_NAME" tar -xzf "$tarball" -C "$dir"
-    if [ "$i" = 1 ]; then "$dir/bin/installdependencies.sh"; fi
-    (cd "$dir" && sudo -u "$USER_NAME" ./config.sh --unattended --replace \
-      --url "https://github.com/$REPO" --token "$token" \
-      --name "$LABEL-$i" --labels "$LABEL" --work _work)
-    (cd "$dir" && ./svc.sh install "$USER_NAME")
+    # A runner already registered keeps its registration; its service
+    # settings below are written again, so re-running install updates them.
+    if [ -f "$dir/.runner" ]; then
+      say "runner $i is already registered; updating its service settings"
+    else
+      install -d -o "$USER_NAME" -g "$USER_NAME" "$dir" "$HOME_DIR/cache/$i"
+      sudo -u "$USER_NAME" tar -xzf "$tarball" -C "$dir"
+      if [ "$i" = 1 ]; then "$dir/bin/installdependencies.sh"; fi
+      (cd "$dir" && sudo -u "$USER_NAME" ./config.sh --unattended --replace \
+        --url "https://github.com/$REPO" --token "$token" \
+        --name "$LABEL-$i" --labels "$LABEL" --work _work)
+      (cd "$dir" && ./svc.sh install "$USER_NAME")
+    fi
     # Each runner has its own Rust toolchains (RUSTUP_HOME, CARGO_HOME): one
     # shared ~/.rustup was updated by three jobs at once when Rust 1.100.1
     # came out and broke for all of them (28 Nov).
