@@ -5,6 +5,7 @@ input.library string
 left null
 photos array
 schema string
+settings_changed null
 software object
 software.arch string
 software.build_date string
