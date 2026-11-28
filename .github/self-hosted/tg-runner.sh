@@ -160,6 +160,9 @@ cmd_install() {
 
   say "== account $USER_NAME (no sudo, home only its own)"
   id "$USER_NAME" >/dev/null 2>&1 || useradd --create-home --home-dir "$HOME_DIR" --shell /bin/bash "$USER_NAME"
+  # The home may be a drive of its own mounted there first, owned by root.
+  mkdir -p "$HOME_DIR"
+  chown "$USER_NAME:" "$HOME_DIR"
   chmod 700 "$HOME_DIR"
   if [ -d /home/peter ] && [ $(( 8#$(stat -c %a /home/peter) & 8#007 )) -ne 0 ]; then
     say "note: /home/peter is readable by other accounts; the runner services are kept out of it anyway (InaccessiblePaths)"
@@ -169,7 +172,7 @@ cmd_install() {
   install -d -o root -g root -m 755 "$(dirname "$HOOK")"
   install -o root -g root -m 755 "$(dirname "$0")/job-started.sh" "$HOOK"
 
-  local free; free="$(df --output=avail -BG "$(dirname "$HOME_DIR")" | tail -1 | tr -dc '0-9')"
+  local free; free="$(df --output=avail -BG "$HOME_DIR" | tail -1 | tr -dc '0-9')"
   say "== disk: ${free} GB free on the disk that holds $HOME_DIR"
   say "   up to about 70 GB per runner (60 GB build folder, 7 GB audio); a job starts only with ${floor} GB free (100 GB plus 40 GB per runner)"
   if [ "$free" -lt "$floor" ]; then
