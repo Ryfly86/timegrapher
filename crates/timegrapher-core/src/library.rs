@@ -1736,13 +1736,23 @@ impl Library {
     }
 
     /// `take`'s watch (Unsorted for one there), where this copy of the app
-    /// may change the library.
-    fn take_in_library(&self, take: &Path) -> Result<&WatchEntry, String> {
+    /// may change the library and nothing is recording into the take now
+    /// ([`crate::recorder::in_use`]): every rename, move, delete and
+    /// replace of a take asks this first (#2553).
+    pub fn take_in_library(&self, take: &Path) -> Result<&WatchEntry, String> {
         self.writable()?;
-        self.watch_of(take)
+        let entry = self
+            .watch_of(take)
             .or_else(|| self.is_unsorted(take).then_some(&self.unsorted))
             .filter(|_| take.is_dir())
-            .ok_or_else(|| format!("{} is not a take of these watches", take.display()))
+            .ok_or_else(|| format!("{} is not a take of these watches", take.display()))?;
+        if crate::recorder::in_use(take) {
+            return Err(format!(
+                "{} is being recorded now; stop its recording first",
+                take.display()
+            ));
+        }
+        Ok(entry)
     }
 
     /// Rename a take's folder to `name` (cleaned for every system, as a
