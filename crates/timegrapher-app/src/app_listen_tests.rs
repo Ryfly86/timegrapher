@@ -1825,3 +1825,22 @@ fn the_tick_and_tock_are_unclear_once_the_sound_is_over() {
         }
     }
 }
+
+/// The Beat Error card takes the sound over from the cards' own rule: a
+/// stopped take at its newest moment says "Tick and Tock Unclear"; with
+/// the strip moved back, a later moment may still tell the sides apart,
+/// so it waits for them (Hugh 5 on #2162; Vernon 111's mutants).
+#[test]
+fn the_beat_error_card_knows_when_the_sound_is_over() {
+    use timegrapher_core::measure::Wait;
+    let mut app = super::tests::synthetic(30.0, 5.0);
+    let mut r = app.reading().expect("a reading");
+    r.beat_error_unlock_ms = None;
+    r.beat_error_ms = None;
+    let words = |w: Wait| Some((w.title(), w.text()));
+    let over = app.beat_error_words(None, Some(&r));
+    assert_eq!(over, words(Wait::TickAndTockUnclear), "stopped, at its end");
+    app.bench.panes_view.strip_end = Some(15.0);
+    let back = app.beat_error_words(None, Some(&r));
+    assert_eq!(back, words(Wait::TickAndTock), "the strip moved back");
+}

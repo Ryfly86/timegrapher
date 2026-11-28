@@ -591,6 +591,18 @@ impl TimegrapherApp {
             })
     }
 
+    /// What the Beat Error card says in its figure's place for reading
+    /// `r` ([`beat_error_card_wait`]), with the sound over as the cards
+    /// show it ([`Self::sound_over`]): "Tick and Tock Unclear" once it is,
+    /// "Waiting for Tick and Tock" while it isn't (Hugh 5 on #2162).
+    pub(super) fn beat_error_words(
+        &self,
+        unheard: Option<&(String, String)>,
+        r: Option<&LiveReading>,
+    ) -> Option<(String, String)> {
+        beat_error_card_wait(unheard, r, self.sound_over())
+    }
+
     /// Whether the cards show the end of a sound that is over: stopped, or
     /// an opened recording, at its newest moment. Earlier in it, the strip
     /// moved back, its first 10 s are still "Listening" (#2053).
@@ -1229,7 +1241,7 @@ impl TimegrapherApp {
             from = format!("{words}\n\n{from}");
         }
         let be = r.and_then(beat_error_figure);
-        let wait = beat_error_card_wait(c.unheard.as_ref(), r, self.sound_over());
+        let wait = self.beat_error_words(c.unheard.as_ref(), r);
         let (fig, spark, place) = sparkline::lay(rows.inner, rows.figure, rows.controls);
         let spark = trend_chip(ui, spark, caption, &be_facts, c.short);
         let colour = theme::pal(ui).trace_beat_error;
