@@ -12,8 +12,10 @@
 #       service under the account `tgrunner`, which has no sudo and cannot
 #       see /home/peter. Installs the build packages, and this script as
 #       /usr/local/bin/tg-runner.
-#       Run it again (same TOKEN step) to update an installed machine's
-#       service settings: `tg-runner pause` first, `tg-runner resume` after.
+#       Run it again to update an installed machine's service settings:
+#       `tg-runner pause`, then `sudo bash tg-runner.sh install - COUNT`
+#       (no token needed once every runner is registered), then
+#       `tg-runner resume`.
 #   tg-runner pause          Stop now (before recording a take). Jobs on the
 #                            runners are cut off and their runs started again
 #                            on GitHub's runners.
@@ -149,8 +151,13 @@ runner_tarball() {
 cmd_install() {
   [ "$(id -u)" = 0 ] || die "install runs as root: sudo bash $0 install TOKEN [COUNT]"
   local token="${1:-}" n="${2:-4}" tarball dir
-  [ -n "$token" ] || die "give the registration token from Settings > Actions > Runners > New self-hosted runner"
   case "$n" in ''|*[!0-9]*) die "COUNT must be a number";; esac
+  if [ -z "$token" ] || [ "$token" = - ]; then
+    for i in $(seq 1 "$n"); do
+      [ -f "$HOME_DIR/runner-$i/.runner" ] || die "give the registration token from Settings > Actions > Runners > New self-hosted runner"
+    done
+    token=""
+  fi
   local threads=$(( $(nproc) / n )); [ "$threads" -ge 1 ] || threads=1
   # A job checks free disk only when it starts, so the floor leaves room
   # for every runner to build from cold at once (about 40 GB each).
@@ -182,7 +189,10 @@ cmd_install() {
   fi
 
   say "== runner"
-  tarball="$(runner_tarball)"
+  tarball=""
+  for i in $(seq 1 "$n"); do
+    [ -f "$HOME_DIR/runner-$i/.runner" ] || { tarball="$(runner_tarball)"; break; }
+  done
   for i in $(seq 1 "$n"); do
     dir="$HOME_DIR/runner-$i"
     # A runner already registered keeps its registration; its service
@@ -198,6 +208,12 @@ cmd_install() {
         --name "$LABEL-$i" --labels "$LABEL" --work _work)
       (cd "$dir" && ./svc.sh install "$USER_NAME")
     fi
+    # CPUQuota is the runner's share of the cores, and Rust's
+    # available_parallelism reads it, so cargo test and the code's own
+    # thread pools (cores::on_every_core) start that many threads, not 20.
+    # A test past MemoryMax then fails alone (OOMPolicy=continue) instead
+    # of stopping the runner, and a stopped runner starts again (28 Nov,
+    # job 141119174809: 20 corpus readers in 16 GB stopped tg-linux-3).
     # Each runner has its own Rust toolchains (RUSTUP_HOME, CARGO_HOME): one
     # shared ~/.rustup was updated by three jobs at once when Rust 1.100.1
     # came out and broke for all of them (28 Nov).
@@ -220,13 +236,17 @@ Environment=TG_MIN_FREE_GB=$floor
 Nice=10
 CPUWeight=20
 IOWeight=20
-MemoryMax=16G
+MemoryMax=24G
+CPUQuota=${threads}00%
+OOMPolicy=continue
+Restart=on-failure
+RestartSec=10
 InaccessiblePaths=-/home/peter -/media -/mnt -/run/media
 PrivateTmp=yes
 NoNewPrivileges=yes
 EOF
   done
-  rm -f "$tarball"
+  [ -z "$tarball" ] || rm -f "$tarball"
   printf 'COUNT=%s\n' "$n" > "$CONF"
   install -m 755 "$0" /usr/local/bin/tg-runner
   systemctl daemon-reload
