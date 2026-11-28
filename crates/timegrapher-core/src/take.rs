@@ -6,11 +6,12 @@
 //! reads the same wherever it is opened.
 
 use crate::analysis_take;
+use crate::beat_cache::{sound_log, Unkept};
 use crate::breaks::{self, Break};
 use crate::clean::Cuts;
 use crate::clock::{self, ClockFit};
 use crate::session::{self, Manifest, Measurement, RecordingEntry};
-use crate::stream::{self, BeatLog, StreamConfig};
+use crate::stream::{BeatLog, StreamConfig};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -934,6 +935,8 @@ pub struct OpenedEntry {
     pub peak: Option<f32>,
     /// The beat rate set it was read at: none on Auto ([`crate::set_rate::as_recorded`]).
     pub bph_set: Option<u32>,
+    /// The beats held of a recording still being written ([`Unkept`]).
+    pub unkept: Option<Unkept>,
 }
 
 impl OpenedEntry {
@@ -1101,7 +1104,7 @@ pub fn open_entry(
     let kept = kept_take(&path, m, e)?;
     let files = match &kept {
         Some(_) => Vec::new(),
-        None => sound_files(std::slice::from_ref(&path))?,
+        None => entry_sound(base, e)?,
     };
     // A take kept as its analysis alone: every part of the take was in
     // it, so its session.json lists its breaks for the whole take's sound.
@@ -1119,6 +1122,15 @@ pub fn open_entry(
         masked: &e.masked,
     };
     open_sound(sound, m, s, usb, correction, progress)
+}
+
+/// The sound files [`open_entry`] reads of entry `e` of the take at `base`.
+pub fn entry_sound(base: &Path, e: &RecordingEntry) -> Result<Vec<PathBuf>, String> {
+    let path = base.join(&e.file);
+    if crate::checkpoint::is_kept(&path) {
+        return Ok(Vec::new());
+    }
+    sound_files(&[path])
 }
 
 /// Open the sound `files` as one recording with no session file, as
@@ -1185,7 +1197,7 @@ fn open_sound(
         masked,
     } = sound;
     let paths: Vec<&Path> = files.iter().map(|f| f.as_path()).collect();
-    let (mut log, peak) = entry_log(kept.as_ref(), &paths, &s.stream, name, progress)?;
+    let (mut log, peak, unkept) = entry_log(kept.as_ref(), &paths, &s.stream, name, progress)?;
     let clock_text = match &clock_path {
         Some(f) => Some(fs::read_to_string(f).map_err(|err| format!("{}: {err}", f.display()))?),
         None => None,
@@ -1224,6 +1236,7 @@ fn open_sound(
         masked: Vec::new(),
         peak,
         bph_set: s.stream.analysis.bph,
+        unkept,
     };
     Ok(with_masks(opened, masked))
 }
@@ -1277,14 +1290,14 @@ fn kept_take(
 
 /// The entry's beats: read from the take `kept` as its analysis alone,
 /// or found in its sound `paths`, telling `progress` how far through;
-/// with the loudest sample's size in the sound read.
+/// with the loudest sample's size in the sound read, and the beats held.
 fn entry_log(
     kept: Option<&analysis_take::Stored>,
     paths: &[&Path],
     cfg: &StreamConfig,
     file: &str,
     progress: impl FnMut(f64, f64),
-) -> Result<(BeatLog, Option<f32>), String> {
+) -> Result<(BeatLog, Option<f32>, Option<Unkept>), String> {
     match kept {
         Some(k) => Ok((
             kept_at_lift(
@@ -1292,6 +1305,7 @@ fn entry_log(
                 cfg.analysis.amplitude.lift_deg,
                 cfg.analysis.amplitude.escapement,
             ),
+            None,
             None,
         )),
         None => sound_log(
@@ -1301,7 +1315,7 @@ fn entry_log(
             file,
             progress,
         )
-        .map(|(log, peak)| (log, Some(peak))),
+        .map(|(log, peak, unkept)| (log, Some(peak), unkept)),
     }
 }
 
@@ -1322,36 +1336,7 @@ pub fn sound_beats(paths: &[&Path], cfg: &StreamConfig) -> Result<BeatLog, Strin
         &name,
         |_, _| {},
     )
-    .map(|(log, _)| log)
-}
-
-/// The beats found in the sound `paths`, as [`entry_log`] finds them:
-/// from the copy kept in `cache` when it has one that matches
-/// ([`crate::beat_cache`]), else from the sound, then kept there.
-fn sound_log(
-    cache: Option<&Path>,
-    paths: &[&Path],
-    cfg: &StreamConfig,
-    file: &str,
-    mut progress: impl FnMut(f64, f64),
-) -> Result<(BeatLog, f32), String> {
-    let mut total_s = 0.0;
-    for p in paths {
-        let i = crate::audio::info(p).map_err(|err| format!("{}: {err}", p.display()))?;
-        total_s += i.frames.unwrap_or(0) as f64 / i.sample_rate as f64;
-    }
-    if let Some(got) = cache.and_then(|d| crate::beat_cache::read(d, paths, cfg)) {
-        progress(total_s, total_s);
-        return Ok(got);
-    }
-    let (log, peak) =
-        stream::analyze_files_peak(paths, cfg, |done_s| progress(done_s, total_s.max(done_s)))
-            .map_err(|err| format!("{file}: {err}"))?;
-    if let Some(d) = cache {
-        // A copy that can't be kept only costs the next open its time.
-        let _ = crate::beat_cache::write(d, paths, cfg, &log, peak);
-    }
-    Ok((log, peak))
+    .map(|(log, ..)| log)
 }
 
 /// A take's clock, read as [`read_clock`] reads it.
@@ -1529,6 +1514,7 @@ pub fn measure_opened(
         masked,
         peak: _,
         bph_set,
+        unkept: _,
     } = opened;
     let Window {
         start_s,

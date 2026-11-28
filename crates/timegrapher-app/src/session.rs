@@ -972,10 +972,7 @@ impl Session {
 
     /// Where the sound was last saved.
     pub fn saved_to(&self) -> Option<&Path> {
-        self.events.iter().rev().find_map(|e| match e {
-            Event::Saved { to, .. } => Some(to.as_path()),
-            _ => None,
-        })
+        self.saved_copy().map(|(_, to)| to)
     }
 
     /// A take saved to was moved from `from` to `to`: Save Again follows.
@@ -989,15 +986,17 @@ impl Session {
         }
     }
 
+    /// The copy saved last: how many seconds of the sound it holds, and
+    /// where it is now.
+    pub fn saved_copy(&self) -> Option<(f64, &Path)> {
+        self.events.iter().rev().find_map(|e| match e {
+            Event::Saved { through_s, to } => Some((*through_s, to.as_path())),
+            _ => None,
+        })
+    }
+
     fn saved_through_s(&self) -> f64 {
-        self.events
-            .iter()
-            .rev()
-            .find_map(|e| match e {
-                Event::Saved { through_s, .. } => Some(*through_s),
-                _ => None,
-            })
-            .unwrap_or(0.0)
+        self.saved_copy().map_or(0.0, |(s, _)| s)
     }
 
     /// A position note is append-only even if the user moves back before any
