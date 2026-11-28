@@ -720,3 +720,55 @@ fn an_early_stop_reads_under_ten_seconds_heard_and_no_fault() {
         let _ = std::fs::remove_dir_all(&base);
     }
 }
+
+/// A take stopped then saved leaves the beats its Stop read found in the
+/// beat cache, keyed to the saved copy's files as File > Open reads them,
+/// so opening the copy straight after reads no sound again: the same
+/// beats to the bit as the copy's own sound gives (#2167). Nothing is
+/// kept before it is saved, and once per place it is saved to.
+#[test]
+fn a_stopped_take_saved_leaves_its_beats_for_its_open() {
+    use timegrapher_core::beat_cache;
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("tg-stop-read-kept-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 40.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let mut app = stopped_listened(&base, &audio, |_| {});
+    let cache = base.join("cache");
+    let copies = || std::fs::read_dir(&cache).map_or(0, |d| d.count());
+    app.keep_stop_read_in(&cache);
+    assert_eq!(copies(), 0, "kept before it was saved");
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let saved = app.session.saved_to().expect("saved").to_path_buf();
+    app.keep_stop_read_in(&cache);
+    assert_eq!(copies(), 1, "the saved copy's beats");
+    app.keep_stop_read_in(&cache);
+    assert_eq!(copies(), 1, "kept again in the same place");
+    // Opened as File > Open opens it: its settings, its files.
+    let mut opened = TimegrapherApp::with_devices(Vec::new(), None);
+    opened.open_recording(&saved, false);
+    let t = std::time::Instant::now();
+    while opened.bench.recording.batch.is_some() {
+        opened.poll();
+        assert!(t.elapsed().as_secs() < 120, "still opening");
+    }
+    let manifest = read_manifest(&saved).unwrap();
+    let (at, m) = take_entry(&saved, manifest.as_ref()).unwrap();
+    let read_with = timegrapher_core::set_rate::as_recorded(&at, &opened.entry_settings(&m)).stream;
+    let files = timegrapher_core::take_context::TakeContext::sound_read(&at, &m).unwrap();
+    let paths: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
+    let kept = beat_cache::read(&cache, &paths, &read_with);
+    // The copy's own sound, read (this app keeps no copies).
+    let own = timegrapher_core::take::sound_beats(&paths, &read_with).unwrap();
+    let _ = std::fs::remove_dir_all(&base);
+    let (log, _) = kept.expect("the saved copy's open finds its beats");
+    assert!(!log.beats.is_empty());
+    assert_eq!(beat_cache::encode(&log, 0.0), beat_cache::encode(&own, 0.0));
+}

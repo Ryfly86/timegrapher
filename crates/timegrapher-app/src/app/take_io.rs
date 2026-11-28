@@ -2432,6 +2432,7 @@ impl TimegrapherApp {
                         breaks,
                         unlisted,
                         profiles,
+                        unkept: _,
                     } = o;
                     self.put_take_clock(clock, clock_source);
                     self.put_take_breaks(Some(breaks), unlisted);
@@ -2673,6 +2674,9 @@ pub(super) struct Opened {
     pub(super) breaks: Vec<timegrapher_core::breaks::Break>,
     pub(super) unlisted: Option<timegrapher_core::breaks::Unlisted>,
     profiles: Option<Vec<analysis_take::StretchProfiles>>,
+    /// The beats as the sound gave them, when it was still being written:
+    /// the Stop read's, for its saved copy to keep (#2167).
+    pub(super) unkept: Option<timegrapher_core::beat_cache::Unkept>,
 }
 
 /// What an opened take's engine and first readings rest on: taken from
@@ -2916,6 +2920,7 @@ pub(super) fn open_in_background(
                         breaks: o.breaks,
                         unlisted: o.unlisted,
                         profiles: o.profiles,
+                        unkept: o.unkept,
                     })
                 }));
             }
