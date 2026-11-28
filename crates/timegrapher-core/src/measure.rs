@@ -1362,8 +1362,10 @@ fn lift_unknown_long(lift_deg: Option<f64>) -> String {
             "The lift angle {l}° is assumed, not one set for the calibre. Every amplitude \
              is worked out from it."
         ),
-        None => "The lift angle is the default, not one set for the calibre. Every \
-                 amplitude is worked out from it."
+        // No figure to compare: true for the default and an assumed
+        // session-file lift alike (#2476).
+        None => "The lift angle is assumed, not one set for the calibre. Every amplitude \
+                 is worked out from it."
             .to_string(),
     }
 }
@@ -2503,8 +2505,8 @@ mod tests {
         (
             Caveat::LiftUnknown,
             "lift angle 52°, the default",
-            "The lift angle is the default, not one set for the calibre. Every amplitude \
-             is worked out from it.",
+            "The lift angle is assumed, not one set for the calibre. Every amplitude is \
+             worked out from it.",
         ),
         (
             Caveat::ClockUnknown,
@@ -2775,6 +2777,11 @@ mod tests {
              is worked out from it."
         );
         assert!(!long.contains("default"));
+        assert_eq!(
+            Caveat::LiftUnknown.long(None).unwrap(),
+            "The lift angle is assumed, not one set for the calibre. Every amplitude is \
+             worked out from it."
+        );
         assert_eq!(
             Caveat::LiftUnknown.long(Some(52.0)).unwrap(),
             "The lift angle is the default 52°, not one set for the calibre. Every \
