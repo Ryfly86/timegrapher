@@ -1797,7 +1797,7 @@ impl TimegrapherApp {
         let hint = if self.lift_known() {
             "The lift angle: type it, or pick one with ⏷.".to_string()
         } else {
-            lift_hint(&self.bench.take.calibre)
+            lift_hint(&self.bench.take.calibre, self.bench.take.lift_deg)
         };
         resp.on_hover_text(format!("{hint}{tail}"));
         if changed {
@@ -2086,11 +2086,21 @@ impl TimegrapherApp {
     }
 }
 
-/// The Lift card's hover while the lift is the default, assumed: with no
-/// calibre, or with one the table gives no lift for (Hugh on #1913).
-pub(super) fn lift_hint(calibre: &str) -> String {
+/// The Lift card's hover while the lift `lift_deg` is assumed. The
+/// default: with no calibre, or with one the table gives no lift for
+/// (Hugh on #1913). Any other assumed lift, such as an opened take's
+/// `lift = 36` with `lift_known = false`, in core's words for it (#2569).
+pub(super) fn lift_hint(calibre: &str, lift_deg: f64) -> String {
     let d = DEFAULT_LIFT_DEG;
-    if calibre.is_empty() {
+    if lift_deg != d {
+        let assumed = Caveat::LiftUnknown.long(Some(lift_deg)).unwrap_or_default();
+        let ask = if calibre.is_empty() {
+            "Type the calibre's lift angle, pick one, or pick the calibre above it."
+        } else {
+            "Type its lift angle, or pick one."
+        };
+        format!("{assumed} {ask}")
+    } else if calibre.is_empty() {
         format!(
             "No calibre or lift angle is set, so every amplitude is worked out from the default \
              {d:.0}°. Type the calibre's lift angle, pick one, or pick the calibre above it."
