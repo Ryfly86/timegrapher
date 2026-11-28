@@ -547,3 +547,55 @@ fn move_take_says_what_it_could_not_write_and_refuses_on_a_bad_calibre_file() {
     );
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A take being recorded now (`timegrapher record` into a watch's takes,
+/// or another copy of the app) is not moved, kept as its analysis or
+/// deleted: each is refused before anything is read, with nothing
+/// changed (#2553).
+#[test]
+fn a_take_being_recorded_is_not_moved_kept_or_deleted() {
+    use timegrapher_core::recorder::{Recorder, SessionInfo};
+    let base = scratch("recording");
+    let w = ok(&base, &["watches", "new", "Pepsi"]);
+    ok(&base, &["watches", "new", "Daytona"]);
+    let folder = PathBuf::from(w["watch"]["folder"].as_str().unwrap());
+    let info = SessionInfo {
+        watch: "Pepsi".into(),
+        position: "DU".into(),
+        lift_deg: 52.0,
+        bph: Some(28800),
+        device: "test".into(),
+        sample_rate: 8000,
+        bits: 16,
+        software: "test".into(),
+        calibre: String::new(),
+        escapement: None,
+    };
+    let r = Recorder::start(&folder.join(TAKES), info).unwrap();
+    let t = r.dir().to_str().unwrap().to_owned();
+    let files = || {
+        let mut f: Vec<_> = std::fs::read_dir(r.dir())
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        f.sort();
+        f
+    };
+    let before = files();
+    for args in [
+        vec!["watches", "move-take", &t, "--to", "Daytona"],
+        vec!["watches", "keep-analysis-only", &t],
+        vec!["watches", "delete-take", &t, "--yes"],
+    ] {
+        let e = refused(&base, &args);
+        assert!(e.contains("is being recorded now"), "{args:?}: {e}");
+        assert_eq!(files(), before, "{args:?}");
+    }
+    assert_eq!(show(&base, "Pepsi")["takes"].as_array().unwrap().len(), 1);
+    assert!(show(&base, "Daytona")["takes"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    drop(r);
+    let _ = std::fs::remove_dir_all(&base);
+}

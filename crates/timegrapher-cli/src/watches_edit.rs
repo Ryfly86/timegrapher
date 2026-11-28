@@ -416,16 +416,12 @@ fn move_take(library: Option<&Path>, take: &Path, to: &str) -> Result<Done, Stri
     })
 }
 
-/// A take of the library, where this copy may change it: `Err` naming it
-/// otherwise, before anything is read.
+/// A take of the library, where this copy may change it and nothing is
+/// recording into it (core [`Library::take_in_library`]): `Err` naming it
+/// otherwise, before anything is read. `None` for a take in Unsorted.
 fn take_of(lib: &Library, take: &Path) -> Result<Option<Value>, String> {
-    if let Some(e) = lib.watch_of(take) {
-        return Ok(Some(watch_json(e)));
-    }
-    if lib.is_unsorted(take) && take.is_dir() {
-        return Ok(None);
-    }
-    Err(format!("{} is not a take of these watches", take.display()))
+    lib.take_in_library(take)?;
+    Ok(lib.watch_of(take).map(watch_json))
 }
 
 fn keep_analysis_only(library: Option<&Path>, take: &Path) -> Result<Done, String> {

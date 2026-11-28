@@ -5,7 +5,9 @@
 //! cards show the open's own Analysing wait (Hugh); then the cards, their
 //! sparklines and the whole take read that reading, and nothing else on
 //! show is read again (Gordon). Listening again, or anything that ends
-//! the paused take, drops it.
+//! the paused take, drops it. Once the take is saved, the beats it read
+//! are kept in core's beat cache as the saved copy's, so opening the copy
+//! straight after finds them rather than reading its sound again (#2167).
 
 use super::*;
 use crate::app::take_io::{
@@ -13,6 +15,7 @@ use crate::app::take_io::{
 };
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
+use timegrapher_core::beat_cache::{self, Unkept};
 
 /// The take just stopped being read whole, then read.
 pub(in crate::app) struct StopRead {
@@ -43,6 +46,11 @@ pub(in crate::app) struct StoppedTake {
     pub(in crate::app) clock: Option<timegrapher_core::clock::ClockFit>,
     pub(in crate::app) breaks: Vec<timegrapher_core::breaks::Break>,
     pub(in crate::app) unlisted: Option<timegrapher_core::breaks::Unlisted>,
+    /// The beats as the sound gave them, which core kept no copy of while
+    /// the take was unsaved: kept as its saved copy's once there is one.
+    unkept: Option<Arc<Unkept>>,
+    /// The saved copy they were last kept for.
+    kept_for: Option<PathBuf>,
 }
 
 impl TimegrapherApp {
@@ -131,6 +139,7 @@ impl TimegrapherApp {
             // A setting, a mask or a position changed while stopped, as an
             // opened take's engine takes it.
             t.retune(now);
+            t.keep_for(self.session.saved_copy(), length_s, beat_cache::dir());
             return;
         }
         let done = match s.rx.try_recv() {
@@ -172,6 +181,22 @@ impl TimegrapherApp {
         }
     }
 
+    /// Keep the take just stopped's beats in the beat cache `cache` as
+    /// its saved copy's, as the window does once it is saved; waits for
+    /// them to be kept. Whether a keep was started.
+    #[cfg(test)]
+    pub(in crate::app) fn keep_stop_read_in(&mut self, cache: &Path) -> bool {
+        let Some(s) = self.bench.results.bg.stop_read.as_mut() else {
+            return false;
+        };
+        let (length_s, saved) = (s.duration_s, self.session.saved_copy());
+        let t = s.read.as_mut();
+        match t.and_then(|t| t.keep_for(saved, length_s, Some(cache.into()))) {
+            Some(keeping) => keeping.join().is_ok(),
+            None => false,
+        }
+    }
+
     /// A Stop read that stops part way, as one that fails does.
     #[cfg(test)]
     pub(in crate::app) fn break_stop_read(&mut self) {
@@ -199,6 +224,7 @@ impl StoppedTake {
             clock,
             breaks,
             unlisted,
+            unkept,
             ..
         } = o;
         StoppedTake {
@@ -207,7 +233,42 @@ impl StoppedTake {
             clock,
             breaks,
             unlisted,
+            unkept: unkept.map(Arc::new),
+            kept_for: None,
         }
+    }
+
+    /// Keep the beats read in the beat cache `cache` as those of the copy
+    /// `saved` (seconds of sound it holds, and where it is), once it holds
+    /// all `length_s` read: core checks it holds that same sound
+    /// ([`Unkept::keep_as`]). Once for each place the copy is in, so one
+    /// moved under a watch is kept again there. Off the window's thread:
+    /// a long take's copy takes a moment to write.
+    fn keep_for(
+        &mut self,
+        saved: Option<(f64, &Path)>,
+        length_s: f64,
+        cache: Option<PathBuf>,
+    ) -> Option<std::thread::JoinHandle<()>> {
+        let (cache, (through_s, to)) = (cache?, saved?);
+        if through_s != length_s || self.kept_for.as_deref() == Some(to) {
+            return None;
+        }
+        let unkept = self.unkept.clone()?;
+        self.kept_for = Some(to.to_path_buf());
+        let to = to.to_path_buf();
+        std::thread::Builder::new()
+            .name("keeping beats".into())
+            .spawn(move || {
+                // A copy that can't be kept only costs the next open its time.
+                if let Err(e) = keep_saved(&cache, &to, &unkept) {
+                    applog::warn(&format!(
+                        "The beats read at Stop weren't kept for {}: {e}",
+                        to.display()
+                    ));
+                }
+            })
+            .ok()
     }
 
     /// What is masked, in the saved sound's time.
@@ -222,6 +283,15 @@ impl StoppedTake {
             self.inputs = now;
         }
     }
+}
+
+/// Keep `unkept` in the beat cache `cache` as the beats of the saved take
+/// at `take`, read as opening it reads them. Whether they were.
+fn keep_saved(cache: &Path, take: &Path, unkept: &Unkept) -> Result<bool, String> {
+    let (base, m) = take_entry(take, None)?;
+    let files = timegrapher_core::take_context::TakeContext::sound_read(&base, &m)?;
+    let paths: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
+    unkept.keep_as(cache, &paths).map_err(|e| e.to_string())
 }
 
 /// `window`'s settings with the positions, settles and masks the session
