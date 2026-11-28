@@ -2313,9 +2313,14 @@ fn snr(env: &[f32], fs: f64, beats: &[Beat]) -> Option<f32> {
     if peaks.is_empty() {
         return Some(0.0);
     }
-    let mut all: Vec<f32> = env.iter().step_by(7).copied().collect();
-    let floor = median_f32(&mut all);
+    let floor = snr_floor(env);
     (floor > 0.0).then(|| median_f32(&mut peaks) / floor)
+}
+
+/// The envelope's median that [`snr`] divides by.
+fn snr_floor(env: &[f32]) -> f32 {
+    let mut all: Vec<f32> = env.iter().step_by(7).copied().collect();
+    median_f32(&mut all)
 }
 
 /// Whether `snr` says a watch is heard: at least `min`. Digital silence,
@@ -2340,6 +2345,15 @@ pub(crate) fn locks_on(x: &[f32], env: &[f32], fs: f64, beats: &[Beat], min_snr:
 /// doesn't lock.
 pub(crate) fn lock_rate_in(x: &[f32], fs: f64, a: &AnalysisConfig, min_snr: f32) -> Option<u32> {
     let env = envelope(x, fs, &a.envelope);
+    // No beat in it can stand `min_snr` over the floor where no sample
+    // does, and none clips where no sample clips: then it cannot lock,
+    // at whatever rate, so no rate is guessed (the same test, sooner).
+    let floor = snr_floor(&env);
+    let peak = env.iter().copied().fold(0.0_f32, f32::max);
+    let clips = !crate::diagnose::clipped_indices(x, crate::analysis::CLIP_LEVEL).is_empty();
+    if !clips && !(floor > 0.0 && peak / floor >= min_snr) {
+        return None;
+    }
     let bph = beats::guess_bph(&env, fs);
     let (b, _) = beats::detect(&env, fs, bph);
     locks_on(x, &env, fs, &b, min_snr).then_some(bph)

@@ -1198,20 +1198,28 @@ impl LockWatch {
             sound.extend_from_slice(&x[have - x0..end - x0]);
         }
         let to = from + sound.len();
-        // Each pass once, ending after the last listened to.
-        let mut t = (done.max(from) / step + 1) * step;
-        while t <= to {
-            let a0 = t.saturating_sub(win).max(from);
-            if (t - a0) as f64 >= 0.75 * win as f64 {
-                let x = &sound[a0 - from..t - from];
-                if let Some(r) = crate::live::lock_rate_in(x, fs, a, live.min_snr) {
-                    self.rates.push(r);
-                    if r == bph {
-                        break;
-                    }
+        // Each pass once, ending after the last listened to, with most of
+        // a window of sound behind it.
+        let first = (done.max(from) / step + 1) * step;
+        let ends: Vec<usize> = (first..=to)
+            .step_by(step)
+            .filter(|&t| (t - t.saturating_sub(win).max(from)) as f64 >= 0.75 * win as f64)
+            .collect();
+        // A few at a time over the cores, in order, so a watch heard at
+        // once costs a few windows and noise heard nowhere is read at the
+        // cores' pace.
+        let batch = 2 * std::thread::available_parallelism().map_or(1, |n| n.get());
+        'passes: for ends in ends.chunks(batch) {
+            let found = crate::cores::on_every_core(ends, |&t| {
+                let x = &sound[t.saturating_sub(win).max(from) - from..t - from];
+                crate::live::lock_rate_in(x, fs, a, live.min_snr)
+            });
+            for r in found.into_iter().flatten() {
+                self.rates.push(r);
+                if r == bph {
+                    break 'passes;
                 }
             }
-            t += step;
         }
         let keep = sound.len().min(win);
         self.tail = sound[sound.len() - keep..].to_vec();
