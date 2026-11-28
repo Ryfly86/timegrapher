@@ -70,6 +70,13 @@ class Hook(unittest.TestCase):
                      "Restart=on-failure"):
             self.assertIn(f"\n{line}\n", INSTALL)
 
+    def test_install_needs_a_token_only_for_a_runner_not_yet_registered(self):
+        body = INSTALL.split("cmd_install() {", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn('if [ -z "$token" ] || [ "$token" = - ]; then', body)
+        self.assertIn('[ -f "$HOME_DIR/runner-$i/.runner" ] || die "give the registration token', body)
+        # A re-run without COUNT keeps the saved count, not 4.
+        self.assertIn('n="${2:-$(count)}"', body)
+
     def test_each_runner_has_its_own_rust_toolchains(self):
         # Three runners sharing ~/.rustup raced on a new stable release.
         self.assertIn("\nEnvironment=RUSTUP_HOME=$HOME_DIR/cache/$i/rustup\n", INSTALL)

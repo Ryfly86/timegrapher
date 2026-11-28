@@ -150,7 +150,8 @@ runner_tarball() {
 
 cmd_install() {
   [ "$(id -u)" = 0 ] || die "install runs as root: sudo bash $0 install TOKEN [COUNT]"
-  local token="${1:-}" n="${2:-4}" tarball dir
+  # COUNT defaults to the count saved at the last install (4 on a first).
+  local token="${1:-}" n="${2:-$(count)}" tarball dir
   case "$n" in ''|*[!0-9]*) die "COUNT must be a number";; esac
   if [ -z "$token" ] || [ "$token" = - ]; then
     for i in $(seq 1 "$n"); do
