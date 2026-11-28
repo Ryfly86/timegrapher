@@ -21,6 +21,7 @@ use timegrapher_core::amplitude::AmplitudeWindow;
 use timegrapher_core::analysis_take::PROFILE_EVERY_S;
 use timegrapher_core::beats::Beat;
 use timegrapher_core::capture::QUEUE_BLOCKS;
+use timegrapher_core::cores::on_every_core;
 use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
 use timegrapher_core::profile::{thin_sound, TickProfile};
 use timegrapher_core::sound_sample::SOUND_SAMPLE_BEATS;
@@ -53,8 +54,8 @@ type SoundSlot = (f64, f64, [Option<TickProfile>; 2]);
 
 #[test]
 fn a_multi_day_run_stays_inside_its_memory_budget() {
-    for rate in RATES {
-        let (total, text) = run_at(rate);
+    // Each rate plays on a core of its own; the checks run in RATES' order.
+    for (rate, (total, text)) in RATES.into_iter().zip(on_every_core(&RATES, |&r| run_at(r))) {
         assert!(
             (total as f64) < BUDGET_BYTES,
             "{:.1} MB after {} h at {rate} Hz, over {:.0} MB: {text}",
