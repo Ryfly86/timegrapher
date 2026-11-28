@@ -441,7 +441,7 @@ fn beats_read_while_recorded_are_kept_as_the_saved_copys() {
     let before = frames(&paths).expect("its length");
     let (log, peak) = crate::stream::analyze_files_peak(&paths, &cfg, |_| {}).unwrap();
     assert!(!log.beats.is_empty());
-    let held = Unkept::of(&cfg, (&log, peak), before).expect("held");
+    let held = Unkept::of(&paths, &cfg, (&log, peak), before).expect("held");
     let saved = r.save_copy(&dir.join("saved"), "", None).unwrap();
     let saved = sound_in(&saved);
     let to: Vec<&Path> = saved.iter().map(|f| f.as_path()).collect();
@@ -467,7 +467,7 @@ fn beats_held_are_kept_for_a_copy_kept_as_flac() {
     let cfg = StreamConfig::default();
     let before = frames(&paths).expect("its length");
     let (log, peak) = crate::stream::analyze_files_peak(&paths, &cfg, |_| {}).unwrap();
-    let held = Unkept::of(&cfg, (&log, peak), before).expect("held");
+    let held = Unkept::of(&paths, &cfg, (&log, peak), before).expect("held");
     let saved = dir.join("saved");
     fs::create_dir_all(&saved).unwrap();
     let flac: Vec<PathBuf> = files
@@ -490,7 +490,8 @@ fn beats_held_are_kept_for_a_copy_kept_as_flac() {
 
 /// Nothing is held of a recording that grew while it was read, and
 /// nothing kept for a copy that holds other sound than was read: less of
-/// it, or the same sound split between other files (#2167).
+/// it, the same sound split between other files, or as much sound with
+/// one sample changed (#2167).
 #[test]
 fn beats_held_are_kept_only_for_the_same_sound() {
     let dir = folder("held-other");
@@ -503,10 +504,10 @@ fn beats_held_are_kept_only_for_the_same_sound() {
     let mut grown = log.clone();
     grown.duration_s += 1.0;
     assert!(
-        Unkept::of(&cfg, (&grown, peak), before.clone()).is_none(),
+        Unkept::of(&paths, &cfg, (&grown, peak), before.clone()).is_none(),
         "held what grew"
     );
-    let held = Unkept::of(&cfg, (&log, peak), before).expect("held");
+    let held = Unkept::of(&paths, &cfg, (&log, peak), before).expect("held");
     // The copy saved before the last of the sound: its last file shorter.
     let short = dir.join("short");
     fs::create_dir_all(&short).unwrap();
@@ -533,6 +534,18 @@ fn beats_held_are_kept_only_for_the_same_sound() {
         !held.keep_as(&cache, &[one.as_path()]).unwrap(),
         "kept for another split"
     );
+    // The same files and lengths, one sample changed (Norm 45 on #2570).
+    let other = dir.join("other");
+    fs::create_dir_all(&other).unwrap();
+    let mut changed = crate::audio::load(&files[1]).unwrap();
+    changed.samples[1000] += 0.03;
+    let changed_file = other.join("take-002.wav");
+    crate::audio::write_wav(&changed_file, &changed).unwrap();
+    fs::copy(&files[0], other.join("take-001.wav")).unwrap();
+    let changed = [other.join("take-001.wav"), changed_file];
+    let to: Vec<&Path> = changed.iter().map(|f| f.as_path()).collect();
+    assert_eq!(frames(&to), frames(&paths), "not the same lengths");
+    assert!(!held.keep_as(&cache, &to).unwrap(), "kept for other sound");
     assert!(!cache.exists() || fs::read_dir(&cache).unwrap().next().is_none());
     let _ = fs::remove_dir_all(&dir);
 }

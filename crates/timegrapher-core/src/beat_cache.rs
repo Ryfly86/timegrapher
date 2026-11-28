@@ -234,7 +234,7 @@ fn keep_or_hold(
     before: Option<Frames>,
 ) -> Option<Unkept> {
     if being_recorded(files) {
-        return before.and_then(|b| Unkept::of(cfg, (log, peak), b));
+        return before.and_then(|b| Unkept::of(files, cfg, (log, peak), b));
     }
     if let Some(d) = cache {
         let _ = write(d, files, cfg, log, peak);
@@ -248,21 +248,31 @@ fn keep_or_hold(
 #[derive(Clone, Debug)]
 pub struct Unkept {
     cfg: StreamConfig,
-    /// The sound read.
-    frames: Frames,
+    /// The sound read, sample by sample.
+    sound: Sound,
     log: BeatLog,
     peak: f32,
 }
 
 impl Unkept {
     /// The beats `log` and loudest sample `peak` read with `cfg` from
-    /// sound files that held `before` ([`frames`], taken before they were
-    /// read), held: none unless `log` read exactly that much sound, so
-    /// nothing written meanwhile is in it.
-    pub fn of(cfg: &StreamConfig, (log, peak): (&BeatLog, f32), before: Frames) -> Option<Self> {
-        before.read_whole_by(log).then(|| Unkept {
+    /// the sound `files`, which held `before` ([`frames`], taken before
+    /// they were read), held with every sample of the files: none unless
+    /// `log` read exactly that much sound and the files still hold it,
+    /// so nothing written meanwhile is in it.
+    pub fn of(
+        files: &[&Path],
+        cfg: &StreamConfig,
+        (log, peak): (&BeatLog, f32),
+        before: Frames,
+    ) -> Option<Self> {
+        if !before.read_whole_by(log) {
+            return None;
+        }
+        let sound = sound(files).filter(|s| s.frames == before)?;
+        Some(Unkept {
             cfg: cfg.clone(),
-            frames: before,
+            sound,
             log: log.clone(),
             peak,
         })
@@ -270,11 +280,14 @@ impl Unkept {
 
     /// Keep these beats in `dir` as the beats of `to`, a saved copy of
     /// the sound they were read from, so its open finds them: only when
-    /// `to` holds as many files, each as many frames long at the same
-    /// rate, as were read. `to` is a copy written and closed, so it is
-    /// kept however recently it changed. Whether a copy was kept.
+    /// `to` decodes to the very samples read, split between as many files
+    /// in the same places, at the same rate (it is read whole to check).
+    /// `to` is a copy written and closed, so it is kept however recently
+    /// it changed. Whether a copy was kept.
     pub fn keep_as(&self, dir: &Path, to: &[&Path]) -> io::Result<bool> {
-        if frames(to).as_ref() != Some(&self.frames) {
+        if frames(to).as_ref() != Some(&self.sound.frames)
+            || sound(to).as_ref() != Some(&self.sound)
+        {
             return Ok(false);
         }
         let Some(key) = key(to, &self.cfg) else {
@@ -298,6 +311,44 @@ impl Frames {
         let total: u64 = self.each.iter().sum();
         log.sample_rate == self.rate && log.duration_s == total as f64 / f64::from(self.rate)
     }
+}
+
+/// Sound as read: how much of it in each file, and a SHA-256 of every
+/// sample as decoded for reading ([`crate::audio::stream`]), file by file.
+#[derive(Clone, Debug, PartialEq)]
+struct Sound {
+    frames: Frames,
+    samples: [u8; 32],
+}
+
+/// `files` decoded whole, as [`Sound`]; none when one can't be read or
+/// has another rate.
+fn sound(files: &[&Path]) -> Option<Sound> {
+    let mut h = Sha256::new();
+    let mut rate = None;
+    let mut each = Vec::with_capacity(files.len());
+    for f in files {
+        let mut n = 0_u64;
+        let mut bytes = Vec::new();
+        let info = crate::audio::stream(f, 1 << 14, |b| {
+            n += b.len() as u64;
+            bytes.clear();
+            bytes.extend(b.iter().flat_map(|s| s.to_bits().to_le_bytes()));
+            h.update(&bytes);
+        })
+        .ok()?;
+        if *rate.get_or_insert(info.sample_rate) != info.sample_rate {
+            return None;
+        }
+        // Where one file ends, so the same samples split otherwise differ.
+        h.update(n.to_le_bytes());
+        each.push(n);
+    }
+    let frames = Frames { rate: rate?, each };
+    Some(Sound {
+        frames,
+        samples: h.finalize().into(),
+    })
 }
 
 /// How much sound `files` hold, from their headers; none when one can't

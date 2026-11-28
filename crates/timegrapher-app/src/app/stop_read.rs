@@ -183,16 +183,17 @@ impl TimegrapherApp {
 
     /// Keep the take just stopped's beats in the beat cache `cache` as
     /// its saved copy's, as the window does once it is saved; waits for
-    /// them to be kept.
+    /// them to be kept. Whether a keep was started.
     #[cfg(test)]
-    pub(in crate::app) fn keep_stop_read_in(&mut self, cache: &Path) {
+    pub(in crate::app) fn keep_stop_read_in(&mut self, cache: &Path) -> bool {
         let Some(s) = self.bench.results.bg.stop_read.as_mut() else {
-            return;
+            return false;
         };
         let (length_s, saved) = (s.duration_s, self.session.saved_copy());
         let t = s.read.as_mut();
-        if let Some(keeping) = t.and_then(|t| t.keep_for(saved, length_s, Some(cache.into()))) {
-            keeping.join().expect("kept");
+        match t.and_then(|t| t.keep_for(saved, length_s, Some(cache.into()))) {
+            Some(keeping) => keeping.join().is_ok(),
+            None => false,
         }
     }
 
