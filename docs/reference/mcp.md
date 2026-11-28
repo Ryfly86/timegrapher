@@ -218,7 +218,8 @@ already made then comes back, marked as such, instead of a second
 recording. The server remembers takes only while it runs.
 
 For `record_position`, retry identity uses the resolved physical destination,
-`take_id` and position; with no folder, the library as given (resolved the
+`take_id` and the position as core reads it (DU and CH are one
+position); with no folder, the library as given (resolved the
 same way) and the watch's name in any case, without spaces at either end,
 stand in for the destination. Existing directory aliases (including symbolic links,
 `~`, `.` and `..`) share an identity; missing destination components are retained
@@ -448,9 +449,11 @@ document, about what the numbers alone do not say:
   the readings. A sentence names the positions it is about, unless it is
   about every one. A Power Reserve take's folder leads with its run: how
   long the watch ran, in which position, how the run ended (the watch
-  stopping, stopped by hand, or the 80 h limit), how many times the beats
-  stopped for 30 s or more and came back, and how many hours `hours`
-  measures.
+  stopping, stopped by hand, the 80 h limit, a stop the saved sound
+  doesn't show, the recording failing, or the sound input failing; after
+  any of the last three the run is "at least" as long as heard), how many
+  times the beats stopped for 30 s or more and came back, and how many
+  hours `hours` measures.
 - `record_position`: what was recorded, what the take's check measured,
   the lift angle and whether it was given, the calibre's or the default,
   how many of the expected beats were found and clipped (or that no

@@ -570,6 +570,12 @@ pub enum DropWhy {
     /// The unlock's beat errors disagree in sign more than their spread
     /// allows ([`crate::confidence::unlock_inconsistent`], #1439).
     UnlockInconsistent,
+    /// No window gives an unlock beat error, and most windows that found
+    /// both sides' unlocks were withheld because the two sides'
+    /// unlock-to-drop times disagree ([`crate::amplitude::sides_agree`],
+    /// Norm's rulings on #1788 and #2486): one side's edge is on the wrong
+    /// sound.
+    SidesDisagree,
 }
 
 impl DropWhy {
@@ -584,6 +590,7 @@ impl DropWhy {
         match self {
             Self::UnlockNotFound => "unlock not found",
             Self::UnlockInconsistent => "the unlock's signs disagree beyond their spread",
+            Self::SidesDisagree => "Tick's and Tock's unlocks disagree",
         }
     }
 
@@ -618,6 +625,10 @@ impl DropWhy {
             Self::UnlockInconsistent => {
                 "The unlock's beat errors disagree in sign more than their spread allows; \
                  the beat error is measured from the drop."
+            }
+            Self::SidesDisagree => {
+                "Tick's and Tock's unlock-to-drop times disagree, so one side's unlock was \
+                 read on the wrong sound; the beat error is measured from the drop."
             }
         }
     }
@@ -1080,15 +1091,7 @@ impl Caveat {
                 "{:.0}% of the beats the beat rate expects in this stretch were found.",
                 fraction * 100.0
             ),
-            Caveat::LiftUnknown => match lift_deg {
-                Some(l) => format!(
-                    "The lift angle is the default {l}°, not one set for the calibre. Every \
-                     amplitude is worked out from it."
-                ),
-                None => "The lift angle is the default, not one set for the calibre. Every \
-                         amplitude is worked out from it."
-                    .to_string(),
-            },
+            Caveat::LiftUnknown => lift_unknown_long(lift_deg),
             Caveat::CoaxialEstimate => COAXIAL_ESTIMATE_LONG.to_string(),
             Caveat::ClockUnknown => CLOCK_UNKNOWN_LONG.to_string(),
             Caveat::ClockSourcesDisagree { .. } => {
@@ -1340,17 +1343,46 @@ fn coaxial_beat_error_long(why: Option<DropWhy>) -> String {
             "{lead_none}, and the unlock's beat errors disagree in sign more than their \
              spread allows, so none is given."
         ),
+        Some(DropWhy::SidesDisagree) => format!(
+            "{lead_none}, and Tick's and Tock's unlock-to-drop times disagree, so one \
+             side's unlock was read on the wrong sound and none is given."
+        ),
+    }
+}
+
+/// The long words for [`Caveat::LiftUnknown`]: the default named as the
+/// default, any other unchecked value as assumed (#2476).
+fn lift_unknown_long(lift_deg: Option<f64>) -> String {
+    match lift_deg {
+        Some(l) if l == crate::take::DEFAULT_LIFT_DEG => format!(
+            "The lift angle is the default {l}°, not one set for the calibre. Every \
+             amplitude is worked out from it."
+        ),
+        Some(l) => format!(
+            "The lift angle {l}° is assumed, not one set for the calibre. Every amplitude \
+             is worked out from it."
+        ),
+        // No figure to compare: true for the default and an assumed
+        // session-file lift alike (#2476).
+        None => "The lift angle is assumed, not one set for the calibre. Every amplitude \
+                 is worked out from it."
+            .to_string(),
     }
 }
 
 /// The lift angle an amplitude was worked out from, as every reading
-/// beside an amplitude says it: "lift angle 52°", or "lift angle 52°, the
-/// default" when neither the calibre nor the user set it (#1881).
+/// beside an amplitude says it: "lift angle 52°" when it is known; when it
+/// is not (#1881), "lift angle 52°, the default" for the built-in
+/// [`DEFAULT_LIFT_DEG`](crate::take::DEFAULT_LIFT_DEG), and "lift angle
+/// 36°, assumed" for any other unchecked value, such as a session file's
+/// `lift = 36` with `lift_known = false` (#2476).
 pub fn lift_words(lift_deg: f64, known: bool) -> String {
     if known {
         format!("lift angle {lift_deg}°")
-    } else {
+    } else if lift_deg == crate::take::DEFAULT_LIFT_DEG {
         format!("lift angle {lift_deg}°, the default")
+    } else {
+        format!("lift angle {lift_deg}°, assumed")
     }
 }
 
@@ -2473,8 +2505,8 @@ mod tests {
         (
             Caveat::LiftUnknown,
             "lift angle 52°, the default",
-            "The lift angle is the default, not one set for the calibre. Every amplitude \
-             is worked out from it.",
+            "The lift angle is assumed, not one set for the calibre. Every amplitude is \
+             worked out from it.",
         ),
         (
             Caveat::ClockUnknown,
@@ -2724,5 +2756,36 @@ mod tests {
             ]
         );
         assert_eq!(list[2..], last);
+    }
+
+    /// An unchecked lift that is not the built-in default reads "assumed",
+    /// never "the default": a session file's `lift = 36` with
+    /// `lift_known = false` (the corpus's co-axial takes, #2476).
+    #[test]
+    fn an_assumed_lift_other_than_the_default_reads_assumed() {
+        assert_eq!(lift_words(36.0, false), "lift angle 36°, assumed");
+        assert_eq!(lift_words(52.0, false), "lift angle 52°, the default");
+        assert_eq!(lift_words(36.0, true), "lift angle 36°");
+        assert_eq!(
+            Caveat::LiftUnknown.short(36.0, 0).unwrap(),
+            "lift angle 36°, assumed"
+        );
+        let long = Caveat::LiftUnknown.long(Some(36.0)).unwrap();
+        assert_eq!(
+            long,
+            "The lift angle 36° is assumed, not one set for the calibre. Every amplitude \
+             is worked out from it."
+        );
+        assert!(!long.contains("default"));
+        assert_eq!(
+            Caveat::LiftUnknown.long(None).unwrap(),
+            "The lift angle is assumed, not one set for the calibre. Every amplitude is \
+             worked out from it."
+        );
+        assert_eq!(
+            Caveat::LiftUnknown.long(Some(52.0)).unwrap(),
+            "The lift angle is the default 52°, not one set for the calibre. Every \
+             amplitude is worked out from it."
+        );
     }
 }

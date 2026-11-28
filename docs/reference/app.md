@@ -197,8 +197,9 @@ and under it one pop-up, **Set**, of the six positions (with their keys)
 instead of the buttons (none while a take is on show or a test runs); the keys still work, and the bars aren't shown. Listen keeps
 its two icons, gives the take's length beside its caption ("Listen
 12:48"; on the narrowest windows in the Listen icon's hover instead),
-and shows Average Over's pop-up as **Avg 10 s**. At the narrowest, the
-boxes read "10 s" and "Wind"; their hovers give the whole words. Compact, Calibre keeps
+and its two boxes take the widest form that fits whole, down to **10 s**
+and **Wind** without their arrows, as at 1000 and 800 wide. Their hovers
+give the whole words. Compact, Calibre keeps
 its pop-up with the lift and beat rate under it; on the narrowest
 windows the lift alone, since nothing finds the lift while Auto finds the
 beat rate, with the beat rates in a **Beat Rate** submenu under the
@@ -705,7 +706,7 @@ has **New Test**, which sets a test up on a clear Bench and starts
 nothing (sound not saved is asked about first, and a Quick Listen still
 listening stops once asked): the pane shows, the Position card reads Dial
 Up, where the test begins, and the status bar says "Positions Test ·
-… · Ready" (the Listen card says Ready beside Start Test). **Start Test** on the Listen card then starts it;
+… · Ready" (the Listen card says Ready beside Start Test; New Test in any test pane shows the readings if View has them hidden, so Start Test is in view). **Start Test** on the Listen card then starts it;
 **Cancel Test**, in New Test's place, leaves the Bench as it was, the
 Position card back where it was; so does Throw Away on the test's take. For a
 watch, **Wind** picks **Full Wind** (just after winding) or **24 Hours
@@ -805,7 +806,11 @@ under 10 s of beats, a beat error given as a size because its sign
 differs either side of a cut, or Tick and Tock named by the beat count
 across a break rather than by their sound. After the sixth, **Finish**
 reads the six together and stops listening, as Stop does. The figures are `session`'s for the same
-stretches. **Save as
+stretches. A position's row is read once live's beats are final to the end
+of its stretch (core `LiveAnalyzer::settled_s`), and every row read so far
+is read again once live's template built again from the first chunk takes
+over (`LiveAnalyzer::template_switch_s`), so Stop and the test's own end
+give the figures the rows already show (#2510). **Save as
 CSV…** saves the watch's name, its calibre, beat rate and lift angle,
 when the test began and its settling and measuring times, then the
 table, the averages, the largest differences and those lines, as a CSV file a
@@ -959,7 +964,10 @@ Positions Test to begin with, runs the same guided test in one position,
 the one on the Current Position card, with a complication such as a
 chronograph off, then on, then off again. **New Test** in its toolbar, or
 **Complication Test** under New Take in the Watches view, sets it up
-without moving the card; Start Test on the Listen card starts it. The
+without moving the card; Start Test on the Listen card starts it. Stop
+Test… asks with the stretches kept by name ("The 2 stretches measured so
+far (Off, On) are kept."), adding, before the last Off, "On less Off is
+worked out only once the last Off is measured." The
 toolbar has New Test, then Settle and **Each Stretch**, the same two
 values every guided test shares (a change in one pane changes all), then
 **Copy** and Export…, with **Info** at the right. The banner names each
@@ -1087,8 +1095,10 @@ Watches view, and the pane is not brought forward. `timegrapher session`
 gives the same run in `power_reserve`, with `source` `long_take`.
 
 `power-reserve.json` (`schema` `power-reserve/1`) holds `started_utc`,
-`position`, `sound_kept`, `ending` (`stopped`, `by_hand`, `limit`, or
-`recording_failed` or `input_failed`, each "at least" as long as heard),
+`position`, `sound_kept`, `ending` (`stopped`, `by_hand`, `limit`,
+`stop_not_confirmed` (a stop the live check found that the saved reading
+doesn't show, core `power_reserve::confirmed`), or `recording_failed` or
+`input_failed`, each of the last three "at least" as long as heard),
 `first_beat_s` and `last_beat_s` (audio seconds of the take), `run_s`
 (true seconds from the first to the last), `pauses[]` (`from_s`, `to_s`:
 the silences of 30 s or more inside the run) and `hours[]`: `hour` (0,
@@ -1859,8 +1869,9 @@ take with none) and its state
 (Not Started, Listening, Stopped, Opening or Opened), such as "Quick
 Listen · No watch · Listening", "New Take · Pepsi · Not Started" or
 "w.wav · No watch picked · Opened". Then, while listening, the input;
-the signal, "signal 12×" ("signal —" before there is one; it stays
-through a settle, as it is the sound's own, #2007), how far the typical
+the signal, "signal 12.4×" ("signal —" before there is one; it stays
+through a settle, as it is the sound's own, #2007; rounded down to 0.1×,
+as `doctor` shows it, #2358), how far the typical
 beat's peak stands above the typical level between beats (noise alone
 reads about 2×, and below 4× no beats are logged). It measures
 loudness, not the shape of the tick, so hum, knocks or a holder that
@@ -2078,8 +2089,8 @@ folder can't be moved while another copy has it open. The Watches view adds watc
       names it goes by under it), then for a custom calibre its name,
       maker, beat rate, lift angle and escapement (Swiss lever, co-axial,
       pin lever or detent; Swiss lever until another is picked, #2387);
-      the name and maker are kept on Return or clicking away, Escape puts
-      them back, and a name the list already has stays as it was, saying
+      each box is kept on Return or clicking away and Escape puts it back
+      (#2518), and a name the list already has stays as it was, saying
       so under the box (#2481); then the **Wheels** group, a row
       for each wheel's time for one turn, a caption under the group saying
       so:
@@ -2093,6 +2104,13 @@ folder can't be moved while another copy has it open. The Watches view adds watc
       - **Add a Wheel…**, the group's last row, opens a row to type
         another wheel's name and period, with **Add** (or Return) to add
         it once both are filled in, and **Cancel** to forget the row.
+        The row belongs to the calibre it was opened on: another calibre
+        selected shows its own **Add a Wheel…**, and the row is there
+        again when the first is selected (#2380).
+      - A custom calibre's balance that its beat rate gives says "From
+        the beat rate, 28800 bph" in its hint, with no "Custom" caption
+        and no **Clear**. A balance period typed in that the rate doesn't
+        give is "Custom", and **Clear** puts the rate's period back (#2381).
       - **Teeth and Leaves**, under the Wheels group and closed until its
         title is clicked: a row for each of the escape, fourth, third and
         centre wheels and the barrel, with a **Teeth** box for the wheel's
@@ -2160,7 +2178,9 @@ folder can't be moved while another copy has it open. The Watches view adds watc
     often obscure or vintage, so nothing is assumed. Typing its beat rate
     fills in the balance's period, two beats (7200 ÷ bph seconds: 0.25 s
     at 28,800 bph), and a new beat rate changes it, unless a period typed
-    by hand is there.
+    by hand is there. Emptying the Beat Rate or Lift Angle box, or typing
+    0, clears it; the balance worked out from the rate goes with it, and
+    a period typed by hand stays.
   - **What isn't kept.** The pick itself, like the lift angle, is about
     the watch on the stand and isn't kept. Not Set names cycles after the
     wheels most calibres at the beat rate share.
