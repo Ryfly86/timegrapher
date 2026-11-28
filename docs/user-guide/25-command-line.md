@@ -114,7 +114,8 @@ Rate         No rate in s/d: over the first 10 s after Auto locked on to the bea
   (such as `timegrapher.analyze/3`), the software's version and the
   input it read. Within a schema version, fields are only added.
 - **Exit codes:** 0 when it worked, 1 for an error (the message goes to
-  the error stream), 3 from `regress` when a take moved beyond its
+  the error stream), 2 for a refused option or value (before anything
+  is read), 3 from `regress` when a take moved beyond its
   margins. `record` and `doctor` exit 0 whatever they hear: no beat or
   clipping is reported, not refused.
 - `doctor` and `record` open the microphone only while they run.

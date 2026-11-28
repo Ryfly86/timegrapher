@@ -38,7 +38,8 @@ the even beats. Machine fields keep their own names: `even`/`odd` in
 `analyze` and `shape`, `a`/`b` in `profile`, where `a` is the Tick and `b`
 the Tock.
 
-Exit codes: **0** success, **1** error (message on stderr), **3**
+Exit codes: **0** success, **1** error (message on stderr), **2** a
+refused flag or value (usage error, before anything is read), **3**
 `regress` found the engine moved away from tg.
 
 Input files: WAV or FLAC, any sample rate (44.1 or 48 kHz recommended),

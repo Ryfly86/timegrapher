@@ -14,7 +14,8 @@ The [watchmaker skill](../../skills/watchmaker/SKILL.md) builds on it.
   `profile`, `long`, `series`, `session`, `calibres`, `calibres export`, `watches` and `excerpt` is
   kept in `crates/timegrapher-cli/tests/json_shapes/` with its type, and a field
   renamed, removed or changed in type fails the tests (a null matches any type).
-- Exit codes: `0` success, `1` error (message on stderr), `3` from
+- Exit codes: `0` success, `1` error (message on stderr), `2` a refused
+  flag or value (usage error, before anything is read), `3` from
   `regress` when the engine moved away from tg ([regress](../developer/regress.md)).
   `record` exits 0 for every take it keeps, which is every take. `doctor`
   exits `0` whatever it detects.
