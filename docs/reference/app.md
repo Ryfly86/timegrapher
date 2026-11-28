@@ -1094,8 +1094,10 @@ Watches view, and the pane is not brought forward. `timegrapher session`
 gives the same run in `power_reserve`, with `source` `long_take`.
 
 `power-reserve.json` (`schema` `power-reserve/1`) holds `started_utc`,
-`position`, `sound_kept`, `ending` (`stopped`, `by_hand`, `limit`, or
-`recording_failed` or `input_failed`, each "at least" as long as heard),
+`position`, `sound_kept`, `ending` (`stopped`, `by_hand`, `limit`,
+`stop_not_confirmed` (a stop the live check found that the saved reading
+doesn't show, core `power_reserve::confirmed`), or `recording_failed` or
+`input_failed`, each of the last three "at least" as long as heard),
 `first_beat_s` and `last_beat_s` (audio seconds of the take), `run_s`
 (true seconds from the first to the last), `pauses[]` (`from_s`, `to_s`:
 the silences of 30 s or more inside the run) and `hours[]`: `hour` (0,
@@ -1866,8 +1868,9 @@ take with none) and its state
 (Not Started, Listening, Stopped, Opening or Opened), such as "Quick
 Listen · No watch · Listening", "New Take · Pepsi · Not Started" or
 "w.wav · No watch picked · Opened". Then, while listening, the input;
-the signal, "signal 12×" ("signal —" before there is one; it stays
-through a settle, as it is the sound's own, #2007), how far the typical
+the signal, "signal 12.4×" ("signal —" before there is one; it stays
+through a settle, as it is the sound's own, #2007; rounded down to 0.1×,
+as `doctor` shows it, #2358), how far the typical
 beat's peak stands above the typical level between beats (noise alone
 reads about 2×, and below 4× no beats are logged). It measures
 loudness, not the shape of the tick, so hum, knocks or a holder that
