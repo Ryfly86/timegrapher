@@ -2351,7 +2351,7 @@ pub(crate) fn lock_rate_in(x: &[f32], fs: f64, a: &AnalysisConfig, min_snr: f32)
     let floor = snr_floor(&env);
     let peak = env.iter().copied().fold(0.0_f32, f32::max);
     let clips = !crate::diagnose::clipped_indices(x, crate::analysis::CLIP_LEVEL).is_empty();
-    if !clips && !(floor > 0.0 && peak / floor >= min_snr) {
+    if !clips && (floor <= 0.0 || peak / floor < min_snr) {
         return None;
     }
     let bph = beats::guess_bph(&env, fs);
