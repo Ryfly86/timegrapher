@@ -185,12 +185,21 @@ impl TakeReadings {
         for d in done {
             match d {
                 Done::Reading(dir, at, r) => self.take_in(&dir, &at, r),
-                Done::Clock(dir) => {
-                    self.clocks_pending.remove(&dir);
-                    self.clocks_landed = true;
-                }
+                Done::Clock(dir) => self.clock_in(&dir),
             }
         }
+    }
+
+    /// Take in the clock read for the take in `dir`.
+    fn clock_in(&mut self, dir: &Path) {
+        self.clocks_pending.remove(dir);
+        self.clocks_landed = true;
+    }
+
+    /// How many clocks asked for aren't read yet.
+    #[cfg(test)]
+    pub fn clocks_waiting(&self) -> usize {
+        self.clocks_pending.len()
     }
 
     /// Take in the reading of the take in `dir` asked for at `at`: kept
@@ -264,6 +273,37 @@ impl TakeReadings {
             ..Default::default()
         }
     }
+}
+
+/// A take in `dir` with 120 s of silence at `sample_rate`, a clock log
+/// 50 ppm off over it, and an end rate of 3.5 s/d: a scan that leaves its
+/// clock for later lists it unread, and once its clock is read its end
+/// rate is corrected by the log (#2413).
+#[cfg(test)]
+pub(crate) fn clock_take(dir: &Path, sample_rate: u32) {
+    use timegrapher_core::take::{MANIFEST, RECORD};
+    std::fs::create_dir_all(dir).unwrap();
+    let audio = timegrapher_core::audio::Audio {
+        samples: vec![0.0; sample_rate as usize * 120],
+        sample_rate,
+    };
+    timegrapher_core::audio::write_wav(&dir.join("audio-001.wav"), &audio).unwrap();
+    let mut log = String::from("unix_s,frames\n");
+    for k in 0..13 {
+        let audio_s = 10.0 * k as f64;
+        log += &format!(
+            "{:.6},{}\n",
+            1_700_000_000.0 + audio_s * (1.0 + 50e-6),
+            (audio_s * sample_rate as f64) as u64
+        );
+    }
+    std::fs::write(dir.join("clock.csv"), log).unwrap();
+    std::fs::write(
+        dir.join(MANIFEST),
+        "bph = 28800\n\n[[recording]]\nfile = '.'\nposition = 'DU'\nclock = 'clock.csv'\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join(RECORD), r#"{"result":{"rate_s_per_day":3.5}}"#).unwrap();
 }
 
 #[cfg(test)]
@@ -371,56 +411,98 @@ mod tests {
 
     /// The clock a library's scan left for later (#2413) is read on the
     /// reading thread, once; when it is in, a scan gives the take its
-    /// clock at once and lists it unread no more.
+    /// clock at once and lists it unread no more. A change that leaves it
+    /// unread again has it asked for again.
     #[test]
     fn a_clock_left_for_later_is_read_on_the_reading_thread() {
         use timegrapher_core::library::{Clocks, TAKES, UNSORTED};
-        use timegrapher_core::synth::{generate, SynthConfig};
         let (lib, base) = library("clocks-later");
         let root = lib.root.clone();
         drop(lib);
         let dir = root.join(UNSORTED).join(TAKES).join("t");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join(timegrapher_core::take::MANIFEST),
-            "bph = 28800\n\n[[recording]]\nfile = \".\"\nposition = \"DU\"\n",
-        )
-        .unwrap();
-        std::fs::write(
-            dir.join(timegrapher_core::take::RECORD),
-            r#"{"result":{"rate_s_per_day":3.5}}"#,
-        )
-        .unwrap();
-        let audio = generate(
-            &SynthConfig {
-                duration_s: 20.0,
-                ..Default::default()
-            },
-            |_| 270.0,
-            |_| 0.0,
-        );
-        timegrapher_core::audio::write_wav(&dir.join("audio-001.wav"), &audio).unwrap();
+        clock_take(&dir, 8000);
         let mut lib = Library::open_with(&root, Clocks::Later).unwrap();
         assert_eq!(lib.clocks_unread(), std::slice::from_ref(&dir));
         let ctx = egui::Context::default();
         let mut x = TakeReadings::default();
         x.want_clocks(lib.clocks_unread(), &ctx);
         assert!(!x.clocks_read(), "not read yet");
-        let mut read = false;
-        for _ in 0..1000 {
+        wait_for_clocks(&mut x);
+        // Asked again while still listed, it isn't read again.
+        x.want_clocks(lib.clocks_unread(), &ctx);
+        assert_eq!(x.clocks_waiting(), 0);
+        lib.scan();
+        assert!(lib.clocks_unread().is_empty());
+        x.want_clocks(lib.clocks_unread(), &ctx);
+        // Its sound changed, it is unread again, and asked for again.
+        let wav = dir.join("audio-001.wav");
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        std::fs::File::options()
+            .write(true)
+            .open(&wav)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        lib.scan();
+        assert_eq!(lib.clocks_unread(), std::slice::from_ref(&dir));
+        x.want_clocks(lib.clocks_unread(), &ctx);
+        assert_eq!(x.clocks_waiting(), 1, "asked again");
+        wait_for_clocks(&mut x);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Wait until every clock asked for is read.
+    fn wait_for_clocks(x: &mut TakeReadings) {
+        for _ in 0..3000 {
             x.poll();
             if x.clocks_read() {
-                read = true;
-                break;
+                return;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert!(read, "never read");
-        // Asked again while still listed, it isn't read again.
+        panic!("the clocks were never read");
+    }
+
+    /// The library is scanned again only once every clock asked for is
+    /// in, not as each comes in: one scan for the lot.
+    #[test]
+    fn the_rescan_waits_for_every_clock_asked_for() {
+        let (a, b) = (PathBuf::from("a"), PathBuf::from("b"));
+        let mut x = TakeReadings::default();
+        x.clocks_pending.extend([a.clone(), b.clone()]);
+        x.clock_in(&a);
+        assert!(!x.clocks_read(), "one still out");
+        x.clock_in(&b);
+        assert!(x.clocks_read());
+        assert!(!x.clocks_read(), "said once");
+    }
+
+    /// A take whose clock is being read shows as being read, as one whose
+    /// reading is, so it isn't moved or deleted from under its open sound
+    /// (Windows refuses to).
+    #[test]
+    fn a_take_whose_clock_is_read_is_being_read() {
+        use timegrapher_core::library::{Clocks, TAKES, UNSORTED};
+        let (lib, base) = library("clock-being-read");
+        let root = lib.root.clone();
+        drop(lib);
+        let dir = root.join(UNSORTED).join(TAKES).join("t");
+        clock_take(&dir, 48_000);
+        let lib = Library::open_with(&root, Clocks::Later).unwrap();
+        let ctx = egui::Context::default();
+        let mut x = TakeReadings::default();
         x.want_clocks(lib.clocks_unread(), &ctx);
-        assert!(x.clocks_pending.is_empty());
-        lib.scan();
-        assert!(lib.clocks_unread().is_empty());
+        let mut seen = false;
+        for _ in 0..30_000 {
+            if x.being_read(&dir) {
+                seen = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(seen, "never shown as being read");
+        wait_for_clocks(&mut x);
+        assert!(!x.being_read(&dir));
         let _ = std::fs::remove_dir_all(&base);
     }
 

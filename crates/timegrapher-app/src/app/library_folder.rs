@@ -256,7 +256,11 @@ impl TimegrapherApp {
     /// corrected end rates, quickly. A take being recorded waits until it
     /// stops, as its reading does.
     fn read_clocks_later(&mut self, ctx: &egui::Context) {
-        let writing = self.take_writing();
+        self.read_clocks_but(self.take_writing(), ctx);
+    }
+
+    /// [`Self::read_clocks_later`], leaving out the take in `writing`.
+    fn read_clocks_but(&mut self, writing: Option<PathBuf>, ctx: &egui::Context) {
         let x = &mut self.watches_view.take_readings;
         x.poll();
         let Ok(Some(l)) = &mut self.library else {
@@ -400,6 +404,54 @@ impl TimegrapherApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The app opens its library leaving a changed take's clock for later
+    /// (#2413), reads it on the reading thread (not for the take being
+    /// recorded), and on a later frame, with no focus event, scans again so
+    /// the take has its corrected end rate.
+    #[test]
+    fn the_app_reads_a_takes_clock_after_the_open() {
+        let base = std::env::temp_dir().join(format!("tg-app-clock-later-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Timegrapher Data");
+        drop(library::Library::create(&root).unwrap());
+        let dir = root.join(library::UNSORTED).join(library::TAKES).join("t");
+        crate::take_readings::clock_take(&dir, 8000);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root.clone()));
+        let corrected = |app: &TimegrapherApp| match &app.library {
+            Ok(Some(l)) => l.unsorted.takes[0]
+                .at_end
+                .as_ref()
+                .and_then(|a| a.rate_corrected_s_per_day),
+            _ => unreachable!(),
+        };
+        let unread = |app: &TimegrapherApp| match &app.library {
+            Ok(Some(l)) => l.clocks_unread().to_vec(),
+            _ => unreachable!(),
+        };
+        assert_eq!(unread(&app), std::slice::from_ref(&dir), "left for later");
+        assert_eq!(corrected(&app), None);
+        let ctx = egui::Context::default();
+        // Not while it is being recorded.
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            app.read_clocks_but(Some(dir.clone()), ctx)
+        });
+        assert_eq!(app.watches_view.take_readings.clocks_waiting(), 0);
+        let mut frames = 0;
+        while corrected(&app).is_none() && frames < 3000 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                app.reread_library_on_focus(ctx)
+            });
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            frames += 1;
+        }
+        let rate = corrected(&app).expect("corrected on a later frame");
+        assert!((rate - 3.5).abs() > 4.0, "{rate}");
+        assert!(unread(&app).is_empty());
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     /// A conversion thread that dies sends nothing: that is its end too,
     /// said, so the status bar doesn't keep its count (Trevor, #1120).
