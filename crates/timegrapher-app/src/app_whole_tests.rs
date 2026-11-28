@@ -663,7 +663,10 @@ fn a_take_recorded_on_auto_plays_and_opens_kept_on_auto() {
 /// as its saved take opens) reads no figures and says "Under 10 s Heard"
 /// on every card, at every Average Over, never a rate from a few beats;
 /// from 10 s both read. No Stop raises a fault, even one so short that
-/// its clock log has two lines (Norm on #2333; #2334).
+/// its clock log has two lines (Norm on #2333; #2334). Stopped before
+/// live has locked on, no rate was heard: the beat rate reads "Auto" and
+/// the cards "No Beats Heard", stopped and opened as live (Norm on
+/// #2548). At every stop, stopped and opened read live's lock at Stop.
 #[test]
 fn an_early_stop_reads_under_ten_seconds_heard_and_no_fault() {
     use timegrapher_core::measure::{HeardSince, Wait};
@@ -687,13 +690,46 @@ fn an_early_stop_reads_under_ten_seconds_heard_and_no_fault() {
         };
         let audio = generate(&cfg, |_| 280.0, |_| 0.0);
         let mut stopped_rate = None;
-        let mut app = stopped_listened(&base, &audio, |_| {});
+        let (mut app, locked) =
+            super::readouts_tests::stopped_listened_locked(&base, &audio, |_| {});
         assert_eq!(app.message, None, "{stop_s} s: no fault");
+        // The take saved, opened as the app opens a take.
+        let mut opened = TimegrapherApp::with_devices(Vec::new(), None);
+        opened.open_recording(&base.join("live"), false);
+        let t = std::time::Instant::now();
+        while opened.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+            opened.poll();
+        }
+        assert!(
+            opened.bench.recording.batch.is_none(),
+            "{stop_s} s: {:?}",
+            opened.message
+        );
         for average in timegrapher_core::live::AVERAGES {
             app.bench.take.average_s = average;
+            opened.bench.take.average_s = average;
             let r = app.card_reading().expect("a reading");
             let at = format!("{stop_s} s at {average} s");
-            if stop_s < 10.0 {
+            let o = opened.card_reading().expect("an opened reading");
+            assert_eq!(r.bph, locked, "{at}: stopped, live's lock at Stop");
+            assert_eq!(o.bph, locked, "{at}: opened, live's lock at Stop");
+            assert_eq!(app.bph_heard(), locked, "{at}: stopped beat rate");
+            assert_eq!(opened.bph_heard(), locked, "{at}: opened beat rate");
+            assert_eq!(o.watch_heard, r.watch_heard, "{at}: opened verdict");
+            assert_eq!(o.listening, r.listening, "{at}: opened wait");
+            if stop_s < 10.0 && locked.is_none() {
+                assert!(
+                    r.rate_s_per_day.is_none()
+                        && r.amplitude_deg.is_none()
+                        && r.beat_error_ms.is_none(),
+                    "{at}: {r:?}"
+                );
+                assert_eq!(r.listening, Some(HeardSince::Start), "{at}: {r:?}");
+                assert_eq!(app.watch_facts().1, "Auto", "{at}");
+                let text = cards_text(&app, &ctx);
+                assert_eq!(painted(&text, "No Beats"), 3, "{at}: {text}");
+                assert!(!text.contains("s/d"), "{at}: {text}");
+            } else if stop_s < 10.0 {
                 assert!(
                     r.rate_s_per_day.is_none()
                         && r.amplitude_deg.is_none()

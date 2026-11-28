@@ -1165,7 +1165,7 @@ impl LiveAnalyzer {
         let fs = self.fs;
         let win = ((self.cfg.window_s * fs).ceil() as usize).min(buf.len());
         // Wait for most of a window before the first pass.
-        if (win as f64) < 0.75 * self.cfg.window_s * fs {
+        if (win as f64) < PASS_SOUND_SHARE * self.cfg.window_s * fs {
             return;
         }
         let x = &buf[buf.len() - win..];
@@ -2358,6 +2358,12 @@ pub(crate) fn lock_rate_in(x: &[f32], fs: f64, a: &AnalysisConfig, min_snr: f32)
     let (b, _) = beats::detect(&env, fs, bph);
     locks_on(x, &env, fs, &b, min_snr).then_some(bph)
 }
+
+/// The share of a window ([`LiveConfig::window_s`]) of sound a pass
+/// waits for before it reads: listening's first pass, and so its first
+/// lock, comes once 3 of a 4 s window are heard. A file's reading follows
+/// listening's lock on the same passes (#2548).
+pub(crate) const PASS_SOUND_SHARE: f64 = 0.75;
 
 /// Averaging times offered for the readings, seconds: the app's Average
 /// Over, and what `analyze --trend-average` takes.

@@ -1140,7 +1140,7 @@ pub(crate) const LOCK_BEATS: usize = 8;
 
 /// Listening's lock, followed through a file's sound on Auto as live
 /// would follow it (Norm on #2548): a pass every
-/// [`crate::live::LiveConfig`] `update_s` from the start, each on the
+/// [`crate::live::LiveConfig`] `update_s` from the first sample, each on the
 /// `window_s` of sound before it once it has most of one, as live's
 /// passes are. Looked for until a window locks at the rate read at.
 #[derive(Clone, Debug, Default)]
@@ -1200,10 +1200,17 @@ impl LockWatch {
         let to = from + sound.len();
         // Each pass once, ending after the last listened to, with most of
         // a window of sound behind it.
-        let first = (done.max(from) / step + 1) * step;
+        // Live's passes end a sample after each `update_s`: its first
+        // pass comes with the first sample, and each next one `update_s`
+        // after the last.
+        let after = done.max(from);
+        let first = 1 + after.div_ceil(step) * step;
         let ends: Vec<usize> = (first..=to)
             .step_by(step)
-            .filter(|&t| (t - t.saturating_sub(win).max(from)) as f64 >= 0.75 * win as f64)
+            .filter(|&t| {
+                (t - t.saturating_sub(win).max(from)) as f64
+                    >= crate::live::PASS_SOUND_SHARE * win as f64
+            })
             .collect();
         // A few at a time over the cores, in order, so a watch heard at
         // once costs a few windows and noise heard nowhere is read at the

@@ -270,7 +270,10 @@ fn hiss_kept_opens_with_no_beat_rate() {
     let (sound, kept) = with_sound_and_kept(&dir, &wav);
     assert!(sound.rate_guessed && kept.rate_guessed);
     for log in [sound, kept] {
-        assert_eq!(LiveAnalyzer::from_log(log, LiveConfig::default()).bph(), None);
+        assert_eq!(
+            LiveAnalyzer::from_log(log, LiveConfig::default()).bph(),
+            None
+        );
     }
     let _ = fs::remove_dir_all(&dir);
 }

@@ -2826,6 +2826,16 @@ pub(super) fn stopped_listened(
     audio: &timegrapher_core::audio::Audio,
     prep: impl FnOnce(&mut TimegrapherApp),
 ) -> TimegrapherApp {
+    stopped_listened_locked(base, audio, prep).0
+}
+
+/// [`stopped_listened`], with the beat rate live had locked on to when
+/// it was stopped, if any (#2548).
+pub(super) fn stopped_listened_locked(
+    base: &Path,
+    audio: &timegrapher_core::audio::Audio,
+    prep: impl FnOnce(&mut TimegrapherApp),
+) -> (TimegrapherApp, Option<u32>) {
     use timegrapher_core::capture::{Block, Event};
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     prep(&mut app);
@@ -2841,6 +2851,7 @@ pub(super) fn stopped_listened(
         tx.send(Event::Audio(Block { samples, at })).unwrap();
     }
     while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+    let locked = app.bench.recording.live.as_ref().and_then(|l| l.bph());
     app.stop();
     let t = std::time::Instant::now();
     while app.stop_read_waits().is_some() {
@@ -2856,7 +2867,7 @@ pub(super) fn stopped_listened(
         app.stopped_take().is_some(),
         "the take stopped is read whole"
     );
-    app
+    (app, locked)
 }
 
 /// A watch put back for 9 s after noise, stopped, after 7 s of it heard
