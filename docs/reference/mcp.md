@@ -449,9 +449,11 @@ document, about what the numbers alone do not say:
   the readings. A sentence names the positions it is about, unless it is
   about every one. A Power Reserve take's folder leads with its run: how
   long the watch ran, in which position, how the run ended (the watch
-  stopping, stopped by hand, or the 80 h limit), how many times the beats
-  stopped for 30 s or more and came back, and how many hours `hours`
-  measures.
+  stopping, stopped by hand, the 80 h limit, a stop the saved sound
+  doesn't show, the recording failing, or the sound input failing; after
+  any of the last three the run is "at least" as long as heard), how many
+  times the beats stopped for 30 s or more and came back, and how many
+  hours `hours` measures.
 - `record_position`: what was recorded, what the take's check measured,
   the lift angle and whether it was given, the calibre's or the default,
   how many of the expected beats were found and clipped (or that no

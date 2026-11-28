@@ -90,14 +90,61 @@ fn with_a_watch_open_a_calibre_with_no_lift_gives_the_watchs_own() {
 #[test]
 fn the_assumed_lifts_hover_names_what_is_missing() {
     assert_eq!(
-        listen_card::lift_hint(""),
+        listen_card::lift_hint("", DEFAULT_LIFT_DEG),
         "No calibre or lift angle is set, so every amplitude is worked out from the default \
          52°. Type the calibre's lift angle, pick one, or pick the calibre above it."
     );
     assert_eq!(
-        listen_card::lift_hint("Audemars Piguet 4401"),
+        listen_card::lift_hint("Audemars Piguet 4401", DEFAULT_LIFT_DEG),
         "The table has no lift angle for Audemars Piguet 4401, so every amplitude is worked \
          out from the default 52°. Type its lift angle, or pick one."
+    );
+}
+
+/// An assumed lift other than the default, such as an opened take's
+/// `lift = 36` with `lift_known = false`, names that lift in the hover,
+/// as assumed, never "the default 52°" (#2569).
+#[test]
+fn an_assumed_lift_other_than_the_default_names_itself_in_the_hover() {
+    assert_eq!(
+        listen_card::lift_hint("", 36.0),
+        "The lift angle 36° is assumed, not one set for the calibre. Every amplitude is \
+         worked out from it. Type the calibre's lift angle, pick one, or pick the calibre \
+         above it."
+    );
+    assert_eq!(
+        listen_card::lift_hint("Omega 3861", 36.0),
+        "The lift angle 36° is assumed, not one set for the calibre. Every amplitude is \
+         worked out from it. Type the Omega 3861's lift angle, or pick one."
+    );
+}
+
+/// The hover the Lift field shows names the lift on show: an opened
+/// take's unchecked 36° as assumed (as opening sets it, `take_io`), the
+/// same take's lift typed by hand as known, and an unchecked 52° as the
+/// default (#2569).
+#[test]
+fn the_lift_fields_hover_names_the_lift_on_show() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.take.calibre = "Omega 3861".into();
+    assert_eq!(
+        app.lift_hover(),
+        "The table has no lift angle for Omega 3861, so every amplitude is worked out from \
+         the default 52°. Type its lift angle, or pick one."
+    );
+    app.set_lift(36.0);
+    app.bench.take.lift_context = (36.0, false);
+    assert!(!app.lift_known());
+    assert_eq!(
+        app.lift_hover(),
+        "The lift angle 36° is assumed, not one set for the calibre. Every amplitude is \
+         worked out from it. Type the Omega 3861's lift angle, or pick one."
+    );
+    app.set_lift(40.0);
+    assert!(app.lift_known());
+    assert_eq!(
+        app.lift_hover(),
+        "The lift angle: type it, or pick one with ⏷."
     );
 }
 

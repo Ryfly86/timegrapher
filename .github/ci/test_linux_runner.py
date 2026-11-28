@@ -17,7 +17,7 @@ SCRIPT = HERE / "linux_runner.sh"
 WORKFLOW = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
 HOSTED = '"ubuntu-24.04"'
 SELF = '["self-hosted","tg-linux"]'
-PICK = "runs-on: ${{ fromJSON(needs.mode.outputs.linux) }}"
+PICKS = {"test-linux": "linux_test", "quick": "linux_quick", "regress": "linux_regress"}
 
 
 def jobs():
@@ -28,7 +28,7 @@ def jobs():
 
 @unittest.skipIf(os.name == "nt" or not shutil.which("bash"), "needs bash")
 class Script(unittest.TestCase):
-    def run_script(self, gh_output="2", gh_status=0, **env):
+    def run_script(self, gh_output="5", gh_status=0, **env):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = pathlib.Path(tmp)
             calls = tmp / "calls"
@@ -42,37 +42,54 @@ class Script(unittest.TestCase):
             full.update(env)
             subprocess.run(["bash", str(SCRIPT)], env=full, check=True, capture_output=True)
             called = calls.read_text() if calls.exists() else ""
-            return out.read_text().strip(), called
+            picks = dict(line.split("=", 1) for line in out.read_text().split())
+            return picks, called
 
-    def test_our_code_with_a_runner_online_goes_to_the_workstation(self):
-        out, called = self.run_script()
-        self.assertEqual(out, f"linux={SELF}")
-        self.assertIn("repos/peterhudson/timegrapher/actions/runners", called)
+    def picks(self, test, regress, quick):
+        return {"test": test, "regress": regress, "quick": quick}
+
+    def test_groups_go_to_the_workstation_only_when_they_fit_on_idle_runners(self):
+        cases = {
+            "5": self.picks(SELF, SELF, SELF),
+            "4": self.picks(HOSTED, SELF, SELF),
+            "3": self.picks(HOSTED, SELF, SELF),
+            "2": self.picks(SELF, HOSTED, SELF),
+            "1": self.picks(HOSTED, HOSTED, SELF),
+            "0": self.picks(HOSTED, HOSTED, HOSTED),
+        }
+        for idle, want in cases.items():
+            with self.subTest(idle=idle):
+                got, called = self.run_script(gh_output=idle)
+                self.assertEqual(got, want)
+                self.assertIn("repos/peterhudson/timegrapher/actions/runners", called)
+
+    def test_busy_runners_do_not_count(self):
+        script = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('select(.status == "online" and .busy == false)', script)
 
     def test_a_fork_never_goes_to_the_workstation_and_the_api_is_not_asked(self):
-        out, called = self.run_script(TRUSTED="false")
-        self.assertEqual(out, f"linux={HOSTED}")
+        got, called = self.run_script(TRUSTED="false")
+        self.assertEqual(got, self.picks(HOSTED, HOSTED, HOSTED))
         self.assertEqual(called, "")
 
-    def test_the_switch_off_no_token_no_runner_or_no_api_mean_github(self):
-        for env in ({"SWITCH": "off"}, {"GH_TOKEN": ""}, {"gh_output": "0"},
+    def test_the_switch_off_no_token_or_no_api_mean_github(self):
+        for env in ({"SWITCH": "off"}, {"GH_TOKEN": ""},
                     {"gh_status": 1, "gh_output": ""}, {"gh_output": "garbage"}):
             with self.subTest(env=env):
-                out, _ = self.run_script(**env)
-                self.assertEqual(out, f"linux={HOSTED}")
+                got, _ = self.run_script(**env)
+                self.assertEqual(got, self.picks(HOSTED, HOSTED, HOSTED))
 
 
 class Workflow(unittest.TestCase):
     def test_only_the_heavy_linux_jobs_can_run_on_the_workstation(self):
         found = jobs()
-        movable = {"test-linux", "quick", "regress"}
         for name, text in found.items():
             with self.subTest(job=name):
-                if name in movable:
-                    self.assertIn(PICK, text)
+                if name in PICKS:
+                    self.assertIn(f"runs-on: ${{{{ fromJSON(needs.mode.outputs.{PICKS[name]}) }}}}", text)
                     self.assertIn("permissions:\n      contents: read\n", text)
                 else:
-                    self.assertNotIn("needs.mode.outputs.linux", text)
+                    self.assertNotIn("needs.mode.outputs.linux_", text)
                     self.assertNotIn("self-hosted", re.findall(r"(?m)^    runs-on: .*$", text)[0])
 
     def test_forks_and_dependabot_are_never_trusted(self):
@@ -80,7 +97,8 @@ class Workflow(unittest.TestCase):
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", mode)
         self.assertIn("!github.event.pull_request.head.repo.fork", mode)
         self.assertIn("github.event.pull_request.user.login != 'dependabot[bot]'", mode)
-        self.assertIn("linux: ${{ steps.runner.outputs.linux }}", mode)
+        for group in ("test", "regress", "quick"):
+            self.assertIn(f"linux_{group}: ${{{{ steps.runner.outputs.{group} }}}}", mode)
         self.assertIn(".github/ci/linux_runner.sh", mode)
 
     def test_github_runner_only_steps_are_skipped_on_the_workstation(self):
