@@ -720,3 +720,133 @@ fn an_early_stop_reads_under_ten_seconds_heard_and_no_fault() {
         let _ = std::fs::remove_dir_all(&base);
     }
 }
+
+/// A take stopped then saved leaves the beats its Stop read found in the
+/// beat cache, keyed to the saved copy's files as File > Open reads them,
+/// so opening the copy straight after reads no sound again: the same
+/// beats to the bit as the copy's own sound gives (#2167). Nothing is
+/// kept before it is saved, and once per place it is saved to.
+#[test]
+fn a_stopped_take_saved_leaves_its_beats_for_its_open() {
+    use timegrapher_core::beat_cache;
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("tg-stop-read-kept-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 40.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let mut app = stopped_listened(&base, &audio, |_| {});
+    let cache = base.join("cache");
+    let copies = || std::fs::read_dir(&cache).map_or(0, |d| d.count());
+    assert!(!app.keep_stop_read_in(&cache), "kept before it was saved");
+    assert_eq!(copies(), 0, "kept before it was saved");
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let saved = app.session.saved_to().expect("saved").to_path_buf();
+    assert!(app.keep_stop_read_in(&cache), "not kept once saved");
+    assert_eq!(copies(), 1, "the saved copy's beats");
+    // Once a place: the window asks each frame, and writes it once.
+    assert!(
+        !app.keep_stop_read_in(&cache),
+        "kept again in the same place"
+    );
+    assert_eq!(copies(), 1, "kept again in the same place");
+    // Opened as File > Open opens it: its settings, its files.
+    let mut opened = TimegrapherApp::with_devices(Vec::new(), None);
+    opened.open_recording(&saved, false);
+    let t = std::time::Instant::now();
+    while opened.bench.recording.batch.is_some() {
+        opened.poll();
+        assert!(t.elapsed().as_secs() < 120, "still opening");
+    }
+    let manifest = read_manifest(&saved).unwrap();
+    let (at, m) = take_entry(&saved, manifest.as_ref()).unwrap();
+    let read_with = timegrapher_core::set_rate::as_recorded(&at, &opened.entry_settings(&m)).stream;
+    let files = timegrapher_core::take_context::TakeContext::sound_read(&at, &m).unwrap();
+    let paths: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
+    let kept = beat_cache::read(&cache, &paths, &read_with);
+    // The copy's own sound, read (this app keeps no copies).
+    let own = timegrapher_core::take::sound_beats(&paths, &read_with).unwrap();
+    let _ = std::fs::remove_dir_all(&base);
+    let (log, _) = kept.expect("the saved copy's open finds its beats");
+    assert!(!log.beats.is_empty());
+    assert_eq!(beat_cache::encode(&log, 0.0), beat_cache::encode(&own, 0.0));
+}
+
+/// A take saved part way while listening, listened on, then stopped:
+/// that save holds less than the Stop read read, so nothing is kept for
+/// it, and the Save Again that follows into the same place is kept
+/// (Vernon 106 on #2570).
+#[test]
+fn a_save_before_the_stop_is_not_kept_but_save_again_is() {
+    use timegrapher_core::capture::{Block, Event};
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("tg-stop-read-again-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 40.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "again".into());
+    app.session.listen();
+    let info = app.info("again", 48000, 16);
+    app.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+    let tx = super::tests::queued_capture(&mut app, &base);
+    let half = audio.samples.len() / 2;
+    let send = |from: usize, to: usize| {
+        for (k, samples) in audio.samples[from..to].chunks(960).enumerate() {
+            let us = 3e6 + (from + k * 960) as f64 / 48_000.0 * 1e6;
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_micros(us as u64);
+            let samples = samples.to_vec();
+            tx.send(Event::Audio(Block { samples, at })).unwrap();
+        }
+    };
+    send(0, half);
+    while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    send(half, audio.samples.len());
+    while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+    app.stop();
+    let t = std::time::Instant::now();
+    while app.stop_read_waits().is_some() {
+        app.poll_stop_read();
+        assert!(
+            t.elapsed().as_secs() < 120,
+            "the Stop read is still under way"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    app.poll_stop_read();
+    assert!(
+        app.stopped_take().is_some(),
+        "the take stopped is read whole"
+    );
+    let cache = base.join("cache");
+    let copies = || std::fs::read_dir(&cache).map_or(0, |d| d.count());
+    let first = app.session.saved_to().expect("saved").to_path_buf();
+    assert!(
+        !app.keep_stop_read_in(&cache),
+        "kept for a save of part of it"
+    );
+    assert_eq!(copies(), 0, "kept for a save of part of it");
+    app.save_again();
+    app.wait_for_save();
+    assert_eq!(
+        app.session.saved_to(),
+        Some(first.as_path()),
+        "saved again elsewhere"
+    );
+    let kept = (app.keep_stop_read_in(&cache), copies());
+    drop(tx);
+    let _ = std::fs::remove_dir_all(&base);
+    assert_eq!(kept, (true, 1), "Save Again's beats");
+}
