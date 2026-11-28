@@ -915,6 +915,7 @@ pub(super) fn long_log(hours: f64) -> BeatLog {
     let duration_s = hours * 3600.0;
     BeatLog {
         lock_template_kept: false,
+        rate_guessed: false,
         sample_rate: 48000,
         duration_s,
         bph: 28800,

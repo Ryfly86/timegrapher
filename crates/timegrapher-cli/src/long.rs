@@ -1824,6 +1824,7 @@ mod csv_time_tests {
     fn log_to(to: f64) -> BeatLog {
         BeatLog {
             lock_template_kept: false,
+            rate_guessed: false,
             sample_rate: 48_000,
             duration_s: to,
             bph: 18_000,

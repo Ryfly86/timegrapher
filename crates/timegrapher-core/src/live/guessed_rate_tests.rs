@@ -1,0 +1,184 @@
+//! A guessed rate is not a heard rate (Norm on #2548): on Auto, a beat
+//! rate is heard only where the reader locked on to a watch's beats,
+//! live by its lock and a file's reading by its kept template. Sound
+//! where no watch was heard gives no rate, live, stopped and opened.
+
+use super::*;
+use crate::synth::{generate, SynthConfig};
+
+const FS: u32 = 48_000;
+
+/// 1 s of exact zeros, then `hiss_s` of uniform hiss of ±0.001, seeded.
+fn hiss(hiss_s: f64) -> Vec<f32> {
+    let mut seed: u64 = 0x2548;
+    let mut x = vec![0.0_f32; FS as usize];
+    x.extend((0..(hiss_s * FS as f64) as usize).map(|_| {
+        // xorshift64*
+        seed ^= seed >> 12;
+        seed ^= seed << 25;
+        seed ^= seed >> 27;
+        let u = (seed.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11) as f64 / (1u64 << 53) as f64;
+        (0.001 * (2.0 * u - 1.0)) as f32
+    }));
+    x
+}
+
+/// Live, `samples` pushed in 0.1 s blocks, and the readings each second
+/// from 1 s at every Average Over, from `live`'s start and stopped.
+fn listen(
+    samples: &[f32],
+    sample_rate: u32,
+    each: &mut impl FnMut(&LiveAnalyzer, f64),
+) -> LiveAnalyzer {
+    let mut live = LiveAnalyzer::new(sample_rate, LiveConfig::default());
+    let block = sample_rate as usize / 10;
+    let mut next = 1.0;
+    for b in samples.chunks(block) {
+        live.push(b);
+        if live.duration_s() + 1e-9 >= next {
+            each(&live, next);
+            next += 1.0;
+        }
+    }
+    live.settle();
+    live
+}
+
+/// Every reading of `live` each second from 1 s, at every Average Over.
+fn readings(live: &LiveAnalyzer) -> Vec<(f64, f64, LiveReading)> {
+    let mut out = Vec::new();
+    let mut t = 1.0;
+    while t <= live.duration_s() + 1e-9 {
+        for average_s in AVERAGES {
+            out.push((t, average_s, live.reading_at(t, average_s)));
+        }
+        t += 1.0;
+    }
+    out
+}
+
+/// No rate on any surface of `samples`' sound: live as it comes in,
+/// stopped, and opened from its file's beat log.
+pub(crate) fn assert_no_rate(samples: &[f32], sample_rate: u32, what: &str) {
+    let live = listen(samples, sample_rate, &mut |live, t| {
+        assert_eq!(live.bph(), None, "{what}: live at {t} s");
+        for average_s in AVERAGES {
+            let r = live.reading_at(t, average_s);
+            assert_eq!(r.bph, None, "{what}: live, {average_s} s at {t} s");
+        }
+    });
+    let log = crate::stream::analyze_samples(
+        samples,
+        sample_rate,
+        &crate::stream::StreamConfig::default(),
+    );
+    assert!(log.rate_guessed, "{what}: the log's rate is a guess");
+    let opened = LiveAnalyzer::from_log(log, LiveConfig::default());
+    for (how, a) in [("stopped", &live), ("opened", &opened)] {
+        assert_eq!(a.bph(), None, "{what}: {how}");
+        for (t, average_s, r) in readings(a) {
+            assert_eq!(r.bph, None, "{what}: {how}, {average_s} s at {t} s");
+        }
+    }
+}
+
+#[test]
+fn hiss_reads_no_beat_rate_live_stopped_or_opened() {
+    for hiss_s in [5.0, 9.0, 15.0] {
+        assert_no_rate(&hiss(hiss_s), FS, &format!("{hiss_s} s of hiss"));
+    }
+}
+
+/// Hiss read over 10 s keeps its verdict: no watch, opened as live.
+#[test]
+fn hiss_over_ten_seconds_is_still_no_watch_opened() {
+    let log =
+        crate::stream::analyze_samples(&hiss(15.0), FS, &crate::stream::StreamConfig::default());
+    let opened = LiveAnalyzer::from_log(log, LiveConfig::default());
+    let r = opened.reading_at(opened.duration_s(), 10.0);
+    assert!(!r.watch_heard, "{r:?}");
+    assert!(measure::no_watch_reason_in(&r.caveats).is_some(), "{r:?}");
+}
+
+/// A watch is heard live from its lock, before 10 s, and opened: its
+/// rate stays.
+#[test]
+fn a_watch_keeps_its_rate_heard_live_and_opened() {
+    for duration_s in [5.0, 15.0] {
+        let audio = generate(
+            &SynthConfig {
+                duration_s,
+                ..Default::default()
+            },
+            |_| 280.0,
+            |_| 0.0,
+        );
+        let mut locked_at = None;
+        let live = listen(&audio.samples, audio.sample_rate, &mut |live, t| {
+            match (live.bph(), locked_at) {
+                (Some(_), None) => locked_at = Some(t),
+                (None, Some(at)) => panic!("{duration_s} s: lost at {t} s, locked at {at} s"),
+                _ => {}
+            }
+            if let Some(bph) = live.bph() {
+                assert_eq!(bph, 28_800, "{duration_s} s: live at {t} s");
+            }
+        });
+        assert!(
+            locked_at.is_some_and(|t| t < 5.0),
+            "{duration_s} s: {locked_at:?}"
+        );
+        let log = crate::stream::analyze_samples(
+            &audio.samples,
+            audio.sample_rate,
+            &crate::stream::StreamConfig::default(),
+        );
+        assert!(!log.rate_guessed, "{duration_s} s");
+        let opened = LiveAnalyzer::from_log(log, LiveConfig::default());
+        for (how, a) in [("stopped", &live), ("opened", &opened)] {
+            assert_eq!(a.bph(), Some(28_800), "{duration_s} s, {how}");
+            let r = a.reading_at(a.duration_s(), 2.0);
+            assert_eq!(r.bph, Some(28_800), "{duration_s} s, {how}");
+        }
+    }
+}
+
+/// Live's lock is the same since its test became the one core function
+/// a file's reading calls too ([`locks_on`], Norm on #2548): fed in 0.1 s
+/// blocks, the synth watch locks at 28,800 bph from the block ending at
+/// 3.1 s and holds it, as before; hiss never locks. Measured on main
+/// before the move: the same first block, 30, and the same rate after.
+#[test]
+fn live_locks_where_it_did_before_the_test_was_shared() {
+    for duration_s in [5.0, 15.0] {
+        let audio = generate(
+            &SynthConfig {
+                duration_s,
+                ..Default::default()
+            },
+            |_| 280.0,
+            |_| 0.0,
+        );
+        for (what, x, fs, lock) in [
+            ("watch", audio.samples, audio.sample_rate, Some(30)),
+            ("hiss", hiss(duration_s), FS, None),
+        ] {
+            let mut live = LiveAnalyzer::new(fs, LiveConfig::default());
+            let rates: Vec<Option<u32>> = x
+                .chunks(fs as usize / 10)
+                .map(|b| {
+                    live.push(b);
+                    live.bph()
+                })
+                .collect();
+            let first = rates.iter().position(Option::is_some);
+            assert_eq!(first, lock, "{what}, {duration_s} s");
+            if let Some(k) = first {
+                assert!(
+                    rates[k..].iter().all(|r| *r == Some(28_800)),
+                    "{what}: {rates:?}"
+                );
+            }
+        }
+    }
+}

@@ -1753,6 +1753,7 @@ fn the_cards_say_listening_until_ten_seconds_are_heard() {
     let live = app.bench.recording.live.as_ref().expect("live");
     let log = timegrapher_core::stream::BeatLog {
         lock_template_kept: false,
+        rate_guessed: false,
         sample_rate: 48_000,
         duration_s: live.duration_s(),
         bph: live.bph().expect("bph"),
@@ -2285,6 +2286,7 @@ fn an_opened_recording_of_silence_says_no_beats_heard() {
     let mut app = synthetic(30.0, 5.0);
     let log = timegrapher_core::stream::BeatLog {
         lock_template_kept: false,
+        rate_guessed: false,
         sample_rate: 48_000,
         duration_s: 60.0,
         bph: 21_600,
@@ -2394,6 +2396,7 @@ fn silence_gives_the_strip_and_the_cards_one_verdict() {
     let mut app = synthetic(30.0, 5.0);
     let log = timegrapher_core::stream::BeatLog {
         lock_template_kept: false,
+        rate_guessed: false,
         sample_rate: 48_000,
         duration_s: 60.0,
         bph: 21_600,
@@ -2517,6 +2520,7 @@ fn under_ten_seconds_heard_and_over_says_so_on_every_card() {
     let live = app.bench.recording.live.as_ref().expect("live");
     let log = timegrapher_core::stream::BeatLog {
         lock_template_kept: false,
+        rate_guessed: false,
         sample_rate: 48_000,
         duration_s: 6.0,
         bph: live.bph().expect("bph"),

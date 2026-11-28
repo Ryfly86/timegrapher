@@ -621,6 +621,7 @@ fn a_look_back_with_no_beats_judges_nothing() {
         .collect();
     let log = BeatLog {
         lock_template_kept: false,
+        rate_guessed: false,
         sample_rate: 48_000,
         duration_s: 25.0,
         bph: 28_800,

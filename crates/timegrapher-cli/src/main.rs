@@ -1859,6 +1859,11 @@ fn print_summary(
     // Off every standard rate, no standard rate is named (Hugh on #2316).
     if measure::off_standard(&s.caveats).is_some() {
         println!("Beat rate    Auto, {} beats found", s.beats_found);
+    } else if s.rate().is_none() {
+        // Only guessed: no rate was heard, and the peaks are no watch's
+        // beats (#2548, Norm on #2378).
+        let (found, _) = measure::watch_beats(false, s.beats_found, s.bph, s.bph_set);
+        println!("Beat rate    Auto, {found} beats found");
     } else {
         println!(
             "Beat rate    {} bph, {} beats found ({}% of those expected)",

@@ -181,6 +181,7 @@ mod tests {
         use crate::amplitude::AmplitudeWindow;
         BeatLog {
             lock_template_kept: false,
+            rate_guessed: false,
             sample_rate: 48000,
             duration_s: n as f64 * 2.0,
             bph: 28800,
