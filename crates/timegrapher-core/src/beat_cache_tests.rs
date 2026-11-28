@@ -518,6 +518,14 @@ fn beats_held_are_kept_only_for_the_same_sound() {
     fs::copy(&files[0], short.join("take-001.wav")).unwrap();
     let shorter = [short.join("take-001.wav"), cut];
     let to: Vec<&Path> = shorter.iter().map(|f| f.as_path()).collect();
+    // Read while it was shorter, its files longer once read: the beats
+    // aren't of the sound the files hold now (Vernon 106 on #2570).
+    let short_before = frames(&to).expect("its length");
+    let (short_log, short_peak) = crate::stream::analyze_files_peak(&to, &cfg, |_| {}).unwrap();
+    assert!(
+        Unkept::of(&paths, &cfg, (&short_log, short_peak), short_before).is_none(),
+        "held what grew after it was read"
+    );
     let cache = dir.join("cache");
     assert!(!held.keep_as(&cache, &to).unwrap(), "kept for less sound");
     // The same sound as one file.
