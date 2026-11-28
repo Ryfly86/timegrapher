@@ -115,7 +115,7 @@ fn an_assumed_lift_other_than_the_default_names_itself_in_the_hover() {
     assert_eq!(
         listen_card::lift_hint("Omega 3861", 36.0),
         "The lift angle 36° is assumed, not one set for the calibre. Every amplitude is \
-         worked out from it. Type its lift angle, or pick one."
+         worked out from it. Type the Omega 3861's lift angle, or pick one."
     );
 }
 

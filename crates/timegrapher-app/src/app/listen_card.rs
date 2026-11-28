@@ -2095,9 +2095,9 @@ pub(super) fn lift_hint(calibre: &str, lift_deg: f64) -> String {
     if lift_deg != d {
         let assumed = Caveat::LiftUnknown.long(Some(lift_deg)).unwrap_or_default();
         let ask = if calibre.is_empty() {
-            "Type the calibre's lift angle, pick one, or pick the calibre above it."
+            "Type the calibre's lift angle, pick one, or pick the calibre above it.".to_string()
         } else {
-            "Type its lift angle, or pick one."
+            format!("Type the {calibre}'s lift angle, or pick one.")
         };
         format!("{assumed} {ask}")
     } else if calibre.is_empty() {
