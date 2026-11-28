@@ -1235,7 +1235,8 @@ fn session_lock(dir: &Path) -> Result<fs::File, String> {
 /// the take was recorded, and another `record` into the same folder can
 /// have written the file since (#2407). It joins when the file, read as
 /// it is now, would give the take the beat rate and lift it was recorded
-/// with.
+/// with. The lift is compared exactly: both come from the same numbers
+/// (a flag, or the file's value as it was written).
 fn still_joins(o: &Options, set: &Settings) -> Result<(), String> {
     let (m, user) = session_file(o)?;
     let Some(m) = m else {
@@ -1253,8 +1254,7 @@ fn still_joins(o: &Options, set: &Settings) -> Result<(), String> {
     }
     let (now, _) = resolved(o, Some(m), &user)?;
     let lift = timegrapher_core::measure::lift_words;
-    if now.bph != set.bph || (now.lift - set.lift).abs() > 1e-9 || now.lift_known != set.lift_known
-    {
+    if now.bph != set.bph || now.lift != set.lift || now.lift_known != set.lift_known {
         return Err(format!(
             "{} now gives {}, {}, and this take was recorded with {}, {}",
             file.display(),
