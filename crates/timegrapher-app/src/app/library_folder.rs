@@ -78,7 +78,9 @@ impl TimegrapherApp {
         self.library = Ok(None);
         self.library = match self.library_root() {
             Some(root) if library::Library::is_library(&root) => {
-                library::Library::open(&root).map(Some)
+                // Its scans leave a changed take's clock for later, read
+                // on the reading thread (#2413).
+                library::Library::open_with(&root, library::Clocks::Later).map(Some)
             }
             _ => Ok(None),
         };
@@ -231,7 +233,7 @@ impl TimegrapherApp {
     /// (`timegrapher watches add-take`, a sync) is listed without a
     /// restart. Its cache keeps this quick: only a take whose files
     /// changed is read again. The take the session was saved in is looked
-    /// at again too.
+    /// at again too. Then the clocks of takes its scans left for later.
     pub(super) fn reread_library_on_focus(&mut self, ctx: &egui::Context) {
         let back = ctx.input(|i| {
             i.events
@@ -245,6 +247,31 @@ impl TimegrapherApp {
         if let (true, Some(r)) = (back, self.session.recorder.as_mut()) {
             r.look_at_saved_copy();
         }
+        self.read_clocks_later(ctx);
+    }
+
+    /// Read on the reading thread the clocks of the takes the library's
+    /// scans left for later, so no frame waits on a take's sound (#2413);
+    /// once they are read, the library is scanned again for their
+    /// corrected end rates, quickly. A take being recorded waits until it
+    /// stops, as its reading does.
+    fn read_clocks_later(&mut self, ctx: &egui::Context) {
+        let writing = self.take_writing();
+        let x = &mut self.watches_view.take_readings;
+        x.poll();
+        let Ok(Some(l)) = &mut self.library else {
+            return;
+        };
+        if x.clocks_read() {
+            l.scan();
+        }
+        let unread: Vec<PathBuf> = l
+            .clocks_unread()
+            .iter()
+            .filter(|d| writing.as_ref() != Some(*d))
+            .cloned()
+            .collect();
+        x.want_clocks(&unread, ctx);
     }
 
     /// Move Library… asks first, saying what moves and where.
