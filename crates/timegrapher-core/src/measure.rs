@@ -421,7 +421,7 @@ impl Wait {
                                   starts once they are."
                 .into(),
             Wait::TickAndTockUnclear => "Beat error needs the Tick and the Tock told apart: \
-                                         they weren't in this stretch."
+                                         they weren't told apart in this stretch."
                 .into(),
         }
     }
@@ -1707,7 +1707,7 @@ mod tests {
         assert_eq!(w.title(), "Tick and Tock Unclear");
         assert_eq!(
             w.text(),
-            "Beat error needs the Tick and the Tock told apart: they weren't in this stretch."
+            "Beat error needs the Tick and the Tock told apart: they weren't told apart in this stretch."
         );
         assert_eq!(beat_error_wait(Some(3.0), None, None, true), Some(w));
         assert_eq!(beat_error_wait(None, None, None, true), None);

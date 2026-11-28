@@ -1777,7 +1777,7 @@ fn the_tick_and_tock_are_unclear_once_the_sound_is_over() {
     assert_eq!(unclear, words(Wait::TickAndTockUnclear));
     assert_eq!(
         unclear.as_ref().map(|w| w.1.as_str()),
-        Some("Beat error needs the Tick and the Tock told apart: they weren't in this stretch.")
+        Some("Beat error needs the Tick and the Tock told apart: they weren't told apart in this stretch.")
     );
     assert_eq!(
         beat_error_card_wait(None, Some(&r), false),
