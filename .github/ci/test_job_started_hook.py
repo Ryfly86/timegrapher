@@ -65,8 +65,67 @@ class Hook(unittest.TestCase):
         self.assertIn("\nEnvironment=ACTIONS_RUNNER_HOOK_JOB_STARTED=$HOOK\n", INSTALL)
         self.assertNotIn(">> \"$dir/.env\"", INSTALL)
 
+    def test_a_runner_survives_a_test_that_runs_out_of_memory(self):
+        for line in ("MemoryMax=${mem}G", "CPUQuota=${threads}00%", "OOMPolicy=continue",
+                     "Restart=on-failure"):
+            self.assertIn(f"\n{line}\n", INSTALL)
+
+    def test_the_runners_together_leave_a_quarter_of_the_memory_for_peter(self):
+        self.assertIn("* 3 / 4 / n / 1048576 ))", INSTALL)
+        self.assertIn('[ "$mem" -le 24 ] || mem=24', INSTALL)
+
+    def test_uninstall_keeps_a_runner_home_that_is_its_own_disk(self):
+        body = INSTALL.split("cmd_uninstall() {", 1)[1].split("\n}\n", 1)[0]
+        keep, wipe = body.split('if mountpoint -q "$HOME_DIR"; then', 1)[1].split("else", 1)
+        self.assertIn('userdel "$USER_NAME"', keep)
+        self.assertNotIn("-r", keep)
+        self.assertIn('userdel -r "$USER_NAME"', wipe)
+        self.assertEqual(body.count("userdel -r"), 1)
+        self.assertIn('rm -f "$HOME_DIR"/runner-*/.credentials* "$HOME_DIR"/runner-*/.runner', keep)
+
+    def test_install_needs_a_token_only_for_a_runner_not_yet_registered(self):
+        body = INSTALL.split("cmd_install() {", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn('if [ -z "$token" ] || [ "$token" = - ]; then', body)
+        self.assertIn('[ -f "$HOME_DIR/runner-$i/.runner" ] || die "give the registration token', body)
+        # A re-run without COUNT keeps the saved count, not 4.
+        self.assertIn('n="${2:-$(count)}"', body)
+
+    def test_each_runner_has_its_own_rust_toolchains(self):
+        # Three runners sharing ~/.rustup raced on a new stable release.
+        self.assertIn("\nEnvironment=RUSTUP_HOME=$HOME_DIR/cache/$i/rustup\n", INSTALL)
+        self.assertIn("\nEnvironment=CARGO_HOME=$HOME_DIR/cache/$i/cargo\n", INSTALL)
+
+    def test_re_running_install_rewrites_a_registered_runners_service_settings(self):
+        # The live runners got per-runner toolchains by hand; a re-run of
+        # install must write the drop-in for them too, not skip them.
+        loop = INSTALL.split('for i in $(seq 1 "$n"); do\n    dir="$HOME_DIR/runner-$i"', 1)[1].split("\n  done\n", 1)[0]
+        registered, rest = loop.split('if [ -f "$dir/.runner" ]; then', 1)
+        branch, after = rest.split("\n    fi\n", 1)
+        self.assertNotIn("continue", branch)
+        self.assertIn('cat > "/etc/systemd/system/$(unit "$i").d/tg-runner.conf"', after)
+        self.assertIn("`tg-runner pause`, then `sudo bash tg-runner.sh install - COUNT`", INSTALL)
+
     def test_install_leaves_disk_for_every_runner_building_at_once(self):
-        self.assertIn("local floor=$(( 100 + 40 * n ))", INSTALL)
+        self.assertIn("local floor=$(( base + 40 * n ))", INSTALL)
+        # 100 GB for Peter's takes unless the runners' home is shown to be
+        # on another disk; a home not made yet keeps 100 (Vernon 112).
+        self.assertIn('if [ -n "$own" ] && [ -n "$home" ] && [ "$own" != "$home" ]; then base=20; fi', INSTALL)
+
+    def test_the_disk_floor_is_decided_after_the_runner_home_exists(self):
+        body = INSTALL.split("cmd_install() {", 1)[1].split("\n}\n", 1)[0]
+        self.assertLess(body.index('  mkdir -p "$HOME_DIR"\n'), body.index("  local base=100 own home\n"))
+        self.assertLess(body.index("  local floor=$(( base + 40 * n ))\n"),
+                        body.index("\nEnvironment=TG_MIN_FREE_GB=$floor\n"))
+
+    @NEEDS_BASH
+    def test_a_floor_base_df_cannot_name_keeps_100_gb(self):
+        body = INSTALL.split("cmd_install() {", 1)[1]
+        start = body.index("  local base=100 own home\n")
+        snippet = body[start:body.index("  local floor=", start)]
+        script = f'f() {{\nHOME_DIR=/no/such/runner-home\n{snippet}echo "$base"\n}}\nf\n'
+        got = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                             check=True).stdout.strip()
+        self.assertEqual(got, "100")
         self.assertIn("\nEnvironment=TG_MIN_FREE_GB=$floor\n", INSTALL)
 
 

@@ -12,6 +12,10 @@
 #       service under the account `tgrunner`, which has no sudo and cannot
 #       see /home/peter. Installs the build packages, and this script as
 #       /usr/local/bin/tg-runner.
+#       Run it again to update an installed machine's service settings:
+#       `tg-runner pause`, then `sudo bash tg-runner.sh install - COUNT`
+#       (no token needed once every runner is registered), then
+#       `tg-runner resume`.
 #   tg-runner pause          Stop now (before recording a take). Jobs on the
 #                            runners are cut off and their runs started again
 #                            on GitHub's runners.
@@ -146,13 +150,21 @@ runner_tarball() {
 
 cmd_install() {
   [ "$(id -u)" = 0 ] || die "install runs as root: sudo bash $0 install TOKEN [COUNT]"
-  local token="${1:-}" n="${2:-4}" tarball dir
-  [ -n "$token" ] || die "give the registration token from Settings > Actions > Runners > New self-hosted runner"
+  # COUNT defaults to the count saved at the last install (4 on a first).
+  local token="${1:-}" n="${2:-$(count)}" tarball dir
   case "$n" in ''|*[!0-9]*) die "COUNT must be a number";; esac
+  if [ -z "$token" ] || [ "$token" = - ]; then
+    for i in $(seq 1 "$n"); do
+      [ -f "$HOME_DIR/runner-$i/.runner" ] || die "give the registration token from Settings > Actions > Runners > New self-hosted runner"
+    done
+    token=""
+  fi
   local threads=$(( $(nproc) / n )); [ "$threads" -ge 1 ] || threads=1
-  # A job checks free disk only when it starts, so the floor leaves room
-  # for every runner to build from cold at once (about 40 GB each).
-  local floor=$(( 100 + 40 * n ))
+  # Each runner's memory cap: the runners together get at most three
+  # quarters of the RAM, and one never more than 24 GB (3 on 125 GB: 24 GB
+  # each; 5: 18 GB each, near a hosted runner's 16 GB).
+  local mem=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) * 3 / 4 / n / 1048576 ))
+  [ "$mem" -le 24 ] || mem=24; [ "$mem" -ge 4 ] || mem=4
 
   say "== packages"
   apt-get update
@@ -172,25 +184,53 @@ cmd_install() {
   install -d -o root -g root -m 755 "$(dirname "$HOOK")"
   install -o root -g root -m 755 "$(dirname "$0")/job-started.sh" "$HOOK"
 
+  # A job checks free disk only when it starts, so the floor leaves room
+  # for every runner to build from cold at once (about 40 GB each).
+  # The 100 GB keeps room for Peter's takes, needed only when the runners
+  # share a disk with his files; on a disk of their own, 20 GB is slack.
+  # Decided once the home exists (above), and fails closed: if df cannot
+  # name both disks, it keeps 100.
+  local base=100 own home
+  own="$(df --output=source "$HOME_DIR" 2>/dev/null | tail -n +2)" || own=""
+  home="$(df --output=source /home 2>/dev/null | tail -n +2)" || home=""
+  if [ -n "$own" ] && [ -n "$home" ] && [ "$own" != "$home" ]; then base=20; fi
+  local floor=$(( base + 40 * n ))
   local free; free="$(df --output=avail -BG "$HOME_DIR" | tail -1 | tr -dc '0-9')"
   say "== disk: ${free} GB free on the disk that holds $HOME_DIR"
-  say "   up to about 70 GB per runner (60 GB build folder, 7 GB audio); a job starts only with ${floor} GB free (100 GB plus 40 GB per runner)"
+  say "   up to about 70 GB per runner (60 GB build folder, 7 GB audio); a job starts only with ${floor} GB free (${base} GB plus 40 GB per runner)"
   if [ "$free" -lt "$floor" ]; then
     say "   warning: under ${floor} GB free now, so jobs here would refuse to start; use fewer runners or free some space"
   fi
 
   say "== runner"
-  tarball="$(runner_tarball)"
+  tarball=""
+  for i in $(seq 1 "$n"); do
+    [ -f "$HOME_DIR/runner-$i/.runner" ] || { tarball="$(runner_tarball)"; break; }
+  done
   for i in $(seq 1 "$n"); do
     dir="$HOME_DIR/runner-$i"
-    if [ -f "$dir/.runner" ]; then say "runner $i is already registered; leaving it"; continue; fi
-    install -d -o "$USER_NAME" -g "$USER_NAME" "$dir" "$HOME_DIR/cache/$i"
-    sudo -u "$USER_NAME" tar -xzf "$tarball" -C "$dir"
-    if [ "$i" = 1 ]; then "$dir/bin/installdependencies.sh"; fi
-    (cd "$dir" && sudo -u "$USER_NAME" ./config.sh --unattended --replace \
-      --url "https://github.com/$REPO" --token "$token" \
-      --name "$LABEL-$i" --labels "$LABEL" --work _work)
-    (cd "$dir" && ./svc.sh install "$USER_NAME")
+    # A runner already registered keeps its registration; its service
+    # settings below are written again, so re-running install updates them.
+    if [ -f "$dir/.runner" ]; then
+      say "runner $i is already registered; updating its service settings"
+    else
+      install -d -o "$USER_NAME" -g "$USER_NAME" "$dir" "$HOME_DIR/cache/$i"
+      sudo -u "$USER_NAME" tar -xzf "$tarball" -C "$dir"
+      if [ "$i" = 1 ]; then "$dir/bin/installdependencies.sh"; fi
+      (cd "$dir" && sudo -u "$USER_NAME" ./config.sh --unattended --replace \
+        --url "https://github.com/$REPO" --token "$token" \
+        --name "$LABEL-$i" --labels "$LABEL" --work _work)
+      (cd "$dir" && ./svc.sh install "$USER_NAME")
+    fi
+    # CPUQuota is the runner's share of the cores, and Rust's
+    # available_parallelism reads it, so cargo test and the code's own
+    # thread pools (cores::on_every_core) start that many threads, not 20.
+    # A test past MemoryMax then fails alone (OOMPolicy=continue) instead
+    # of stopping the runner, and a stopped runner starts again (28 Nov,
+    # job 141119174809: 20 corpus readers in 16 GB stopped tg-linux-3).
+    # Each runner has its own Rust toolchains (RUSTUP_HOME, CARGO_HOME): one
+    # shared ~/.rustup was updated by three jobs at once when Rust 1.100.1
+    # came out and broke for all of them (28 Nov).
     # Root-owned, so the runner account cannot change it: the job-started
     # hook that refuses anything but our own code (job-started.sh), each
     # job's build folder and corpus audio (.github/ci/self_hosted_prep.sh)
@@ -202,19 +242,25 @@ cmd_install() {
 Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=$HOOK
 Environment=TG_RUNNER_REPO=$REPO
 Environment=TG_CACHE=$HOME_DIR/cache/$i
+Environment=RUSTUP_HOME=$HOME_DIR/cache/$i/rustup
+Environment=CARGO_HOME=$HOME_DIR/cache/$i/cargo
 Environment=CARGO_BUILD_JOBS=$threads
 Environment=NEXTEST_TEST_THREADS=$threads
 Environment=TG_MIN_FREE_GB=$floor
 Nice=10
 CPUWeight=20
 IOWeight=20
-MemoryMax=16G
+MemoryMax=${mem}G
+CPUQuota=${threads}00%
+OOMPolicy=continue
+Restart=on-failure
+RestartSec=10
 InaccessiblePaths=-/home/peter -/media -/mnt -/run/media
 PrivateTmp=yes
 NoNewPrivileges=yes
 EOF
   done
-  rm -f "$tarball"
+  [ -z "$tarball" ] || rm -f "$tarball"
   printf 'COUNT=%s\n' "$n" > "$CONF"
   install -m 755 "$0" /usr/local/bin/tg-runner
   systemctl daemon-reload
@@ -237,7 +283,16 @@ cmd_uninstall() {
     (cd "$dir" && sudo -u "$USER_NAME" ./config.sh remove --token "$token" || true)
   done
   systemctl daemon-reload
-  userdel -r "$USER_NAME" 2>/dev/null || true
+  # A home that is a disk of its own (the workstation's tg-ci SSD) stays:
+  # deleting the home with the account would empty the whole disk.
+  if mountpoint -q "$HOME_DIR"; then
+    userdel "$USER_NAME" 2>/dev/null || true
+    # No runner credentials left behind under a deleted account's UID.
+    rm -f "$HOME_DIR"/runner-*/.credentials* "$HOME_DIR"/runner-*/.runner
+    say "kept $HOME_DIR: it is a mounted disk, not removed"
+  else
+    userdel -r "$USER_NAME" 2>/dev/null || true
+  fi
   rm -f "$CONF" /usr/local/bin/tg-runner
   rm -rf "$(dirname "$HOOK")"
   say "removed"
