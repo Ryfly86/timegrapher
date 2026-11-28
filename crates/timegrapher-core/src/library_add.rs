@@ -109,9 +109,10 @@ pub fn no_room(bytes: u64, free: Option<u64>) -> Option<String> {
 
 /// Refuses the take folder `dir` while a recorder is writing into it
 /// ([`crate::recorder::in_use`]): it is moved, copied or deleted only once
-/// its recording has stopped.
+/// its recording has stopped. Links are followed ([`resolved`]): the lock
+/// sits beside the real folder, not beside a link to it.
 pub(super) fn not_being_recorded(dir: &Path) -> Result<(), String> {
-    if crate::recorder::in_use(dir) {
+    if crate::recorder::in_use(&resolved(dir)) {
         return Err(format!(
             "{} is being recorded now; stop its recording first",
             dir.display()

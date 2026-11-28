@@ -80,6 +80,20 @@ fn a_take_being_recorded_is_neither_copied_nor_moved_in() {
         assert!(fs::read_dir(&takes).map(|d| d.count() == 0).unwrap_or(true));
     }
 
+    // Through a link to it, too: the lock is beside the real folder.
+    #[cfg(unix)]
+    {
+        let link = scratch("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        for keep_original in [true, false] {
+            let e = lib.plan_add(&link, &id, keep_original).unwrap_err();
+            assert!(e.contains("is being recorded now"), "{e}");
+        }
+        assert_eq!(files(&dir), before);
+        assert!(lib.find("Pepsi").unwrap().takes.is_empty());
+        fs::remove_file(&link).unwrap();
+    }
+
     // Stopped, it moves in as any other take.
     let done = r.finish(None).unwrap();
     assert!(!recorder::in_use(&done));
