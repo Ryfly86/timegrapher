@@ -66,9 +66,13 @@ class Hook(unittest.TestCase):
         self.assertNotIn(">> \"$dir/.env\"", INSTALL)
 
     def test_a_runner_survives_a_test_that_runs_out_of_memory(self):
-        for line in ("MemoryMax=24G", "CPUQuota=${threads}00%", "OOMPolicy=continue",
+        for line in ("MemoryMax=${mem}G", "CPUQuota=${threads}00%", "OOMPolicy=continue",
                      "Restart=on-failure"):
             self.assertIn(f"\n{line}\n", INSTALL)
+
+    def test_the_runners_together_leave_a_quarter_of_the_memory_for_peter(self):
+        self.assertIn("* 3 / 4 / n / 1048576 ))", INSTALL)
+        self.assertIn('[ "$mem" -le 24 ] || mem=24', INSTALL)
 
     def test_install_needs_a_token_only_for_a_runner_not_yet_registered(self):
         body = INSTALL.split("cmd_install() {", 1)[1].split("\n}\n", 1)[0]
@@ -93,7 +97,9 @@ class Hook(unittest.TestCase):
         self.assertIn("`tg-runner pause`, then `sudo bash tg-runner.sh install - COUNT`", INSTALL)
 
     def test_install_leaves_disk_for_every_runner_building_at_once(self):
-        self.assertIn("local floor=$(( 100 + 40 * n ))", INSTALL)
+        self.assertIn("local floor=$(( base + 40 * n ))", INSTALL)
+        # 100 GB for Peter's takes only when the runners share his disk.
+        self.assertIn('!= "$(df --output=source /home | tail -1)" ]; then base=20; fi', INSTALL)
         self.assertIn("\nEnvironment=TG_MIN_FREE_GB=$floor\n", INSTALL)
 
 

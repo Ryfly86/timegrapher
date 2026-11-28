@@ -160,9 +160,18 @@ cmd_install() {
     token=""
   fi
   local threads=$(( $(nproc) / n )); [ "$threads" -ge 1 ] || threads=1
+  # Each runner's memory cap: the runners together get at most three
+  # quarters of the RAM, and one never more than 24 GB (3 on 125 GB: 24 GB
+  # each; 5: 18 GB each, near a hosted runner's 16 GB).
+  local mem=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) * 3 / 4 / n / 1048576 ))
+  [ "$mem" -le 24 ] || mem=24; [ "$mem" -ge 4 ] || mem=4
   # A job checks free disk only when it starts, so the floor leaves room
   # for every runner to build from cold at once (about 40 GB each).
-  local floor=$(( 100 + 40 * n ))
+  # The 100 GB keeps room for Peter's takes, needed only when the runners
+  # share a disk with his files; on a disk of their own, 20 GB is slack.
+  local base=100
+  if [ "$(df --output=source "$HOME_DIR" | tail -1)" != "$(df --output=source /home | tail -1)" ]; then base=20; fi
+  local floor=$(( base + 40 * n ))
 
   say "== packages"
   apt-get update
@@ -184,7 +193,7 @@ cmd_install() {
 
   local free; free="$(df --output=avail -BG "$HOME_DIR" | tail -1 | tr -dc '0-9')"
   say "== disk: ${free} GB free on the disk that holds $HOME_DIR"
-  say "   up to about 70 GB per runner (60 GB build folder, 7 GB audio); a job starts only with ${floor} GB free (100 GB plus 40 GB per runner)"
+  say "   up to about 70 GB per runner (60 GB build folder, 7 GB audio); a job starts only with ${floor} GB free (${base} GB plus 40 GB per runner)"
   if [ "$free" -lt "$floor" ]; then
     say "   warning: under ${floor} GB free now, so jobs here would refuse to start; use fewer runners or free some space"
   fi
@@ -237,7 +246,7 @@ Environment=TG_MIN_FREE_GB=$floor
 Nice=10
 CPUWeight=20
 IOWeight=20
-MemoryMax=24G
+MemoryMax=${mem}G
 CPUQuota=${threads}00%
 OOMPolicy=continue
 Restart=on-failure
