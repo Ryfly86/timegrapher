@@ -151,9 +151,9 @@ not given, and the lead names the folder, which the next positions take as
 takes, is refused while the app has the library open.
 Before each take it tells you how to place the watch and waits for you; your
 chat app also asks you to allow each tool call. Every take is added to the
-test, but one finishing second into a folder another recording wrote meanwhile
-at another beat rate or lift: that take is kept on its own and the tool fails,
-naming its folder. The check says when no regular beat was found or beats were clipped.
+test, unless the session file changed while it recorded and now gives another
+beat rate or lift; then the take is kept on its own and the tool fails, naming
+the take's folder. The check says when no regular beat was found or beats were clipped.
 
 `check_steadiness` preserves the CLI series document's top-level `clock`
 context in its structured result: `ppm` (positive when the sound card runs fast), `rate_error_s_per_day`, `from`,
@@ -460,9 +460,9 @@ document, about what the numbers alone do not say:
   the lift angle and whether it was given, the calibre's or the default,
   how many of the expected beats were found and clipped (or that no
   regular beat was found, with the timing scatter), and the test the take
-  was added to: every take is added, but one finishing second into a folder
-  another recording wrote meanwhile at another beat rate or lift, which is kept
-  on its own (the tool fails, naming its folder).
+  was added to: every take is added, unless the session file changed while it
+  recorded and now gives another beat rate or lift (then the take is kept on its
+  own and the tool fails, naming the take's folder).
 - `check_steadiness`: each series' headline with its number of readings,
   median, SD and reading-to-reading scatter, then the titles of the
   findings, then what limits the readings, one fact for each of the take's

@@ -269,10 +269,10 @@ fn place(o: &mut Options) -> Result<Placed, String> {
     })
 }
 
-/// Every take is kept and added to the session, but one finishing second
-/// into a folder another `record` wrote meanwhile at another beat rate or
-/// lift: that one is kept on its own and refused (#2407). The report
-/// states what was measured.
+/// Every take is kept and added to the session, unless the session file
+/// changed while it recorded and now gives another beat rate or lift: then
+/// it is kept on its own and refused (#2407). The report states what was
+/// measured.
 pub fn run(o: &Options) -> Result<(), String> {
     let (o, rep, settings) = record(o)?;
     if o.json {
@@ -1244,14 +1244,17 @@ fn still_joins(o: &Options, set: &Settings) -> Result<(), String> {
     let Some(m) = m else {
         return Ok(());
     };
-    let file = o.dir().join(MANIFEST);
     let bph = |b: Option<u32>| b.map_or("no bph".to_string(), |b| format!("bph {b}"));
+    let recorded = |b: Option<u32>| {
+        b.map_or("recorded on Auto".to_string(), |b| {
+            format!("recorded with bph {b}")
+        })
+    };
     if m.bph.is_some_and(|b| set.bph != Some(b)) {
         return Err(format!(
-            "{} now says {}, and this take was recorded with {}",
-            file.display(),
+            "The file now says {}, and this take was {}",
             bph(m.bph),
-            bph(set.bph)
+            recorded(set.bph)
         ));
     }
     let (now, _) = resolved(o, Some(m), &user)?;
@@ -1261,17 +1264,15 @@ fn still_joins(o: &Options, set: &Settings) -> Result<(), String> {
     // take recorded).
     if now.bph != set.bph {
         return Err(format!(
-            "{} now gives {}, and this take was recorded with {}",
-            file.display(),
+            "The file now gives {}, and this take was {}",
             bph(now.bph),
-            bph(set.bph)
+            recorded(set.bph)
         ));
     }
     let lift = timegrapher_core::measure::lift_words;
     if now.lift != set.lift {
         return Err(format!(
-            "{} now says {}, and this take was recorded with {}",
-            file.display(),
+            "The file now says {}, and this take was recorded with {}",
             lift(now.lift, now.lift_known),
             lift(set.lift, set.lift_known)
         ));
@@ -1285,8 +1286,7 @@ fn still_joins(o: &Options, set: &Settings) -> Result<(), String> {
             }
         };
         return Err(format!(
-            "{} now says {} ({}), and this take was recorded with {} ({})",
-            file.display(),
+            "The file now says {} ({}), and this take was recorded with {} ({})",
             kind(now.lift_known),
             lift(now.lift, now.lift_known),
             kind(set.lift_known),
@@ -1314,8 +1314,8 @@ fn add_to_session(
     let lock = session_lock(o.dir())?;
     still_joins(o, set).map_err(|why| {
         format!(
-            "another record added a take to {} while this one recorded, so this take is not \
-             added to it: {why}. The take is kept on its own at {}",
+            "{} changed while this take recorded, so the take is not added to it. {why}. \
+             The take is kept on its own at {}",
             file.display(),
             take.display()
         )

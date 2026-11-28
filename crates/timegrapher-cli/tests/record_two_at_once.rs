@@ -112,7 +112,11 @@ fn kept_on_its_own(slow: &Output, quick: &Output, session: &Path) -> String {
     assert!(!ok(slow), "the second to finish is refused");
     let err = String::from_utf8_lossy(&slow.stderr).into_owned();
     let du = take_of(session, "DU");
-    assert!(err.contains("kept on its own at"), "{err}");
+    assert!(
+        err.contains("changed while this take recorded, so the take is not added to it."),
+        "{err}"
+    );
+    assert!(err.contains("The take is kept on its own at"), "{err}");
     assert!(err.contains(&du.display().to_string()), "{err}");
     let dd = take_of(session, "DD");
     let dd_name = dd.file_name().unwrap().to_string_lossy().into_owned();
@@ -126,8 +130,10 @@ fn a_take_at_another_rate_is_kept_on_its_own(name: &str, slow_bph: u32, quick_bp
     let (slow_b, quick_b) = (slow_bph.to_string(), quick_bph.to_string());
     let (slow, quick, session) = race(name, &["--bph", &slow_b], &["--bph", &quick_b]);
     let err = kept_on_its_own(&slow, &quick, &session);
-    assert!(err.contains(&format!("bph {quick_bph}")), "{err}");
-    assert!(err.contains(&format!("bph {slow_bph}")), "{err}");
+    let why = format!(
+        "The file now says bph {quick_bph}, and this take was recorded with bph {slow_bph}."
+    );
+    assert!(err.contains(&why), "{err}");
     // The session file is at the quick take's rate, the refused take's
     // own at its rate.
     assert_eq!(
@@ -241,7 +247,7 @@ fn a_take_on_auto_is_kept_from_a_calibres_rate_written_meanwhile() {
     assert!(!ok(&slow), "refused");
     let err = String::from_utf8_lossy(&slow.stderr);
     assert!(
-        err.contains("now gives bph 28800, and this take was recorded with no bph"),
+        err.contains("changed while this take recorded, so the take is not added to it. The file now gives bph 28800, and this take was recorded on Auto."),
         "{err}"
     );
     assert!(err.contains("kept on its own at"), "{err}");
