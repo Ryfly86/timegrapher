@@ -191,6 +191,9 @@ cmd_install() {
       --url "https://github.com/$REPO" --token "$token" \
       --name "$LABEL-$i" --labels "$LABEL" --work _work)
     (cd "$dir" && ./svc.sh install "$USER_NAME")
+    # Each runner has its own Rust toolchains (RUSTUP_HOME, CARGO_HOME): one
+    # shared ~/.rustup was updated by three jobs at once when Rust 1.100.1
+    # came out and broke for all of them (28 Nov).
     # Root-owned, so the runner account cannot change it: the job-started
     # hook that refuses anything but our own code (job-started.sh), each
     # job's build folder and corpus audio (.github/ci/self_hosted_prep.sh)
@@ -202,6 +205,8 @@ cmd_install() {
 Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=$HOOK
 Environment=TG_RUNNER_REPO=$REPO
 Environment=TG_CACHE=$HOME_DIR/cache/$i
+Environment=RUSTUP_HOME=$HOME_DIR/cache/$i/rustup
+Environment=CARGO_HOME=$HOME_DIR/cache/$i/cargo
 Environment=CARGO_BUILD_JOBS=$threads
 Environment=NEXTEST_TEST_THREADS=$threads
 Environment=TG_MIN_FREE_GB=$floor

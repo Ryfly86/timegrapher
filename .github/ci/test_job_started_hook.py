@@ -65,6 +65,11 @@ class Hook(unittest.TestCase):
         self.assertIn("\nEnvironment=ACTIONS_RUNNER_HOOK_JOB_STARTED=$HOOK\n", INSTALL)
         self.assertNotIn(">> \"$dir/.env\"", INSTALL)
 
+    def test_each_runner_has_its_own_rust_toolchains(self):
+        # Three runners sharing ~/.rustup raced on a new stable release.
+        self.assertIn("\nEnvironment=RUSTUP_HOME=$HOME_DIR/cache/$i/rustup\n", INSTALL)
+        self.assertIn("\nEnvironment=CARGO_HOME=$HOME_DIR/cache/$i/cargo\n", INSTALL)
+
     def test_install_leaves_disk_for_every_runner_building_at_once(self):
         self.assertIn("local floor=$(( 100 + 40 * n ))", INSTALL)
         self.assertIn("\nEnvironment=TG_MIN_FREE_GB=$floor\n", INSTALL)
