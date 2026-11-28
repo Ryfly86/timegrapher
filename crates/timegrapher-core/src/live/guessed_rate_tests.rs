@@ -1,7 +1,8 @@
 //! A guessed rate is not a heard rate (Norm on #2548): on Auto, a beat
-//! rate is heard only where the reader locked on to a watch's beats,
-//! live by its lock and a file's reading by its kept template. Sound
-//! where no watch was heard gives no rate, live, stopped and opened.
+//! rate is heard only where listening locks on to it: live by its lock,
+//! and a file's reading where the same lock test passes on one of live's
+//! windows at the log's rate (Norm 44). Sound listening never locks on
+//! to gives no rate, live, stopped and opened.
 
 use super::*;
 use crate::synth::{generate, SynthConfig};
@@ -180,5 +181,84 @@ fn live_locks_where_it_did_before_the_test_was_shared() {
                 );
             }
         }
+    }
+}
+
+/// The synth watch, 28,800 bph at 280°, `duration_s` long at `snr_db`.
+fn watch_at(duration_s: f64, snr_db: f64) -> crate::audio::Audio {
+    generate(
+        &SynthConfig {
+            duration_s,
+            snr_db,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    )
+}
+
+/// `audio`'s file read on Auto, opened, and its analysis's rate.
+fn opened_and_analyzed(audio: &crate::audio::Audio) -> (LiveAnalyzer, Option<u32>) {
+    let log = crate::stream::analyze_samples(
+        &audio.samples,
+        audio.sample_rate,
+        &crate::stream::StreamConfig::default(),
+    );
+    let opened = LiveAnalyzer::from_log(log, LiveConfig::default());
+    let s = crate::analysis::analyze(audio, &crate::analysis::AnalysisConfig::default()).summary;
+    (opened, s.rate())
+}
+
+/// A watch the verdict hears is heard at its rate, though live may not
+/// lock on it in noise (#2584): opened, each 10 s reading that hears a
+/// watch, and `analyze` give 28,800 bph at 20, 15 and 10 dB (Norm on
+/// #2548, item 12).
+#[test]
+fn a_noisy_watch_the_verdict_hears_keeps_its_rate_opened() {
+    for snr_db in [20.0, 15.0, 10.0] {
+        let audio = watch_at(60.0, snr_db);
+        let (opened, rate) = opened_and_analyzed(&audio);
+        assert_eq!(opened.bph(), Some(28_800), "{snr_db} dB opened");
+        assert_eq!(rate, Some(28_800), "{snr_db} dB analyzed");
+        let mut heard = 0;
+        for k in 1..=6 {
+            let t = 10.0 * k as f64;
+            let r = opened.reading_at(t, 10.0);
+            if r.watch_heard && r.listening.is_none() {
+                heard += 1;
+                assert_eq!(r.bph, Some(28_800), "{snr_db} dB at {t} s: {r:?}");
+            }
+        }
+        assert!(heard > 0, "{snr_db} dB: no 10 s reading hears the watch");
+    }
+}
+
+/// A watch that comes clear after a minute in noise is heard: the file
+/// read keeps listening for a lock after its template is kept (Norm on
+/// #2548, item 13). 9 dB to 60 s, then 30 dB to 120 s: the same beats
+/// and the same draws of noise, scaled. At 15 dB the read keeps a
+/// template in the noise, before any window locks, so the lock in the
+/// clear minute is heard only by listening on (Trevor on #2581).
+#[test]
+fn a_watch_heard_clear_after_noise_keeps_its_rate() {
+    for snr_db in [9.0, 15.0] {
+        let noisy = watch_at(120.0, snr_db);
+        let clear = watch_at(120.0, 30.0);
+        let half = 60 * noisy.sample_rate as usize;
+        let mut samples = noisy.samples[..half].to_vec();
+        samples.extend_from_slice(&clear.samples[half..]);
+        let audio = crate::audio::Audio {
+            samples,
+            sample_rate: noisy.sample_rate,
+        };
+        let log = crate::stream::analyze_samples(
+            &audio.samples,
+            audio.sample_rate,
+            &crate::stream::StreamConfig::default(),
+        );
+        assert!(!log.rate_guessed, "{snr_db} dB");
+        let (opened, rate) = opened_and_analyzed(&audio);
+        assert_eq!(opened.bph(), Some(28_800), "{snr_db} dB opened");
+        assert_eq!(rate, Some(28_800), "{snr_db} dB analyzed");
     }
 }

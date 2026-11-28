@@ -456,6 +456,10 @@ pub struct LiveAnalyzer {
     /// does, but it is no beat rate heard (Norm on #2548), so neither
     /// [`Self::bph`] nor a reading's `bph` gives it.
     guessed_bph: Option<u32>,
+    /// Whether the whole of an imported log with a [`Self::guessed_bph`]
+    /// is heard as a watch by its verdict: the rate is then heard, though
+    /// listening never locked on at it (Norm on #2548, #2584).
+    guessed_heard: bool,
     /// Whether an imported beat log's lock was judged off every standard
     /// rate on Auto, as a take's reading judges it
     /// ([`crate::analysis::lock_off_standard`], #2327): the verdict of
@@ -562,6 +566,7 @@ impl LiveAnalyzer {
             candidates: VecDeque::new(),
             logged_bph: None,
             guessed_bph: None,
+            guessed_heard: false,
             log_off_standard: false,
             log_template_kept: false,
             intrinsic_breaks: Vec::new(),
@@ -587,8 +592,9 @@ impl LiveAnalyzer {
         // beats means no rate, and 0 bph is not one (#2181). On Auto, a
         // rate only guessed, where no watch was heard, is no rate either
         // (Norm on #2548): live takes one only from its lock, and this
-        // only from the log's kept template. Its peaks keep the rate they
-        // are numbered at, to be read at.
+        // only where listening would have locked on at the log's rate
+        // ([`BeatLog::rate_guessed`]). Its peaks keep the rate they are
+        // numbered at, to be read at.
         let numbered = (log.bph > 0).then_some(log.bph);
         let guessed = log.rate_guessed && a.cfg.analysis.bph.is_none();
         a.bph = numbered.filter(|_| !guessed);
@@ -616,6 +622,14 @@ impl LiveAnalyzer {
         a.intrinsic_breaks = log.jumps;
         a.by_count = log.by_count;
         a.set_breaks(Vec::new());
+        // A watch its verdict hears, read whole, is heard at the rate its
+        // beats are numbered at, though listening never locked on there
+        // (Norm on #2548): one rate and one verdict on one surface.
+        if a.guessed_bph.is_some() {
+            let end = a.duration_s();
+            let r = a.own_reading_at(end, end);
+            a.guessed_heard = r.watch_heard && r.listening.is_none();
+        }
         a
     }
 
@@ -641,7 +655,7 @@ impl LiveAnalyzer {
 
     /// The beat rate in use, once known.
     pub fn bph(&self) -> Option<u32> {
-        self.bph
+        self.bph.or(self.guessed_bph.filter(|_| self.guessed_heard))
     }
 
     /// The rate the beats are numbered at, to be read at: the rate in
@@ -753,6 +767,7 @@ impl LiveAnalyzer {
         self.doubt = None;
         self.logged_bph = self.bph;
         self.guessed_bph = None;
+        self.guessed_heard = false;
         self.forget_locks();
         self.beats.clear();
         self.beats_gen = fresh_gen();
@@ -1765,8 +1780,11 @@ impl LiveAnalyzer {
         LiveReading {
             bph_set: self.cfg.analysis.bph,
             time_s: end_s,
-            // Never a guess: only a rate heard or set (#2548).
-            bph: self.bph.or(self.logged_bph),
+            // Never a guess: only a rate heard or set, or the rate of a
+            // watch this reading's verdict hears (Norm on #2548).
+            bph: self.bph.or(self.logged_bph).or(self
+                .guessed_bph
+                .filter(|_| watch_heard && listening.is_none())),
             rate_s_per_day: heard(fit.map(|f| f.rate_s_per_day)).map(|v| {
                 self.rate_clock.as_ref().map_or(v, |c| {
                     crate::clockstore::correct_rate(v, Self::clock_ppm(c, from, end_s))
@@ -2333,7 +2351,7 @@ fn heard_over(snr: Option<f32>, min: f32) -> bool {
 /// with envelope `env`: they stand over the noise by `min_snr`, or are
 /// clipped, and there are [`crate::stream::LOCK_BEATS`] of them. The one
 /// test of a rate heard on Auto before a watch's beats are judged: live's
-/// lock, and a file's reading's where it kept no template (#2548).
+/// lock, and a file's reading's on live's windows (#2548).
 pub(crate) fn locks_on(x: &[f32], env: &[f32], fs: f64, beats: &[Beat], min_snr: f32) -> bool {
     (heard_over(snr(env, fs, beats), min_snr) || clipped_out(x, fs, beats))
         && beats.len() >= crate::stream::LOCK_BEATS

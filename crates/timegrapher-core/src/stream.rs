@@ -96,9 +96,9 @@ pub struct BeatLog {
     /// [`crate::measure::Caveat::LockTemplateKept`].
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub lock_template_kept: bool,
-    /// On Auto, whether `bph` was only guessed: no template was kept on a
-    /// watch's beats, so no watch was heard and the peaks were numbered
-    /// at a rate guessed from the sound. A guessed rate is no rate heard
+    /// On Auto, whether `bph` was only guessed: listening locks on at it
+    /// in no window of the sound ([`LockWatch`]), so the peaks were
+    /// numbered at a rate guessed from the sound and no rate was heard
     /// (Norm on #2548): [`crate::live::LiveAnalyzer::from_log`] takes
     /// none from such a log, as live takes one only from its lock.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -283,14 +283,12 @@ impl State {
                 let at = x0 as f64 / fs;
                 let (b, level) = beats::detect_after_at(env, fs, self.bph, t, self.level, at);
                 self.level = level;
+                self.listen_for_lock(x, x0, core_b);
                 (b, false)
             }
             None => {
                 let first = self.first_beats(env);
-                if self.cfg.analysis.bph.is_none() {
-                    self.locks
-                        .listen(x, x0, core_b, fs, self.bph, &self.cfg.analysis);
-                }
+                self.listen_for_lock(x, x0, core_b);
                 first?
             }
         };
@@ -360,6 +358,18 @@ impl State {
         self.count_clipping(&c.clipped, off, core_a, core_b, kept_from);
 
         self.amplitude_job(numbered, off, off + x.len() as f64 / fs, core_b)
+    }
+
+    /// On Auto, listening's lock followed through the chunk's sound `x`
+    /// (from sample `x0`, its own stretch ending at `core_b`) at the rate
+    /// read at, in every chunk until a window locks at it, whether or not
+    /// a template is kept yet: live may lock later than the file's
+    /// template is kept ([`LockWatch`], #2548).
+    fn listen_for_lock(&mut self, x: &[f32], x0: usize, core_b: f64) {
+        if self.cfg.analysis.bph.is_none() {
+            let a = &self.cfg.analysis;
+            self.locks.listen(x, x0, core_b, self.fs, self.bph, a);
+        }
     }
 
     /// The beats of a chunk before a watch has been heard, and whether the
