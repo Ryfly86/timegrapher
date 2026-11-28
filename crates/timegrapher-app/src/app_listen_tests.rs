@@ -1756,3 +1756,72 @@ fn listen_over_a_recording_opened_asks_before_closing_it() {
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// The Beat Error card where a reading has figures but no beat error from
+/// either edge: listening, it waits for the Tick and the Tock; once the
+/// sound is over (stopped, or an opened take at its newest moment) no
+/// more is coming, so it says the fact, "Tick and Tock Unclear", with
+/// Hugh 5's hover (#2162). The words paint whole on a narrow card, full
+/// and compact, never cut.
+#[test]
+fn the_tick_and_tock_are_unclear_once_the_sound_is_over() {
+    use super::readouts::{beat_error_card_wait, figure_row};
+    use timegrapher_core::measure::Wait;
+    let app = super::tests::synthetic(30.0, 5.0);
+    assert!(!app.running(), "heard and over");
+    let mut r = app.reading().expect("a reading");
+    r.beat_error_unlock_ms = None;
+    r.beat_error_ms = None;
+    let words = |w: Wait| Some((w.title(), w.text()));
+    let unclear = beat_error_card_wait(None, Some(&r), true);
+    assert_eq!(unclear, words(Wait::TickAndTockUnclear));
+    assert_eq!(
+        unclear.as_ref().map(|w| w.1.as_str()),
+        Some("Beat error needs the Tick and the Tock told apart: they weren't in this stretch.")
+    );
+    assert_eq!(
+        beat_error_card_wait(None, Some(&r), false),
+        words(Wait::TickAndTock),
+        "listening, a wait"
+    );
+    let shared = ("Under 10 s Heard".to_string(), "why".to_string());
+    assert_eq!(
+        beat_error_card_wait(Some(&shared), Some(&r), true),
+        Some(shared),
+        "the cards' shared words first"
+    );
+    let unclear = unclear.expect("words");
+    let ctx = super::tests::themed();
+    for compact in [true, false] {
+        let rect = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(120.0, 40.0));
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    figure_row(ui, rect, None, "ms", Some(&unclear), "", (compact, Some(2)));
+                });
+            });
+            texts = out
+                .shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some((
+                        t.galley.text().to_string(),
+                        t.galley.rect.translate(t.pos.to_vec2()),
+                    )),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+        }
+        let painted: String = texts
+            .iter()
+            .filter(|t| t.0 != "—")
+            .map(|t| t.0.clone())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(painted, "Tick and Tock Unclear", "{compact}: {texts:?}");
+        for t in &texts {
+            assert!(t.1.right() <= rect.right() + 0.5, "{compact}: {t:?} is cut");
+        }
+    }
+}

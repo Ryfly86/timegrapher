@@ -2717,14 +2717,15 @@ fn a_beat_error_without_sides_waits_for_the_tick_and_the_tock() {
     use timegrapher_core::measure::Wait;
     let app = synthetic(30.0, 5.0);
     let mut r = app.reading().expect("a reading");
-    assert_eq!(beat_error_card_wait(None, Some(&r)), None, "its figure");
+    let listening = |u, r: &LiveReading| beat_error_card_wait(u, Some(r), false);
+    assert_eq!(listening(None, &r), None, "its figure");
     r.beat_error_unlock_ms = None;
-    assert_eq!(beat_error_card_wait(None, Some(&r)), None, "from the drop");
+    assert_eq!(listening(None, &r), None, "from the drop");
     r.beat_error_ms = None;
     let wait = Some((Wait::TickAndTock.title(), Wait::TickAndTock.text()));
-    assert_eq!(beat_error_card_wait(None, Some(&r)), wait);
+    assert_eq!(listening(None, &r), wait);
     let shared = ("Listening".to_string(), "why".to_string());
-    assert_eq!(beat_error_card_wait(Some(&shared), Some(&r)), Some(shared));
+    assert_eq!(listening(Some(&shared), &r), Some(shared));
 }
 
 /// The Beat Error card's BE angle of a reading off its set rate is at
