@@ -107,6 +107,19 @@ pub fn no_room(bytes: u64, free: Option<u64>) -> Option<String> {
     })
 }
 
+/// Refuses the take folder `dir` while a recorder is writing into it
+/// ([`crate::recorder::in_use`]): it is moved, copied or deleted only once
+/// its recording has stopped.
+pub(super) fn not_being_recorded(dir: &Path) -> Result<(), String> {
+    if crate::recorder::in_use(dir) {
+        return Err(format!(
+            "{} is being recorded now; stop its recording first",
+            dir.display()
+        ));
+    }
+    Ok(())
+}
+
 impl Library {
     /// Plan adding the take folder `from`, from outside the library, to a
     /// watch (by its id): copied, or moved when `keep_original` is false.
@@ -137,6 +150,9 @@ impl Library {
                 from.display()
             ));
         }
+        // Before anything moves: a recorder still writing into it would
+        // lose the rest of the take, and a copy would be half of one.
+        not_being_recorded(from)?;
         self.not_already_in(from)?;
         if from.join(take::MANIFEST).is_file() {
             // A session file that doesn't read would show as a broken take.
