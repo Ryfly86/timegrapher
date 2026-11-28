@@ -193,7 +193,10 @@ one (`audio-001.flac`, `clock.csv`, `session.json`, `session.toml`),
 checks it, and adds every take to `FOLDER/session.toml` (written on the
 first take with the watch, calibre, bph and lift) with
 its position and `--wind-h`, and a comment line for no regular beat or
-clipping. `timegrapher session FOLDER` then reads them all.
+clipping. `timegrapher session FOLDER` then reads them all. A take finishing
+second into a folder another `record` wrote meanwhile at another beat rate or
+lift is not added: it is kept on its own, and `record` exits 1 naming its
+folder.
 
 Without a FOLDER, `--watch NAME` names a watch in the desktop app's
 library (see `watches`): the session folder is made among that watch's

@@ -566,7 +566,9 @@ pub const TOOLS: &[ToolSpec] = &[
             the app's library and a new test folder is made among its takes; give that \
             folder (the result's `session_file` is in it) as `folder` for the next position. \
             Recording into the library is refused while the app has it open. Every take is \
-            added to the folder's session.toml, ready for run_session; the check states the facts about its \
+            added to the folder's session.toml, ready for run_session, but one finishing \
+            second into a folder another recording wrote meanwhile at another beat rate or \
+            lift: that take is kept on its own and the call fails, naming its folder; the check states the facts about its \
             sound (`watch_heard` and the timing scatter, and the beats clipped). This \
             uses the microphone: before every call, tell the person which position to put the \
             watch in (DU dial up, DD dial down, CU crown up, CD crown down, CL crown left, \

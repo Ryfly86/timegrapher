@@ -19,7 +19,10 @@ The [watchmaker skill](../../skills/watchmaker/SKILL.md) builds on it.
   parse, before anything is read (a few range checks, such as `doctor
   --seconds 0`, exit `1`), `3` from
   `regress` when the engine moved away from tg ([regress](../developer/regress.md)).
-  `record` exits 0 for every take it keeps, which is every take. `doctor`
+  `record` exits 0 for every take it adds to its test, which is every take but
+  one finishing second into a folder another `record` wrote meanwhile at another
+  beat rate or lift: that take is kept on its own, and `record` exits 1, naming
+  its folder (#2407). `doctor`
   exits `0` whatever it detects.
 - Nothing listens unless asked: `doctor` and `record` open the microphone
   only while they run, for the time they say.
@@ -362,7 +365,10 @@ the watch on its own. Every take is added to `FOLDER/session.toml`
 appended to, comments and all) with its position,
 `wind_h` when given, and start time, and a comment line above the entry
 for each fact worth seeing there ("No regular beat found (timing scatter
-X ms, Y% of a beat)", "N% of beats clipped"); the exit code is 0. Whether
+X ms, Y% of a beat)", "N% of beats clipped"); the exit code is 0. The one take not added is one finishing second
+into a folder another `record` wrote meanwhile at another beat rate or lift: it
+is kept on its own, and `record` exits 1 with an error naming its folder
+(#2407). Whether
 to record a position again is the agent's call from those facts.
 `timegrapher session FOLDER` then reads every take in the session.
 

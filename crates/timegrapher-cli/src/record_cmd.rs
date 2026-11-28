@@ -269,8 +269,10 @@ fn place(o: &mut Options) -> Result<Placed, String> {
     })
 }
 
-/// Every take is kept and added to the session; the report states what
-/// was measured.
+/// Every take is kept and added to the session, but one finishing second
+/// into a folder another `record` wrote meanwhile at another beat rate or
+/// lift: that one is kept on its own and refused (#2407). The report
+/// states what was measured.
 pub fn run(o: &Options) -> Result<(), String> {
     let (o, rep, settings) = record(o)?;
     if o.json {
@@ -1253,14 +1255,41 @@ fn still_joins(o: &Options, set: &Settings) -> Result<(), String> {
         ));
     }
     let (now, _) = resolved(o, Some(m), &user)?;
-    let lift = timegrapher_core::measure::lift_words;
-    if now.bph != set.bph || now.lift != set.lift || now.lift_known != set.lift_known {
+    // A backstop: a file with a bph was refused above, and one without
+    // gives the take the rate it chose itself, unless the file names a
+    // calibre whose rate the take didn't have (written by hand while the
+    // take recorded).
+    if now.bph != set.bph {
         return Err(format!(
-            "{} now gives {}, {}, and this take was recorded with {}, {}",
+            "{} now gives {}, and this take was recorded with {}",
             file.display(),
             bph(now.bph),
+            bph(set.bph)
+        ));
+    }
+    let lift = timegrapher_core::measure::lift_words;
+    if now.lift != set.lift {
+        return Err(format!(
+            "{} now says {}, and this take was recorded with {}",
+            file.display(),
             lift(now.lift, now.lift_known),
-            bph(set.bph),
+            lift(set.lift, set.lift_known)
+        ));
+    }
+    if now.lift_known != set.lift_known {
+        let kind = |known: bool| {
+            if known {
+                "a known lift"
+            } else {
+                "an assumed lift"
+            }
+        };
+        return Err(format!(
+            "{} now says {} ({}), and this take was recorded with {} ({})",
+            file.display(),
+            kind(now.lift_known),
+            lift(now.lift, now.lift_known),
+            kind(set.lift_known),
             lift(set.lift, set.lift_known)
         ));
     }
