@@ -128,6 +128,10 @@ pub struct Header {
     /// as every take kept before it was.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lock_template_kept: bool,
+    /// The beat log's `rate_guessed` (#2548): left out when false, as
+    /// every take kept before it was.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rate_guessed: bool,
 }
 
 /// [`crate::usbclock::UsbClock`], as kept.
@@ -729,6 +733,7 @@ pub fn from_log(
         signal_median: None,
         shape: Vec::new(),
         lock_template_kept: log.lock_template_kept,
+        rate_guessed: log.rate_guessed,
     };
     log.snippets.clear();
     Stored {
@@ -849,6 +854,7 @@ pub(crate) fn stored_from(
 ) -> Stored {
     let log = BeatLog {
         lock_template_kept: header.lock_template_kept,
+        rate_guessed: header.rate_guessed,
         sample_rate: header.sample_rate,
         duration_s: header.duration_s,
         bph: header.bph,

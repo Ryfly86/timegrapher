@@ -96,6 +96,13 @@ pub struct BeatLog {
     /// [`crate::measure::Caveat::LockTemplateKept`].
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub lock_template_kept: bool,
+    /// On Auto, whether `bph` was only guessed: listening locks on at it
+    /// in no window of the sound ([`LockWatch`]), so the peaks were
+    /// numbered at a rate guessed from the sound and no rate was heard
+    /// (Norm on #2548): [`crate::live::LiveAnalyzer::from_log`] takes
+    /// none from such a log, as live takes one only from its lock.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub rate_guessed: bool,
 }
 
 impl BeatLog {
@@ -175,6 +182,11 @@ struct State {
     /// Whether the chunk the watch was first heard in is read with the
     /// template a short window gave ([`BeatLog::lock_template_kept`]).
     lock_template_kept: bool,
+    /// Listening's lock, followed through the sound: the rates live
+    /// would have locked on to in its windows ([`crate::live::lock_rate_in`]),
+    /// looked for until one is the rate read at. The log's rate is heard
+    /// only where it is among them (Norm on #2548).
+    locks: LockWatch,
     /// The typical beat's match with `template` at the end of the sound
     /// read so far ([`beats::detect_after`]).
     level: Option<f32>,
@@ -271,9 +283,14 @@ impl State {
                 let at = x0 as f64 / fs;
                 let (b, level) = beats::detect_after_at(env, fs, self.bph, t, self.level, at);
                 self.level = level;
+                self.listen_for_lock(x, x0, core_b);
                 (b, false)
             }
-            None => self.first_beats(env)?,
+            None => {
+                let first = self.first_beats(env);
+                self.listen_for_lock(x, x0, core_b);
+                first?
+            }
         };
         let off = x0 as f64 / fs;
         let beat = 3600.0 / self.bph as f64;
@@ -341,6 +358,18 @@ impl State {
         self.count_clipping(&c.clipped, off, core_a, core_b, kept_from);
 
         self.amplitude_job(numbered, off, off + x.len() as f64 / fs, core_b)
+    }
+
+    /// On Auto, listening's lock followed through the chunk's sound `x`
+    /// (from sample `x0`, its own stretch ending at `core_b`) at the rate
+    /// read at, in every chunk until a window locks at it, whether or not
+    /// a template is kept yet: live may lock later than the file's
+    /// template is kept ([`LockWatch`], #2548).
+    fn listen_for_lock(&mut self, x: &[f32], x0: usize, core_b: f64) {
+        if self.cfg.analysis.bph.is_none() {
+            let a = &self.cfg.analysis;
+            self.locks.listen(x, x0, core_b, self.fs, self.bph, a);
+        }
     }
 
     /// The beats of a chunk before a watch has been heard, and whether the
@@ -1009,6 +1038,7 @@ impl State {
             template: None,
             lock_try: None,
             lock_template_kept: false,
+            locks: LockWatch::default(),
             level: None,
             sides: beats::SideCheck::default(),
             jumps: Vec::new(),
@@ -1056,6 +1086,7 @@ impl State {
             sided: self.sides.sided().to_vec(),
             snippets: self.snippets.into_items(),
             lock_template_kept: self.lock_template_kept,
+            rate_guessed: self.cfg.analysis.bph.is_none() && !self.locks.heard(self.bph),
         }
     }
 }
@@ -1116,6 +1147,102 @@ fn lock_template(env: &[f32], fs: f64, bph: u32) -> Option<Vec<f32>> {
 
 /// The fewest beats a short window holds for live to lock on with them.
 pub(crate) const LOCK_BEATS: usize = 8;
+
+/// Listening's lock, followed through a file's sound on Auto as live
+/// would follow it (Norm on #2548): a pass every
+/// [`crate::live::LiveConfig`] `update_s` from the first sample, each on the
+/// `window_s` of sound before it once it has most of one, as live's
+/// passes are. Looked for until a window locks at the rate read at.
+#[derive(Clone, Debug, Default)]
+struct LockWatch {
+    /// The rates windows locked on to, in the order found.
+    rates: Vec<u32>,
+    /// The window's worth of sound before `tail_end`, the sample the last
+    /// chunk listened to ended at, for the windows that reach back into it.
+    tail: Vec<f32>,
+    tail_end: usize,
+}
+
+/// Whether listening on Auto locks on at `bph` anywhere in `samples`, as
+/// [`LockWatch`] follows it through a file read in chunks: the rate is
+/// heard there, though too little of the watch may be heard yet to judge
+/// it (Norm on #2548). Looks until the first window that locks at `bph`.
+pub(crate) fn lock_heard_in(samples: &[f32], fs: f64, bph: u32, a: &AnalysisConfig) -> bool {
+    let mut w = LockWatch::default();
+    w.listen(samples, 0, f64::INFINITY, fs, bph, a);
+    w.heard(bph)
+}
+
+impl LockWatch {
+    /// Whether a window locked on at `bph`.
+    fn heard(&self, bph: u32) -> bool {
+        self.rates.contains(&bph)
+    }
+
+    /// The passes ending in a chunk's own stretch, up to `core_b` seconds,
+    /// its sound `x` starting at sample `x0`, until one locks at `bph`.
+    fn listen(&mut self, x: &[f32], x0: usize, core_b: f64, fs: f64, bph: u32, a: &AnalysisConfig) {
+        if self.heard(bph) {
+            return;
+        }
+        let live = crate::live::LiveConfig::default();
+        let win = (live.window_s * fs).ceil() as usize;
+        let step = (live.update_s * fs).round().max(1.0) as usize;
+        // The sound from the tail's start, where it runs on into this
+        // chunk, to the end of the chunk's own stretch.
+        let x_end = x0 + x.len();
+        let end = if core_b.is_finite() {
+            ((core_b * fs).round() as usize).min(x_end)
+        } else {
+            x_end
+        };
+        let done = self.tail_end;
+        let runs_on = !self.tail.is_empty() && (x0..=x_end).contains(&done);
+        let (from, mut sound) = if runs_on {
+            (done - self.tail.len(), std::mem::take(&mut self.tail))
+        } else {
+            (x0, Vec::new())
+        };
+        let have = from + sound.len();
+        if end > have {
+            sound.extend_from_slice(&x[have - x0..end - x0]);
+        }
+        let to = from + sound.len();
+        // Each pass once, ending after the last listened to, with most of
+        // a window of sound behind it.
+        // Live's passes end a sample after each `update_s`: its first
+        // pass comes with the first sample, and each next one `update_s`
+        // after the last.
+        let after = done.max(from);
+        let first = 1 + after.div_ceil(step) * step;
+        let ends: Vec<usize> = (first..=to)
+            .step_by(step)
+            .filter(|&t| {
+                (t - t.saturating_sub(win).max(from)) as f64
+                    >= crate::live::PASS_SOUND_SHARE * win as f64
+            })
+            .collect();
+        // A few at a time over the cores, in order, so a watch heard at
+        // once costs a few windows and noise heard nowhere is read at the
+        // cores' pace.
+        let batch = 2 * std::thread::available_parallelism().map_or(1, |n| n.get());
+        'passes: for ends in ends.chunks(batch) {
+            let found = crate::cores::on_every_core(ends, |&t| {
+                let x = &sound[t.saturating_sub(win).max(from) - from..t - from];
+                crate::live::lock_rate_in(x, fs, a, live.min_snr)
+            });
+            for r in found.into_iter().flatten() {
+                self.rates.push(r);
+                if r == bph {
+                    break 'passes;
+                }
+            }
+        }
+        let keep = sound.len().min(win);
+        self.tail = sound[sound.len() - keep..].to_vec();
+        self.tail_end = to;
+    }
+}
 
 /// The beats of the first stretch a watch may be heard in, and the
 /// template they give.

@@ -896,6 +896,7 @@ fn a_takes_clock_corrects_the_readings_drawn() {
 fn context_log() -> BeatLog {
     BeatLog {
         lock_template_kept: false,
+        rate_guessed: false,
         sample_rate: 48000,
         duration_s: 120.0,
         bph: 28800,
@@ -1176,6 +1177,7 @@ fn views_leave_out_a_rate_reading_over_a_dropout() {
         .collect();
     let log = BeatLog {
         lock_template_kept: false,
+        rate_guessed: false,
         sample_rate: 48000,
         duration_s: 200.0,
         bph: 28800,
@@ -1466,6 +1468,7 @@ fn a_repeats_note_is_hover_only_on_a_short_plot() {
         .collect();
     let log = BeatLog {
         lock_template_kept: false,
+        rate_guessed: false,
         sample_rate: 48000,
         duration_s: 1200.0,
         bph: 28800,
@@ -2000,6 +2003,7 @@ fn allan_session_from(first: usize) -> Steadiness {
         .collect();
     let log = BeatLog {
         lock_template_kept: false,
+        rate_guessed: false,
         sample_rate: 48000,
         duration_s: 1200.0,
         bph: 28800,
