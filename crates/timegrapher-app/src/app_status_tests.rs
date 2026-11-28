@@ -330,39 +330,34 @@ fn the_status_bar_paints_the_signal_to_a_tenth() {
 }
 
 /// The signal "?" says what the bar's figure does (#2545): noise alone
-/// reads under doctor's faint line, and listening counts beats only from
-/// `live::MIN_SNR` up, on the figure the bar shows.
+/// reads under `live::MIN_SNR`, a watch whose sound stays under it counts
+/// no beat at any reading, and one over it counts beats. The real empty
+/// stand is in `app_corpus_tests`.
 #[test]
 fn the_signal_help_holds_for_noise_and_the_floor() {
-    use timegrapher_core::diagnose::NO_TICKS_SIGNAL_X;
-    use timegrapher_core::live::{LiveAnalyzer, LiveConfig, MIN_SNR};
+    use timegrapher_core::live::MIN_SNR;
     use timegrapher_core::synth::{generate, Rng, SynthConfig};
     let fs = 48_000;
-    let heard = |samples: &[f32]| {
-        let mut live = LiveAnalyzer::new(fs, LiveConfig::default());
-        for chunk in samples.chunks(fs as usize / 4) {
-            live.push(chunk);
-        }
-        let r = live.reading(10.0);
-        (r.snr.expect("a figure"), r.beats_used)
-    };
     let mut rng = Rng::new(3);
-    let noise: Vec<f32> = (0..fs * 15).map(|_| (0.05 * rng.normal()) as f32).collect();
-    let (x, beats) = heard(&noise);
-    assert!(
-        f64::from(x) < NO_TICKS_SIGNAL_X && beats == 0,
-        "noise: {x}× {beats}"
-    );
-    // About 3.8× and 5.2× on the synthetic watch.
-    for (snr_db, counted) in [(16.0, false), (19.0, true)] {
+    let noise: Vec<f32> = (0..fs * 20).map(|_| (0.05 * rng.normal()) as f32).collect();
+    for (x, beats) in super::tests::signal_every(&noise, fs, 2) {
+        assert!(x < MIN_SNR && beats == 0, "noise: {x}× {beats} beats");
+    }
+    let watch = |snr_db, duration_s, seed| {
         let cfg = SynthConfig {
-            duration_s: 15.0,
+            duration_s,
             snr_db,
+            seed,
             ..Default::default()
         };
-        let watch = generate(&cfg, |_| 270.0, |_| 0.0);
-        let (x, beats) = heard(&watch.samples);
-        assert_eq!(x >= MIN_SNR, counted, "{snr_db} dB: {x}×");
-        assert_eq!(beats > 0, counted, "{snr_db} dB: {x}× {beats} beats");
+        generate(&cfg, |_| 270.0, |_| 0.0).samples
+    };
+    for seed in [1, 2] {
+        // About 3.1×: no beat counted at any reading out to 60 s.
+        let read = super::tests::signal_every(&watch(14.0, 60.0, seed), fs, 2);
+        assert!(read.iter().all(|&(_, b)| b == 0), "seed {seed}: {read:?}");
+        // About 5.2×: beats counted by 15 s.
+        let read = super::tests::signal_every(&watch(19.0, 20.0, seed), fs, 15);
+        assert!(read.iter().any(|&(_, b)| b > 0), "seed {seed}: {read:?}");
     }
 }
