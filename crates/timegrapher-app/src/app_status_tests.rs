@@ -328,3 +328,41 @@ fn the_status_bar_paints_the_signal_to_a_tenth() {
     assert_ne!(line, format!("signal {s:.0}×"), "{text}");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// The signal "?" says what the bar's figure does (#2545): noise alone
+/// reads under doctor's faint line, and listening counts beats only from
+/// `live::MIN_SNR` up, on the figure the bar shows.
+#[test]
+fn the_signal_help_holds_for_noise_and_the_floor() {
+    use timegrapher_core::diagnose::NO_TICKS_SIGNAL_X;
+    use timegrapher_core::live::{LiveAnalyzer, LiveConfig, MIN_SNR};
+    use timegrapher_core::synth::{generate, Rng, SynthConfig};
+    let fs = 48_000;
+    let heard = |samples: &[f32]| {
+        let mut live = LiveAnalyzer::new(fs, LiveConfig::default());
+        for chunk in samples.chunks(fs as usize / 4) {
+            live.push(chunk);
+        }
+        let r = live.reading(10.0);
+        (r.snr.expect("a figure"), r.beats_used)
+    };
+    let mut rng = Rng::new(3);
+    let noise: Vec<f32> = (0..fs * 15).map(|_| (0.05 * rng.normal()) as f32).collect();
+    let (x, beats) = heard(&noise);
+    assert!(
+        f64::from(x) < NO_TICKS_SIGNAL_X && beats == 0,
+        "noise: {x}× {beats}"
+    );
+    // About 3.8× and 5.2× on the synthetic watch.
+    for (snr_db, counted) in [(16.0, false), (19.0, true)] {
+        let cfg = SynthConfig {
+            duration_s: 15.0,
+            snr_db,
+            ..Default::default()
+        };
+        let watch = generate(&cfg, |_| 270.0, |_| 0.0);
+        let (x, beats) = heard(&watch.samples);
+        assert_eq!(x >= MIN_SNR, counted, "{snr_db} dB: {x}×");
+        assert_eq!(beats > 0, counted, "{snr_db} dB: {x}× {beats} beats");
+    }
+}

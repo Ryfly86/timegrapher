@@ -3,6 +3,7 @@
 
 use std::sync::LazyLock;
 use timegrapher_core::beats::NO_WATCH_JITTER_FRACTION;
+use timegrapher_core::diagnose::NO_TICKS_SIGNAL_X;
 use timegrapher_core::distribution::{self, STRETCH_S};
 use timegrapher_core::live::MIN_SNR;
 use timegrapher_core::measure::{RATE_SE_MIN_S, RATE_WINDOW_S};
@@ -828,8 +829,9 @@ pub static HISTOGRAMS: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
 pub static SIGNAL: LazyLock<&'static str> = LazyLock::new(|| {
     format!(
         "How far the beats stand above the background noise: the \
-     typical beat's peak over the typical level between beats. Pure noise reads about \
-     2×; below {MIN_SNR:.0}× no beats are logged.\n\
+     typical beat's peak over the typical level between beats. Noise alone reads under \
+     {NO_TICKS_SIGNAL_X:.0}×. Under {MIN_SNR:.0}×, listening counts no beats unless they \
+     clip.\n\
      It measures loudness, not the shape of the tick: hum, knocks or a holder that \
      smears the sound are not caught by it."
     )
@@ -937,8 +939,15 @@ mod tests {
         assert!(HISTOGRAMS.concat().contains(&trim));
         let window = format!("2 s counts each {STRETCH_S:.0} seconds of beats");
         assert!(HISTOGRAMS.concat().contains(&window));
-        let floor = format!("below {MIN_SNR:.0}× no beats are logged");
-        assert!(SIGNAL.contains(&floor), "{}", *SIGNAL);
+        // The live floor and doctor's faint line, from core; the status
+        // tests check that noise alone reads under that line (#2545).
+        let floor = format!("Under {MIN_SNR:.0}×, listening counts no beats unless they clip");
+        let noise = format!("Noise alone reads under {NO_TICKS_SIGNAL_X:.0}×");
+        assert!(
+            SIGNAL.contains(&floor) && SIGNAL.contains(&noise),
+            "{}",
+            *SIGNAL
+        );
         let scatter = format!("is {:.0}% of a beat", percent(NO_WATCH_JITTER_FRACTION));
         assert!(NO_REGULAR_BEAT.contains(&scatter), "{}", *NO_REGULAR_BEAT);
     }
