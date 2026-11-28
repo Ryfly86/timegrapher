@@ -12,6 +12,8 @@
 #       service under the account `tgrunner`, which has no sudo and cannot
 #       see /home/peter. Installs the build packages, and this script as
 #       /usr/local/bin/tg-runner.
+#       Run it again (same TOKEN step) to update an installed machine's
+#       service settings: `tg-runner pause` first, `tg-runner resume` after.
 #   tg-runner pause          Stop now (before recording a take). Jobs on the
 #                            runners are cut off and their runs started again
 #                            on GitHub's runners.
