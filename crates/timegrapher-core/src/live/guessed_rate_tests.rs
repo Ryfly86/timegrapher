@@ -9,7 +9,7 @@ use crate::synth::{generate, SynthConfig};
 const FS: u32 = 48_000;
 
 /// 1 s of exact zeros, then `hiss_s` of uniform hiss of ±0.001, seeded.
-fn hiss(hiss_s: f64) -> Vec<f32> {
+pub(crate) fn hiss(hiss_s: f64) -> Vec<f32> {
     let mut seed: u64 = 0x2548;
     let mut x = vec![0.0_f32; FS as usize];
     x.extend((0..(hiss_s * FS as f64) as usize).map(|_| {

@@ -255,3 +255,22 @@ fn a_beat_sound_that_cant_be_read_is_none() {
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Hiss kept as its analysis alone opens with no beat rate, as with its
+/// sound (#2548): the log keeps that its rate was only guessed.
+#[test]
+fn hiss_kept_opens_with_no_beat_rate() {
+    let dir = scratch("hiss");
+    let audio = audio::Audio {
+        samples: crate::live::guessed_rate_tests::hiss(5.0),
+        sample_rate: 48_000,
+    };
+    let wav = dir.join("take_part01-001.wav");
+    audio::write_wav(&wav, &audio).unwrap();
+    let (sound, kept) = with_sound_and_kept(&dir, &wav);
+    assert!(sound.rate_guessed && kept.rate_guessed);
+    for log in [sound, kept] {
+        assert_eq!(LiveAnalyzer::from_log(log, LiveConfig::default()).bph(), None);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

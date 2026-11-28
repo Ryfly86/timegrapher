@@ -108,6 +108,26 @@ fn a_kept_lock_on_template_reads_back_from_the_copy() {
     assert!(decode(&bytes).is_none());
 }
 
+/// A rate only guessed reads back so from the copy (#2548): opened from
+/// it, the log gives no beat rate, as read from its sound.
+#[test]
+fn a_guessed_rate_reads_back_from_the_copy() {
+    let log = crate::stream::analyze_samples(
+        &crate::live::guessed_rate_tests::hiss(5.0),
+        48_000,
+        &StreamConfig::default(),
+    );
+    assert!(log.rate_guessed);
+    let bytes = encode(&log, 0.5);
+    let (back, _) = decode(&bytes).expect("the copy reads");
+    assert!(back.rate_guessed);
+    assert_eq!(encode(&back, 0.5), bytes);
+    let mut bad = bytes;
+    // The flag's byte, after the lock-on template's.
+    bad[16 + 4 + 4 + 16 + 4 + 8 + 1] = 2;
+    assert!(decode(&bad).is_none());
+}
+
 /// A copy is only read back for the same sound, engine settings and
 /// layout: a changed file, a changed setting or a damaged copy reads as
 /// no copy, never as other beats.
