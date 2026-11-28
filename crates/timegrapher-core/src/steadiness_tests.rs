@@ -2905,3 +2905,17 @@ fn an_autocorrelation_stays_within_one() {
     let r = acf(&cycle, 2);
     assert!(r[2] > 0.99 && r[2] <= 1.0, "{}", r[2]);
 }
+
+/// The autocorrelation's two edges (#2370): a series with no spread reads
+/// NaN at every lag, lag 0 included, and a lag whose pairs have no spread
+/// on one side reads 0, as nothing in them moves together.
+#[test]
+fn an_autocorrelation_without_spread_reads_nan_and_a_still_side_zero() {
+    let flat = acf(&[3.0; 12], 4);
+    assert_eq!(flat.len(), 5);
+    assert!(flat.iter().all(|v| v.is_nan()), "{flat:?}");
+    // Mean 0; at lag 2 the later side of every pair is 0.
+    let r = acf(&[1.0, -1.0, 0.0, 0.0, 0.0, 0.0], 2);
+    assert_eq!(r[0], 1.0);
+    assert_eq!(r[2], 0.0, "{r:?}");
+}

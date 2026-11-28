@@ -1022,8 +1022,8 @@ fn autocorrelation_less(
     // Gaps leave fewer pairs at a lag than a full series would have, and a
     // correlation read from few pairs strays far: each lag is weighed by
     // its pairs, and one read from under MIN_PAIRS counts for nothing. A
-    // lag read as the mean product over its pairs scatters about
-    // n/((n + 2) pairs) in square, so with every reading present this is
+    // lag read over its own pairs (#2370) scatters about 1/pairs in
+    // square on white readings, so with every reading present this is
     // the usual Ljung–Box Q; weighing it as the usual sum over all n
     // read the Q up to n²/(n − k)² too high, a quarter at lag 10 of 90
     // readings (#828).
