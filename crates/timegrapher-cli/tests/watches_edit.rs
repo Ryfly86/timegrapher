@@ -592,7 +592,10 @@ fn a_take_being_recorded_is_not_moved_kept_or_deleted() {
         assert_eq!(files(), before, "{args:?}");
     }
     assert_eq!(show(&base, "Pepsi")["takes"].as_array().unwrap().len(), 1);
-    assert!(show(&base, "Daytona")["takes"].as_array().unwrap().is_empty());
+    assert!(show(&base, "Daytona")["takes"]
+        .as_array()
+        .unwrap()
+        .is_empty());
     drop(r);
     let _ = std::fs::remove_dir_all(&base);
 }

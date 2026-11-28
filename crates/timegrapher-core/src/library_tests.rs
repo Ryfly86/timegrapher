@@ -2393,7 +2393,10 @@ fn a_take_being_recorded_is_not_renamed_moved_deleted_or_replaced() {
     lib.scan();
     assert!(crate::recorder::in_use(&t) && lib.watch_of(&t).is_some());
     let files = |d: &Path| {
-        let mut f: Vec<_> = fs::read_dir(d).unwrap().map(|e| e.unwrap().path()).collect();
+        let mut f: Vec<_> = fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
         f.sort();
         f
     };
