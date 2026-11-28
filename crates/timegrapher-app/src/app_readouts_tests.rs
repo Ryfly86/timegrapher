@@ -3,6 +3,7 @@
 
 use super::readouts::{beats_were_regular, no_watch_hover, reading_limits, take_limits};
 use super::tests::{frames, painted_text, screen, synthetic, synthetic_set, themed};
+use super::whole_tests::stopped_listened;
 use super::*;
 use timegrapher_core::synth::{generate, SynthConfig};
 
@@ -2816,58 +2817,6 @@ pub(super) fn stopped_short_return_as(
         *s = 1.5 * rms * ((x >> 33) as f32 / (1u64 << 31) as f32 - 0.5);
     }
     stopped_listened(base, &audio, prep)
-}
-
-/// `audio` at 48 kHz listened to through the capture, the app set up by
-/// `prep` first (its beat rate, say), as the window hears it, stopped,
-/// and its Stop read in.
-pub(super) fn stopped_listened(
-    base: &Path,
-    audio: &timegrapher_core::audio::Audio,
-    prep: impl FnOnce(&mut TimegrapherApp),
-) -> TimegrapherApp {
-    stopped_listened_locked(base, audio, prep).0
-}
-
-/// [`stopped_listened`], with the beat rate live had locked on to when
-/// it was stopped, if any (#2548).
-pub(super) fn stopped_listened_locked(
-    base: &Path,
-    audio: &timegrapher_core::audio::Audio,
-    prep: impl FnOnce(&mut TimegrapherApp),
-) -> (TimegrapherApp, Option<u32>) {
-    use timegrapher_core::capture::{Block, Event};
-    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    prep(&mut app);
-    app.reset_session(48000, "short return".into());
-    app.session.listen();
-    let info = app.info("short return", 48000, 16);
-    app.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
-    let tx = super::tests::queued_capture(&mut app, base);
-    for (k, samples) in audio.samples.chunks(960).enumerate() {
-        let us = 3e6 + (k * 960) as f64 / 48_000.0 * 1e6;
-        let at = std::time::UNIX_EPOCH + std::time::Duration::from_micros(us as u64);
-        let samples = samples.to_vec();
-        tx.send(Event::Audio(Block { samples, at })).unwrap();
-    }
-    while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
-    let locked = app.bench.recording.live.as_ref().and_then(|l| l.bph());
-    app.stop();
-    let t = std::time::Instant::now();
-    while app.stop_read_waits().is_some() {
-        app.poll_stop_read();
-        assert!(
-            t.elapsed().as_secs() < 120,
-            "the Stop read is still under way"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    app.poll_stop_read();
-    assert!(
-        app.stopped_take().is_some(),
-        "the take stopped is read whole"
-    );
-    (app, locked)
 }
 
 /// A watch put back for 9 s after noise, stopped, after 7 s of it heard
