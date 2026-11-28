@@ -294,9 +294,12 @@ pub(crate) fn lag_one(values: &[f64]) -> Option<f64> {
 /// `lag_one` over several stretches of one series in time order (the
 /// runs between gaps), read as one: each stretch less its own
 /// least-squares line, the products of neighbours within each stretch
-/// summed over all of them, over the root of the sums of squares of the
-/// same neighbours' two sides, as [`crate::steadiness::acf`] takes a lag
-/// (#2370). Stretches of fewer than three values are passed over.
+/// and the squares summed over all of them, each sum over its count of
+/// terms: the mean product of neighbours over the mean square. (The
+/// Steadiness autocorrelation, [`crate::steadiness::acf`], takes each lag
+/// over its own pairs' squares instead, #2370; this AR(1) estimate keeps
+/// its form, Norm on #2586.) Stretches of fewer than three values are
+/// passed over.
 #[cfg(test)]
 pub(crate) fn pooled_lag_one<'a>(stretches: impl IntoIterator<Item = &'a [f64]>) -> Option<f64> {
     pooled_lag_one_levels(&own_levels(stretches))
@@ -311,12 +314,10 @@ fn own_levels<'a>(stretches: impl IntoIterator<Item = &'a [f64]>) -> Vec<Level> 
 /// least-squares line, fitted over all its runs together in time order, so
 /// a missing window inside a level (a hole) leaves its line and its
 /// variation as they were; the products of neighbours are taken within
-/// each run only, never across a hole or a cut (#1637). The products are
-/// over the root of the same pairs' sums of squares, so the correlation
-/// stays within ±1 (#2370). Levels of fewer than three values are passed
-/// over.
+/// each run only, never across a hole or a cut (#1637). Levels of fewer
+/// than three values are passed over.
 fn pooled_lag_one_levels(levels: &[Level]) -> Option<f64> {
-    let (mut s1, mut a, mut b, mut n1) = (0.0, 0.0, 0.0, 0usize);
+    let (mut s0, mut n0, mut s1, mut n1) = (0.0, 0usize, 0.0, 0usize);
     for level in levels {
         let mut x: Vec<f64> = level.concat();
         if x.len() < 3 {
@@ -325,20 +326,19 @@ fn pooled_lag_one_levels(levels: &[Level]) -> Option<f64> {
         crate::dsp::detrend_line(&mut x);
         let m = x.iter().sum::<f64>() / x.len() as f64;
         x.iter_mut().for_each(|v| *v -= m);
+        s0 += x.iter().map(|v| v * v).sum::<f64>();
+        n0 += x.len();
         let mut at = 0;
         for run in level {
-            for w in x[at..at + run.len()].windows(2) {
-                s1 += w[0] * w[1];
-                a += w[0] * w[0];
-                b += w[1] * w[1];
-                n1 += 1;
-            }
+            let r = &x[at..at + run.len()];
+            s1 += r.windows(2).map(|w| w[0] * w[1]).sum::<f64>();
+            n1 += run.len().saturating_sub(1);
             at += run.len();
         }
     }
-    let d = (a * b).sqrt();
-    (n1 > 0 && d > 0.0)
-        .then(|| s1 / d)
+    let c0 = s0 / n0 as f64;
+    (n1 > 0 && c0 > 0.0)
+        .then(|| (s1 / n1 as f64) / c0)
         .filter(|r| r.is_finite())
 }
 
@@ -476,8 +476,9 @@ fn line_lag_one_bias(r: f64, n: f64) -> f64 {
 /// to `max_lag` once a least-squares polynomial with `params` terms
 /// (1, t, t², …) has been taken out of the readings present on a uniform
 /// grid (`present[i]`): each lag read as products of readings `k` apart,
-/// both present, over their count, over the mean square, as
-/// [`crate::steadiness`] reads its autocorrelation. Under noise of
+/// both present, over their count, over the mean square (the mean-product
+/// form [`pooled_lag_one`] reads, not the Steadiness autocorrelation's
+/// own-pairs form, #2370). Under noise of
 /// variance σ² the residuals' covariance is σ²(I − H), H the fit's hat
 /// matrix, so the mean square is about σ²(n − p)/n and a pair's product
 /// −σ²H_ij: the lag's correlation is −n/(n − p) times the mean H_ij over
