@@ -1794,15 +1794,20 @@ impl TimegrapherApp {
             "Lift",
             w,
         );
-        let hint = if self.lift_known() {
-            "The lift angle: type it, or pick one with ⏷.".to_string()
-        } else {
-            lift_hint(&self.bench.take.calibre, self.bench.take.lift_deg)
-        };
-        resp.on_hover_text(format!("{hint}{tail}"));
+        resp.on_hover_text(format!("{}{tail}", self.lift_hover()));
         if changed {
             self.set_lift(lift);
             self.save_card_to_watch();
+        }
+    }
+
+    /// The Lift field's hover, before what it adds about saving: how to
+    /// set a known lift, else why the lift on show is assumed (#2569).
+    pub(super) fn lift_hover(&self) -> String {
+        if self.lift_known() {
+            "The lift angle: type it, or pick one with ⏷.".to_string()
+        } else {
+            lift_hint(&self.bench.take.calibre, self.bench.take.lift_deg)
         }
     }
 
