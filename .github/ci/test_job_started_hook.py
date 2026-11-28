@@ -81,6 +81,7 @@ class Hook(unittest.TestCase):
         self.assertNotIn("-r", keep)
         self.assertIn('userdel -r "$USER_NAME"', wipe)
         self.assertEqual(body.count("userdel -r"), 1)
+        self.assertIn('rm -f "$HOME_DIR"/runner-*/.credentials* "$HOME_DIR"/runner-*/.runner', keep)
 
     def test_install_needs_a_token_only_for_a_runner_not_yet_registered(self):
         body = INSTALL.split("cmd_install() {", 1)[1].split("\n}\n", 1)[0]
@@ -106,8 +107,25 @@ class Hook(unittest.TestCase):
 
     def test_install_leaves_disk_for_every_runner_building_at_once(self):
         self.assertIn("local floor=$(( base + 40 * n ))", INSTALL)
-        # 100 GB for Peter's takes only when the runners share his disk.
-        self.assertIn('!= "$(df --output=source /home | tail -1)" ]; then base=20; fi', INSTALL)
+        # 100 GB for Peter's takes unless the runners' home is shown to be
+        # on another disk; a home not made yet keeps 100 (Vernon 112).
+        self.assertIn('if [ -n "$own" ] && [ -n "$home" ] && [ "$own" != "$home" ]; then base=20; fi', INSTALL)
+
+    def test_the_disk_floor_is_decided_after_the_runner_home_exists(self):
+        body = INSTALL.split("cmd_install() {", 1)[1].split("\n}\n", 1)[0]
+        self.assertLess(body.index('  mkdir -p "$HOME_DIR"\n'), body.index("  local base=100 own home\n"))
+        self.assertLess(body.index("  local floor=$(( base + 40 * n ))\n"),
+                        body.index("\nEnvironment=TG_MIN_FREE_GB=$floor\n"))
+
+    @NEEDS_BASH
+    def test_a_floor_base_df_cannot_name_keeps_100_gb(self):
+        body = INSTALL.split("cmd_install() {", 1)[1]
+        start = body.index("  local base=100 own home\n")
+        snippet = body[start:body.index("  local floor=", start)]
+        script = f'f() {{\nHOME_DIR=/no/such/runner-home\n{snippet}echo "$base"\n}}\nf\n'
+        got = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                             check=True).stdout.strip()
+        self.assertEqual(got, "100")
         self.assertIn("\nEnvironment=TG_MIN_FREE_GB=$floor\n", INSTALL)
 
 

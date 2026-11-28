@@ -165,13 +165,6 @@ cmd_install() {
   # each; 5: 18 GB each, near a hosted runner's 16 GB).
   local mem=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) * 3 / 4 / n / 1048576 ))
   [ "$mem" -le 24 ] || mem=24; [ "$mem" -ge 4 ] || mem=4
-  # A job checks free disk only when it starts, so the floor leaves room
-  # for every runner to build from cold at once (about 40 GB each).
-  # The 100 GB keeps room for Peter's takes, needed only when the runners
-  # share a disk with his files; on a disk of their own, 20 GB is slack.
-  local base=100
-  if [ "$(df --output=source "$HOME_DIR" | tail -1)" != "$(df --output=source /home | tail -1)" ]; then base=20; fi
-  local floor=$(( base + 40 * n ))
 
   say "== packages"
   apt-get update
@@ -191,6 +184,17 @@ cmd_install() {
   install -d -o root -g root -m 755 "$(dirname "$HOOK")"
   install -o root -g root -m 755 "$(dirname "$0")/job-started.sh" "$HOOK"
 
+  # A job checks free disk only when it starts, so the floor leaves room
+  # for every runner to build from cold at once (about 40 GB each).
+  # The 100 GB keeps room for Peter's takes, needed only when the runners
+  # share a disk with his files; on a disk of their own, 20 GB is slack.
+  # Decided once the home exists (above), and fails closed: if df cannot
+  # name both disks, it keeps 100.
+  local base=100 own home
+  own="$(df --output=source "$HOME_DIR" 2>/dev/null | tail -n +2)" || own=""
+  home="$(df --output=source /home 2>/dev/null | tail -n +2)" || home=""
+  if [ -n "$own" ] && [ -n "$home" ] && [ "$own" != "$home" ]; then base=20; fi
+  local floor=$(( base + 40 * n ))
   local free; free="$(df --output=avail -BG "$HOME_DIR" | tail -1 | tr -dc '0-9')"
   say "== disk: ${free} GB free on the disk that holds $HOME_DIR"
   say "   up to about 70 GB per runner (60 GB build folder, 7 GB audio); a job starts only with ${floor} GB free (${base} GB plus 40 GB per runner)"
@@ -283,6 +287,8 @@ cmd_uninstall() {
   # deleting the home with the account would empty the whole disk.
   if mountpoint -q "$HOME_DIR"; then
     userdel "$USER_NAME" 2>/dev/null || true
+    # No runner credentials left behind under a deleted account's UID.
+    rm -f "$HOME_DIR"/runner-*/.credentials* "$HOME_DIR"/runner-*/.runner
     say "kept $HOME_DIR: it is a mounted disk, not removed"
   else
     userdel -r "$USER_NAME" 2>/dev/null || true
