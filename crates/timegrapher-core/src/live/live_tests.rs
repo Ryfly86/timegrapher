@@ -268,6 +268,23 @@ fn a_muted_input_has_no_signal_figure() {
 }
 
 #[test]
+fn no_beat_has_no_signal_figure() {
+    // No beat has no peak to measure, so no figure, over sound as over
+    // digital silence: never a 0 that the status bar would show as a
+    // measured "signal 0.0×" (#2546). A pass's reading carries this
+    // figure of the beats it found, as `doctor` does.
+    let fs = 48_000.0;
+    let env = vec![0.01f32; 2 * fs as usize];
+    assert_eq!(signal_figure(&env, fs, &[]), None);
+    let beats = [Beat {
+        index: 0,
+        time: 1.0,
+        quality: 1.0,
+    }];
+    assert_eq!(signal_figure(&env, fs, &beats), Some(1.0));
+}
+
+#[test]
 fn one_silence_is_one_break() {
     // A 6 s silence while listening: the beats step more than once
     // before they are found again, but the whole take counts one
