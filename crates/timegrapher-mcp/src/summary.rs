@@ -327,9 +327,15 @@ fn take(doc: &Value) -> String {
             Some("take") if settings["lift_known"] == true => {
                 "the take's, from its session file".to_string()
             }
-            Some("take") => format!(
+            Some("take") if l == timegrapher_core::take::DEFAULT_LIFT_DEG => format!(
                 "the take's, the default it was first recorded with, not one set for \
                  the watch; {assumed}"
+            ),
+            // Any other unchecked value is the session file's own
+            // assumption, never the default (#2476).
+            Some("take") => format!(
+                "the take's, assumed in its session file, not one set for the watch; \
+                 {assumed}"
             ),
             Some("calibre") => match settings["calibre"].as_str() {
                 Some(cal) => format!("the {cal}'s"),
@@ -855,6 +861,19 @@ mod tests {
             "Lift angle 52°: the take's, the default it was first recorded with, not one set \
              for the watch; the amplitude depends on it."
         ));
+        let mut d = doc.clone();
+        d["input"]["settings"]["lift_from"] = json!("take");
+        d["input"]["settings"]["lift_known"] = json!(false);
+        d["input"]["settings"]["lift_deg"] = json!(36.0);
+        let assumed = lead(&d).unwrap();
+        assert!(
+            assumed.contains(
+                "Lift angle 36°: the take's, assumed in its session file, not one set for \
+                 the watch; the amplitude depends on it."
+            ),
+            "{assumed}"
+        );
+        assert!(!assumed.contains("default"), "{assumed}");
         assert!(from("calibre", true, json!("ETA 2824-2"))
             .contains("Lift angle 52°: the ETA 2824-2's."));
     }
