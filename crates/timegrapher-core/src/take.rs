@@ -12,6 +12,7 @@ use crate::clean::Cuts;
 use crate::clock::{self, ClockFit};
 use crate::session::{self, Manifest, Measurement, RecordingEntry};
 use crate::stream::{BeatLog, StreamConfig};
+use crate::usbclock::UsbClock;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -860,13 +861,11 @@ pub fn correction(
 }
 
 /// The sound card's error read from the USB lines in the first of
-/// `files` ([`clock::usb_lines`]), with its source text; `None` when the
-/// recording has none, or lines that don't apply
-/// ([`crate::usbclock::UsbClock::applies`]).
-pub fn usb(files: &[PathBuf]) -> Result<Option<(f64, String)>, String> {
-    Ok(clock::usb_lines(files)?
-        .and_then(crate::usbclock::UsbClock::applied)
-        .map(|c| c.correction()))
+/// `files` ([`clock::usb_lines`]); `None` when the recording has none.
+/// Lines that don't apply ([`UsbClock::applies`]) are given too:
+/// [`read_clock`] keeps them out of the clock and says why (#2298).
+pub fn usb(files: &[PathBuf]) -> Result<Option<UsbClock>, String> {
+    clock::usb_lines(files)
 }
 
 /// The correction known for a take with session file `m` whose first
@@ -922,6 +921,8 @@ pub struct OpenedEntry {
     pub clock_ppm: Option<f64>,
     /// Where the clock came from, in words ([`clock_source_text`]).
     pub clock_source: Option<String>,
+    /// The USB lines read, when they don't apply ([`ReadClock::usb_not_used`]).
+    pub usb_not_used: Option<UsbClock>,
     /// The clock log's text, when the entry has one.
     pub clock_text: Option<String>,
     pub breaks: Vec<Break>,
@@ -1095,7 +1096,7 @@ pub fn open_entry(
     m: &Manifest,
     e: &RecordingEntry,
     s: &EntrySettings,
-    usb: impl FnOnce(&[PathBuf]) -> Result<Option<(f64, String)>, String>,
+    usb: impl FnOnce(&[PathBuf]) -> Result<Option<UsbClock>, String>,
     correction: impl FnOnce(&Path) -> Result<Option<(f64, String)>, String>,
     progress: impl FnMut(f64, f64),
 ) -> Result<OpenedEntry, String> {
@@ -1142,7 +1143,7 @@ pub fn open_files(
     files: &[PathBuf],
     clock_log: Option<&Path>,
     s: &EntrySettings,
-    usb: impl FnOnce(&[PathBuf]) -> Result<Option<(f64, String)>, String>,
+    usb: impl FnOnce(&[PathBuf]) -> Result<Option<UsbClock>, String>,
     correction: impl FnOnce(&Path) -> Result<Option<(f64, String)>, String>,
     progress: impl FnMut(f64, f64),
 ) -> Result<OpenedEntry, String> {
@@ -1184,7 +1185,7 @@ fn open_sound(
     sound: Sound,
     m: &Manifest,
     s: &EntrySettings,
-    usb: impl FnOnce(&[PathBuf]) -> Result<Option<(f64, String)>, String>,
+    usb: impl FnOnce(&[PathBuf]) -> Result<Option<UsbClock>, String>,
     correction: impl FnOnce(&Path) -> Result<Option<(f64, String)>, String>,
     progress: impl FnMut(f64, f64),
 ) -> Result<OpenedEntry, String> {
@@ -1207,6 +1208,7 @@ fn open_sound(
         from: clock_from,
         ppm: clock_ppm,
         source: clock_source,
+        usb_not_used,
     } = entry_clock(
         kept.as_ref(),
         &files,
@@ -1230,6 +1232,7 @@ fn open_sound(
         clock_from,
         clock_ppm,
         clock_source,
+        usb_not_used,
         clock_text,
         breaks,
         unlisted,
@@ -1351,27 +1354,35 @@ pub struct ReadClock {
     pub ppm: Option<f64>,
     /// Where the clock came from, in words ([`clock_source_text`]).
     pub source: Option<String>,
+    /// The USB lines read, when they don't apply ([`UsbClock::applies`]):
+    /// kept out of the clock, and said ([`Caveat::UsbLinesNotUsed`]).
+    ///
+    /// [`Caveat::UsbLinesNotUsed`]: crate::measure::Caveat::UsbLinesNotUsed
+    pub usb_not_used: Option<UsbClock>,
 }
 
 /// A take's clock, as every surface reads it: [`clock`] from its clock
 /// log (`log`: its text, and the file it was read from), the USB lines
-/// `usb` gives and the correction `correction` gives (each ppm fast, with
-/// its words), on sound at `rate` Hz with `bytes_per_frame`, `duration_s`
-/// long; with its steady error and where it came from in words, said
-/// once for every surface. A clock log makes a correction unneeded, so
+/// `usb` gives and the correction `correction` gives (each ppm fast, the
+/// correction with its words), on sound at `rate` Hz with
+/// `bytes_per_frame`, `duration_s` long; with its steady error and where
+/// it came from in words, said once for every surface. USB lines that
+/// don't apply ([`UsbClock::applies`]) correct nothing and are given back
+/// as `usb_not_used`. A clock log makes a correction unneeded, so
 /// `correction` is asked only without one, and before `usb`.
 pub fn read_clock(
     (text, path): (Option<&str>, Option<&Path>),
     (rate, bytes_per_frame): (u32, u32),
     duration_s: f64,
-    usb: impl FnOnce() -> Result<Option<(f64, String)>, String>,
+    usb: impl FnOnce() -> Result<Option<UsbClock>, String>,
     correction: impl FnOnce() -> Result<Option<(f64, String)>, String>,
 ) -> Result<ReadClock, String> {
     let correction_known = match text {
         Some(_) => None,
         None => correction()?,
     };
-    let usb_known = usb()?;
+    let usb_read = usb()?;
+    let usb_known = usb_read.and_then(UsbClock::applied).map(|c| c.correction());
     let usb_ppm = usb_known.as_ref().map(|(p, _)| *p);
     let correction_ppm = correction_known.as_ref().map(|(p, _)| *p);
     let fit = clock(
@@ -1405,6 +1416,7 @@ pub fn read_clock(
         from,
         ppm,
         source,
+        usb_not_used: usb_read.filter(|c| !c.applies()),
     })
 }
 
@@ -1423,31 +1435,24 @@ fn entry_clock(
     card_clock: bool,
     log: (Option<&str>, Option<&Path>),
     duration_s: f64,
-    usb: impl FnOnce(&[PathBuf]) -> Result<Option<(f64, String)>, String>,
+    usb: impl FnOnce(&[PathBuf]) -> Result<Option<UsbClock>, String>,
     correction: impl FnOnce(&Path) -> Result<Option<(f64, String)>, String>,
 ) -> Result<ReadClock, String> {
     match kept {
         _ if card_clock => Ok(ReadClock::default()),
         // Read as it was recorded: its sound is not here.
         Some(k) => {
-            let usb_known = k
-                .header
-                .usb_clock
-                .and_then(|u| {
-                    crate::usbclock::UsbClock {
-                        ppm: u.ppm,
-                        lines: u.lines,
-                        spread_ppm: u.spread_ppm,
-                    }
-                    .applied()
-                })
-                .map(|u| u.correction());
+            let usb_read = k.header.usb_clock.map(|u| UsbClock {
+                ppm: u.ppm,
+                lines: u.lines,
+                spread_ppm: u.spread_ppm,
+            });
             let h = &k.header;
             read_clock(
                 log,
                 (h.sample_rate, h.bytes_per_frame),
                 duration_s,
-                || Ok(usb_known),
+                || Ok(usb_read),
                 || {
                     Ok(m.card_ppm
                         .map(|p| (p, format!("card_ppm_fast {p} in {MANIFEST}"))))
@@ -1484,7 +1489,7 @@ pub fn measure_entry(
     m: &Manifest,
     e: &RecordingEntry,
     s: &EntrySettings,
-    usb: impl FnOnce(&[PathBuf]) -> Result<Option<(f64, String)>, String>,
+    usb: impl FnOnce(&[PathBuf]) -> Result<Option<UsbClock>, String>,
     correction: impl FnOnce(&Path) -> Result<Option<(f64, String)>, String>,
 ) -> Result<EntryRead, EntryError> {
     let opened = open_entry(base, m, e, s, usb, correction, |_, _| {})?;
@@ -1508,6 +1513,7 @@ pub fn measure_opened(
         clock_from,
         clock_ppm,
         clock_source,
+        usb_not_used,
         clock_text,
         breaks,
         unlisted,
@@ -1551,6 +1557,13 @@ pub fn measure_opened(
     measurement.judge_lock(bph_set, &log);
     measurement.clock_ppm = clock_ppm;
     measurement.clock_source = clock_source.clone();
+    // Lines that don't apply are said, as `analyze` says them (#2298).
+    if let Some(c) = usb_not_used {
+        crate::measure::add(
+            &mut measurement.caveats,
+            crate::measure::Caveat::UsbLinesNotUsed { ppm: c.ppm },
+        );
+    }
     Ok(EntryRead {
         files,
         kept,

@@ -147,6 +147,9 @@ pub struct TakeContext {
     pub clock_from: Option<ClockFrom>,
     pub clock_ppm: Option<f64>,
     pub clock_source: Option<String>,
+    /// The USB lines read, when they don't apply
+    /// ([`take::ReadClock::usb_not_used`]).
+    pub usb_not_used: Option<crate::usbclock::UsbClock>,
     pub breaks: Vec<Break>,
     pub unlisted: Option<breaks::Unlisted>,
     /// The take's sound files in the order read; empty for a take kept as
@@ -297,7 +300,7 @@ impl TakeContext {
         m: &Manifest,
         settings: EntrySettings,
         masks: Masks,
-        usb: impl FnOnce(&[PathBuf]) -> Result<Option<(f64, String)>, String>,
+        usb: impl FnOnce(&[PathBuf]) -> Result<Option<crate::usbclock::UsbClock>, String>,
         correction: impl FnOnce(&Path) -> Result<Option<(f64, String)>, String>,
         progress: impl FnMut(f64, f64),
     ) -> Result<(TakeContext, BeatLog), String> {
@@ -332,6 +335,7 @@ impl TakeContext {
             clock_from: opened.clock_from,
             clock_ppm: opened.clock_ppm,
             clock_source: opened.clock_source,
+            usb_not_used: opened.usb_not_used,
             breaks: opened.breaks,
             unlisted: opened.unlisted,
             files,
@@ -641,7 +645,7 @@ pub fn measure_entries(
     base: &Path,
     m: &Manifest,
     s: &EntrySettings,
-    usb: impl Fn(&[PathBuf]) -> Result<Option<(f64, String)>, String>,
+    usb: impl Fn(&[PathBuf]) -> Result<Option<crate::usbclock::UsbClock>, String>,
     correction: impl Fn(&Path) -> Result<Option<(f64, String)>, String>,
     mut progress: impl FnMut(f64, f64),
 ) -> Vec<Result<take::EntryRead, take::EntryError>> {

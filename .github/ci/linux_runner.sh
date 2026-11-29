@@ -40,6 +40,24 @@
 # is used (otg-linux on a tie), and only its runners count.
 # Inputs: TRUSTED, SWITCH, REGRESS, REPO, GH_TOKEN. Offline tests: test_linux_runner.py.
 set -u
+# "<idle otg-linux> <idle tg-linux>". With gh where it is installed (GitHub's
+# runners); else curl and jq, which the workstation has (otg-runner.sh's
+# PACKAGES) and gh is not among, for ci.yml's Summary runner step run in a
+# test half there. The token goes to curl on stdin, not its command line.
+filter='[.runners[] | select(.status == "online" and .busy == false) | [.labels[].name]] as $idle
+  | ([$idle[] | select(index("otg-linux"))] | length | tostring) + " "
+  + ([$idle[] | select(index("tg-linux"))] | length | tostring)'
+idle_counts() {
+  local url="repos/$REPO/actions/runners?per_page=100"
+  if command -v gh >/dev/null 2>&1; then
+    gh api "$url" --jq "$filter"
+  else
+    set -o pipefail
+    printf 'header = "Authorization: Bearer %s"\n' "$GH_TOKEN" \
+      | curl -fsS -K - -H "Accept: application/vnd.github+json" "${GITHUB_API_URL:-https://api.github.com}/$url" \
+      | jq -r "$filter"
+  fi
+}
 hosted='"ubuntu-24.04"'
 label=otg-linux
 idle=0
@@ -49,10 +67,7 @@ elif [ "${SWITCH:-}" = off ]; then
   echo "SELF_HOSTED_LINUX is off: GitHub's runners."
 elif [ -z "${GH_TOKEN:-}" ]; then
   echo "No RUNNER_STATUS_TOKEN: GitHub's runners."
-elif ! counts="$(gh api "repos/$REPO/actions/runners?per_page=100" \
-    --jq '[.runners[] | select(.status == "online" and .busy == false) | [.labels[].name]] as $idle
-      | ([$idle[] | select(index("otg-linux"))] | length | tostring) + " "
-      + ([$idle[] | select(index("tg-linux"))] | length | tostring)')"; then
+elif ! counts="$(idle_counts)"; then
   echo "Could not read the runners: GitHub's runners."
 else
   read -r otg tg rest <<< "$counts"

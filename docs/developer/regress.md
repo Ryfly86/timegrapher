@@ -37,6 +37,9 @@ When the first argument is a checkout of it (a folder with `corpus.json`),
   `--take`. It skips files already present with the right SHA-256 and checks
   each download against `corpus.json`. It uses `curl`, which macOS, Windows
   10 and later and most Linux systems have.
+- `--fetch-only` downloads and checks the same files as `--fetch`, then stops
+  without reading a take or opening the baseline. CI's app and MCP checks
+  use it to bring the audio their own tests read.
 - `--smoke` also runs the corpus's *smoke* takes, which have no tg reference,
   through the engine. Such a take fails if the engine panics. Stopping
   with an error is fine, and the beats found are listed so odd behaviour
