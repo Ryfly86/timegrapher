@@ -2218,4 +2218,31 @@ unix_s,frames
         assert!(fit.breaks.is_empty(), "{:?}", fit.breaks);
         assert!(fit.ppm.abs() < 1.0, "ppm {}", fit.ppm);
     }
+
+    #[test]
+    fn known_steps_between_two_log_lines_keep_their_own_seconds() {
+        // Two glitches 2 s apart between the log's lines at 50 s and 60 s,
+        // each 0.1 s of sound lost and measured (#2605), on a card 20 ppm
+        // slow: each is a break at its own second with its own gap, the
+        // fit's rate is the card's, and true time adds each gap (#2613).
+        let k = 1.0 + 20e-6;
+        let step = |a: f64| 0.1 * [55.0, 57.0].iter().filter(|&&g| a > g).count() as f64;
+        let pairs: Vec<(f64, f64)> = (0..=60)
+            .map(|i| i as f64 * 10.0)
+            .map(|a| (a, 1.79e9 + (a + step(a)) * k))
+            .collect();
+        let mut fit = ClockFit::for_rates(&pairs).unwrap();
+        let listed = [55.0, 57.0].map(|audio_s| Break {
+            audio_s,
+            gap_s: 0.1 * k,
+        });
+        fit.place_breaks(&listed);
+        assert!(fit.corrects(), "{fit:?}");
+        assert!((fit.ppm + 20.0).abs() < 1e-3, "{fit:?}");
+        let at: Vec<(f64, f64)> = fit.breaks.iter().map(|b| (b.audio_s, b.gap_s)).collect();
+        assert_eq!(at, [(55.0, 0.1 * k), (57.0, 0.1 * k)]);
+        let span = |a: f64, b: f64| fit.map(b) - fit.map(a);
+        assert!((span(50.0, 60.0) - (10.0 + 0.2) * k).abs() < 1e-6);
+        assert!((span(50.0, 56.0) - (6.0 + 0.1) * k).abs() < 1e-6);
+    }
 }
