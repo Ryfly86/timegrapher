@@ -6,6 +6,7 @@
 
 use timegrapher_core::analysis::{analyze, AnalysisConfig};
 use timegrapher_core::audio::Audio;
+use timegrapher_core::cores::on_every_core;
 use timegrapher_core::live::{
     finding_s, LiveAnalyzer, LiveConfig, LiveReading, TrendReading, AVERAGES, SCATTER_LOOKBACK_S,
 };
@@ -85,7 +86,8 @@ const CASES: [(u32, Option<u32>, bool); 6] = [
 /// its beats missing.
 #[test]
 fn live_reads_the_watch_across_a_gap_as_analyze_does() {
-    for (bph, set_bph, noise) in CASES {
+    // Each case is read on its own; they run side by side.
+    on_every_core(&CASES, |&(bph, set_bph, noise)| {
         let audio = gapped(bph, 40.0, noise);
         let at = format!("{bph} at {set_bph:?}, noise {noise}");
         let a = analyze(&audio, &set(set_bph)).summary;
@@ -118,7 +120,7 @@ fn live_reads_the_watch_across_a_gap_as_analyze_does() {
         let heard = r.rate_s_per_day.expect("a live rate");
         assert!((heard - rate).abs() < 0.05, "{at}: {heard} for {rate}");
         assert!(missing(&r.caveats), "{at}: {:?}", r.caveats);
-    }
+    });
 }
 
 /// Whether a reading says "No Regular Beat": no watch, and no beat being
@@ -133,8 +135,10 @@ fn no_regular_beat(r: &LiveReading) -> bool {
 /// of the jump.
 #[test]
 fn after_a_gap_the_watch_is_found_until_it_is_read() {
-    let mut bad = Vec::new();
-    for (bph, set_bph, noise) in CASES {
+    // Each case is read on its own; they run side by side and their
+    // findings come back in this order.
+    let bad = on_every_core(&CASES, |&(bph, set_bph, noise)| {
+        let mut bad = Vec::new();
         let audio = gapped(bph, 110.0, noise);
         let mut l = LiveAnalyzer::new(audio.sample_rate, live_cfg(set_bph));
         let mut readings: Vec<(f64, Vec<LiveReading>)> = Vec::new();
@@ -187,7 +191,9 @@ fn after_a_gap_the_watch_is_found_until_it_is_read() {
                 ));
             }
         }
-    }
+        bad
+    })
+    .concat();
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
@@ -208,8 +214,10 @@ fn verdict(r: &LiveReading) -> &'static str {
 /// the state may differ: wherever both show figures, they agree.
 #[test]
 fn the_saved_trend_after_a_gap_is_lives_reading() {
-    let mut bad = Vec::new();
-    for (bph, set_bph, noise) in CASES {
+    // Each case is read on its own; they run side by side and their
+    // findings come back in this order.
+    let bad = on_every_core(&CASES, |&(bph, set_bph, noise)| {
+        let mut bad = Vec::new();
         let audio = gapped(bph, 130.0, noise);
         let mut l = LiveAnalyzer::new(audio.sample_rate, live_cfg(set_bph));
         for c in audio.samples.chunks(4800) {
@@ -261,7 +269,9 @@ fn the_saved_trend_after_a_gap_is_lives_reading() {
                 }
             }
         }
-    }
+        bad
+    })
+    .concat();
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
@@ -307,63 +317,66 @@ fn past_lift(average_s: f64) -> f64 {
 /// lift ([`past_lift`]) says No Regular Beat.
 #[test]
 fn a_short_burst_in_the_noise_after_a_watch_is_no_watch() {
-    let mut bad = Vec::new();
-    for set_bph in [Some(18_000), None] {
-        for burst in [true, false] {
-            let audio = lifted(burst);
-            let mut l = LiveAnalyzer::new(audio.sample_rate, live_cfg(set_bph));
-            for c in audio.samples.chunks(4800) {
-                l.push(c);
-                let t = l.duration_s();
-                if t <= 30.0 {
-                    continue;
-                }
-                for average_s in AVERAGES {
-                    let r = l.reading(average_s);
-                    let at = format!("{set_bph:?}, burst {burst}, {average_s} s at {t:.1} s");
-                    let figures = [r.rate_s_per_day, r.amplitude_deg, r.beat_error_ms];
-                    // (f1) No figures once the reading is past the lift.
-                    // With the burst, none from the burst on either,
-                    // whatever the average still holds (Norm on #2247).
-                    let checked = t > past_lift(average_s) || (burst && t >= 80.0);
-                    if checked && figures != [None; 3] {
-                        bad.push(format!("{at}: figures {figures:?}"));
-                    }
-                    let finding_ok = burst && (80.0..80.0 + finding_s(average_s)).contains(&t);
-                    if r.finding_beat && !finding_ok {
-                        bad.push(format!("{at}: Finding the Beat"));
-                    }
-                    // (f3) No Regular Beat once the average is past the lift.
-                    if !burst && t > past_lift(average_s) && !no_regular_beat(&r) {
-                        bad.push(format!("{at}: not No Regular Beat: {:?}", r.caveats));
-                    }
-                }
+    // Each case is read on its own; they run side by side and their
+    // findings come back in this order.
+    let cases = [Some(18_000), None].map(|set_bph| [true, false].map(|burst| (set_bph, burst)));
+    let bad = on_every_core(cases.as_flattened(), |&(set_bph, burst)| {
+        let mut bad = Vec::new();
+        let audio = lifted(burst);
+        let mut l = LiveAnalyzer::new(audio.sample_rate, live_cfg(set_bph));
+        for c in audio.samples.chunks(4800) {
+            l.push(c);
+            let t = l.duration_s();
+            if t <= 30.0 {
+                continue;
             }
-            // The burst is logged as beats, so the noise before it lies
-            // between two runs of beats: the case the hole rule opens.
-            let logged = l.beats().iter().any(|b| (80.0..84.0).contains(&b.time));
-            if burst != logged {
-                bad.push(format!(
-                    "{set_bph:?}, burst {burst}: beats logged in it {logged}"
-                ));
-            }
-            // (f2) The saved take's trend agrees: no figures after the lift.
-            let saved = LiveAnalyzer::from_log(saved_log(&audio, set_bph), live_cfg(set_bph));
             for average_s in AVERAGES {
-                for p in saved
-                    .trend(average_s)
-                    .iter()
-                    .filter(|p| p.t > past_lift(average_s) || (burst && p.t >= 80.0))
-                {
-                    if p.heard || p.rate_s_per_day.is_some() {
-                        bad.push(format!(
-                            "saved, {set_bph:?}, burst {burst}, {average_s} s at {:.1} s: {:?}",
-                            p.t, p.rate_s_per_day
-                        ));
-                    }
+                let r = l.reading(average_s);
+                let at = format!("{set_bph:?}, burst {burst}, {average_s} s at {t:.1} s");
+                let figures = [r.rate_s_per_day, r.amplitude_deg, r.beat_error_ms];
+                // (f1) No figures once the reading is past the lift.
+                // With the burst, none from the burst on either,
+                // whatever the average still holds (Norm on #2247).
+                let checked = t > past_lift(average_s) || (burst && t >= 80.0);
+                if checked && figures != [None; 3] {
+                    bad.push(format!("{at}: figures {figures:?}"));
+                }
+                let finding_ok = burst && (80.0..80.0 + finding_s(average_s)).contains(&t);
+                if r.finding_beat && !finding_ok {
+                    bad.push(format!("{at}: Finding the Beat"));
+                }
+                // (f3) No Regular Beat once the average is past the lift.
+                if !burst && t > past_lift(average_s) && !no_regular_beat(&r) {
+                    bad.push(format!("{at}: not No Regular Beat: {:?}", r.caveats));
                 }
             }
         }
-    }
+        // The burst is logged as beats, so the noise before it lies
+        // between two runs of beats: the case the hole rule opens.
+        let logged = l.beats().iter().any(|b| (80.0..84.0).contains(&b.time));
+        if burst != logged {
+            bad.push(format!(
+                "{set_bph:?}, burst {burst}: beats logged in it {logged}"
+            ));
+        }
+        // (f2) The saved take's trend agrees: no figures after the lift.
+        let saved = LiveAnalyzer::from_log(saved_log(&audio, set_bph), live_cfg(set_bph));
+        for average_s in AVERAGES {
+            for p in saved
+                .trend(average_s)
+                .iter()
+                .filter(|p| p.t > past_lift(average_s) || (burst && p.t >= 80.0))
+            {
+                if p.heard || p.rate_s_per_day.is_some() {
+                    bad.push(format!(
+                        "saved, {set_bph:?}, burst {burst}, {average_s} s at {:.1} s: {:?}",
+                        p.t, p.rate_s_per_day
+                    ));
+                }
+            }
+        }
+        bad
+    })
+    .concat();
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }

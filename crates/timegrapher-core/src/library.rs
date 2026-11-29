@@ -62,8 +62,9 @@ pub const CACHE_FILE: &str = ".cache.json";
 /// gained `rate_corrected_s_per_day`. 3: a recording's USB lines correct
 /// that rate over its clock log. 4: a take gained `wind_h` (#1665). 5: a
 /// take kept as its parts alone, its save never finished, reads to its
-/// last part (2c of #1514).
-const CACHE_FORMAT: u32 = 5;
+/// last part (2c of #1514). 6: a take whose clock a scan left for later
+/// ([`Clocks::Later`]) is listed as such (#2413).
+const CACHE_FORMAT: u32 = 6;
 pub const LOCK_FILE: &str = ".library.lock";
 /// The folder of takes not yet filed under a watch.
 pub const UNSORTED: &str = "Unsorted";
@@ -1326,6 +1327,27 @@ pub struct Library {
     /// This scan's number among every [`Library::scan`] in this process
     /// ([`SCANS`]).
     scanned: u64,
+    /// When a scan works out a changed take's clock ([`Clocks`]).
+    clocks: Clocks,
+    /// The takes whose clock the last scan left for later, by folder.
+    clocks_unread: Vec<PathBuf>,
+}
+
+/// When a scan works out the clock of a take it reads afresh, for the
+/// rate the take kept at its end ([`AtEnd::rate_corrected_s_per_day`]):
+/// the USB lines in up to ten minutes of its sound
+/// ([`crate::clock::usb_lines`]), about 2 s a take of ten minutes or more
+/// (#2413).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Clocks {
+    /// In the scan: the command line, which lists that rate.
+    #[default]
+    Now,
+    /// After it ([`read_clock`], then a scan again): the app, which
+    /// doesn't show that rate and mustn't wait on the frame for it. Till
+    /// then the take keeps no corrected rate, and the cache says its clock
+    /// is unread, so the command line works it out itself.
+    Later,
 }
 
 /// How many times [`Library::scan`] has run in this process, in any
@@ -1358,6 +1380,10 @@ struct Cache {
     format: u32,
     /// By the take's path in the library, `/`-separated.
     takes: BTreeMap<String, (Stamp, Take)>,
+    /// The takes, by the same path, whose clock was left for later
+    /// ([`Clocks::Later`]): each is read again at the next scan.
+    #[serde(default)]
+    clocks_unread: std::collections::BTreeSet<String>,
 }
 
 impl Library {
@@ -1383,14 +1409,20 @@ impl Library {
     /// The library at `root`, scanned. Its `library.toml` must be one this
     /// version reads.
     pub fn open(root: &Path) -> Result<Library, String> {
-        Library::open_as(root, true)
+        Library::open_as(root, true, Clocks::Now)
+    }
+
+    /// [`Library::open`], its scans working out a changed take's clock
+    /// when `clocks` says ([`Clocks`]).
+    pub fn open_with(root: &Path, clocks: Clocks) -> Result<Library, String> {
+        Library::open_as(root, true, clocks)
     }
 
     /// The library at `root`, scanned, to read only: it takes no lock and
     /// writes nothing, not even the cache, so a copy of the app that has
     /// it open is not disturbed. For the command line.
     pub fn read(root: &Path) -> Result<Library, String> {
-        Library::open_as(root, false)
+        Library::open_as(root, false, Clocks::Now)
     }
 
     /// The library at `root`, to add takes to even while a copy of the app
@@ -1406,7 +1438,7 @@ impl Library {
         Ok(lib)
     }
 
-    fn open_as(root: &Path, locked: bool) -> Result<Library, String> {
+    fn open_as(root: &Path, locked: bool, clocks: Clocks) -> Result<Library, String> {
         let p = root.join(LIBRARY_FILE);
         let text = fs::read_to_string(&p).map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
@@ -1441,6 +1473,8 @@ impl Library {
             lock,
             adding: false,
             scanned: 0,
+            clocks,
+            clocks_unread: Vec::new(),
         };
         lib.clear_stale_adds();
         lib.scan();
@@ -1464,11 +1498,26 @@ impl Library {
     /// The library at `root`, made there first when the folder is missing
     /// or empty: the app's first start at the default location.
     pub fn open_or_create(root: &Path) -> Result<Library, String> {
+        Library::open_or_create_with(root, Clocks::Now)
+    }
+
+    /// [`Library::open_or_create`], with [`Library::open_with`]'s `clocks`.
+    pub fn open_or_create_with(root: &Path, clocks: Clocks) -> Result<Library, String> {
         if Library::is_library(root) {
-            Library::open(root)
+            Library::open_with(root, clocks)
         } else {
-            Library::create(root)
+            // A new library has no takes to read yet.
+            let mut lib = Library::create(root)?;
+            lib.clocks = clocks;
+            Ok(lib)
         }
+    }
+
+    /// The folders of the takes whose clock the last scan left for later
+    /// ([`Clocks::Later`]): once [`read_clock`] has read each, a scan
+    /// gives each its corrected rate at once.
+    pub fn clocks_unread(&self) -> &[PathBuf] {
+        &self.clocks_unread
     }
 
     /// Read the folders again.
@@ -1482,10 +1531,11 @@ impl Library {
             .unwrap_or_default();
         let mut cache = Cache {
             format: CACHE_FORMAT,
-            takes: BTreeMap::new(),
+            ..Default::default()
         };
         self.watches.clear();
         self.unreadable.clear();
+        self.clocks_unread.clear();
         // Hidden folders too: a watch an earlier version filed under a
         // name starting with a dot is listed all the same (#2403).
         for dir in folders(&self.root, true) {
@@ -1540,9 +1590,21 @@ impl Library {
             let key = format!("{folder}/{TAKES}/{}", file_name(&t));
             let stamp = stamp(&t);
             let take = match old.takes.get(&key) {
-                Some((s, take)) if *s == stamp && take.name == file_name(&t) => take.clone(),
-                _ => match read_take(&t, stamp.bytes) {
-                    Ok(take) => take,
+                Some((s, take))
+                    if *s == stamp
+                        && take.name == file_name(&t)
+                        && !old.clocks_unread.contains(&key) =>
+                {
+                    take.clone()
+                }
+                _ => match read_take_with(&t, stamp.bytes, self.clocks) {
+                    Ok((take, unread)) => {
+                        if unread {
+                            cache.clocks_unread.insert(key.clone());
+                            self.clocks_unread.push(t.clone());
+                        }
+                        take
+                    }
                     Err(e) => {
                         self.unreadable.push(e);
                         continue;
@@ -2478,17 +2540,11 @@ fn modified_ns(m: &fs::Metadata) -> u128 {
 /// ([`crate::clock::usb_lines`]), kept per file and its modified time, so
 /// a library read again doesn't decode its takes again.
 fn usb_ppm(files: &[PathBuf]) -> Option<f64> {
-    type Seen = std::collections::HashMap<PathBuf, (Option<std::time::SystemTime>, Option<f64>)>;
-    static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+    if let Some(ppm) = usb_ppm_seen(files) {
+        return ppm;
+    }
     let first = files.first()?;
     let modified = fs::metadata(first).and_then(|m| m.modified()).ok();
-    if let Ok(seen) = SEEN.lock() {
-        if let Some((at, ppm)) = seen.as_ref().and_then(|s| s.get(first)) {
-            if *at == modified {
-                return *ppm;
-            }
-        }
-    }
     let ppm = crate::clock::usb_lines(files)
         .ok()
         .flatten()
@@ -2499,6 +2555,43 @@ fn usb_ppm(files: &[PathBuf]) -> Option<f64> {
             .insert(first.clone(), (modified, ppm));
     }
     ppm
+}
+
+type Seen = std::collections::HashMap<PathBuf, (Option<std::time::SystemTime>, Option<f64>)>;
+/// What [`usb_ppm`] found, per first file, with that file's modified time.
+static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+
+/// What [`usb_ppm`] already found for `files`, unless their first changed
+/// since: `None` where it hasn't read them. Quick: it reads no sound.
+fn usb_ppm_seen(files: &[PathBuf]) -> Option<Option<f64>> {
+    let first = files.first()?;
+    let modified = fs::metadata(first).and_then(|m| m.modified()).ok();
+    let seen = SEEN.lock().ok()?;
+    let (at, ppm) = seen.as_ref()?.get(first)?;
+    (*at == modified).then_some(*ppm)
+}
+
+/// The sound files and clock log of the take whose `session.toml` is `m`,
+/// as its end rate's clock reads them: none for a take with no sound to
+/// read.
+fn clock_files(dir: &Path, m: &Manifest) -> Option<(Option<String>, Vec<PathBuf>)> {
+    let first = m.recordings.first()?;
+    let listed: Vec<String> = m.recordings.iter().map(|r| r.file.clone()).collect();
+    let files = crate::recording_order::recordings_in(dir, &listed).ok()?;
+    Some((first.clock.clone(), files))
+}
+
+/// Read the USB lines of the take in `take_dir`, which a scan left for
+/// later ([`Library::clocks_unread`]), so the next scan gives it its
+/// corrected end rate at once. Slow (about 2 s for a take of ten minutes
+/// or more): for a thread of its own. Kept in this process only.
+pub fn read_clock(take_dir: &Path) {
+    let m = fs::read_to_string(take_dir.join(take::MANIFEST))
+        .ok()
+        .and_then(|t| toml::from_str::<Manifest>(&t).ok());
+    if let Some((_, files)) = m.and_then(|m| clock_files(take_dir, &m)) {
+        usb_ppm(&files);
+    }
 }
 
 /// How a take folder's name starts, as `strftime` writes it: the minute it
@@ -2612,7 +2705,14 @@ fn kept_length(dir: &Path) -> Option<f64> {
 }
 
 /// What a take folder says about itself.
+#[cfg(test)]
 fn read_take(dir: &Path, bytes: u64) -> Result<Take, String> {
+    read_take_with(dir, bytes, Clocks::Now).map(|(t, _)| t)
+}
+
+/// What a take folder says about itself, and whether its clock was left
+/// for later (`clocks`): it then keeps no corrected end rate.
+fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool), String> {
     let manifest: Option<Manifest> = match fs::read_to_string(dir.join(take::MANIFEST)) {
         Ok(text) => Some(
             toml::from_str(&text)
@@ -2657,12 +2757,19 @@ fn read_take(dir: &Path, bytes: u64) -> Result<Take, String> {
     // the recording's USB lines set the rate wherever they are, its clock
     // log placing only breaks, else the log when it measures the clock
     // well enough to.
+    let unread = std::cell::Cell::new(false);
     let ppm = || {
         let m = manifest.as_ref().filter(|_| audio && !incomplete)?;
-        let first = m.recordings.first()?;
-        let listed: Vec<String> = m.recordings.iter().map(|r| r.file.clone()).collect();
-        let files = crate::recording_order::recordings_in(dir, &listed).ok()?;
-        take::clock_of_files(dir, first.clock.as_deref(), &files, usb_ppm(&files), None)
+        let (clock, files) = clock_files(dir, m)?;
+        let usb = match (clocks, usb_ppm_seen(&files)) {
+            (_, Some(seen)) => seen,
+            (Clocks::Now, None) => usb_ppm(&files),
+            (Clocks::Later, None) => {
+                unread.set(true);
+                return None;
+            }
+        };
+        take::clock_of_files(dir, clock.as_deref(), &files, usb, None)
             .ok()?
             .filter(crate::clock::ClockFit::corrects)
             .map(|f| f.ppm)
@@ -2690,7 +2797,7 @@ fn read_take(dir: &Path, bytes: u64) -> Result<Take, String> {
         .and_then(|v| v.as_str())
         .map(str::to_string);
     let name = file_name(dir);
-    Ok(Take {
+    let take = Take {
         named_start: started_utc.is_none().then(|| named_start(&name)).flatten(),
         name,
         bytes,
@@ -2715,7 +2822,8 @@ fn read_take(dir: &Path, bytes: u64) -> Result<Take, String> {
             .and_then(|t| crate::power_reserve::Results::from_json(&t).ok())
             .map(|r| r.summary()),
         wind_h: manifest.as_ref().and_then(crate::full_wind::take_wind_h),
-    })
+    };
+    Ok((take, unread.get()))
 }
 
 /// Write into the session.toml of the take at `take`, moved into the
