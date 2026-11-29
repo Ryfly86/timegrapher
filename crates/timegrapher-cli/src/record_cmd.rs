@@ -1014,7 +1014,7 @@ fn live(
                     // The computer slept, the input stalled or glitched, or
                     // its queue filled: a break, the time lost left out.
                     let gap = lost.lost_s();
-                    rec.sound_lost(gap);
+                    rec.lost_at(&lost);
                     if let Some(f) = feed.as_mut() {
                         f.live.skip(gap);
                     }
