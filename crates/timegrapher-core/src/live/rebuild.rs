@@ -210,7 +210,7 @@ impl LiveAnalyzer {
     /// copy of this analyzer as it was at `g0`, with the masks kept, finds
     /// the beats, amplitude windows, profiles and cuts since `g0` again
     /// through the same passes ([`Self::catch_up`]).
-    fn reread(&mut self, g0: u64, g: Vec<f32>, template: Vec<f32>) {
+    fn reread(&mut self, g0: u64, g: Vec<f32>, template: crate::templates::Template) {
         let mut l = self.clone();
         l.stop_reading_as_file();
         let since = g0 as f64 / self.fs;

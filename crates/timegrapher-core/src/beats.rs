@@ -208,7 +208,7 @@ impl Beat {
     clippy::too_many_lines,
     reason = "over the limit before it was set; split it (architecture guide, section 12)"
 )]
-fn track_peaks(
+pub(crate) fn track_peaks(
     x: &[f32],
     fs: f64,
     beat: f64,
@@ -613,71 +613,21 @@ fn window_stat(
 /// one on each side, and each side's beats are moved onto that side's drop
 /// before the template is built.
 pub fn detect(env: &[f32], fs: f64, bph: u32) -> (Vec<Beat>, Vec<f32>) {
-    let (beats, template, _) = detect_levelled(env, fs, bph);
-    (beats, template)
+    let t = crate::templates::detect_for(env, fs, bph, crate::escapement::Escapement::SwissLever);
+    (t.beats, t.template.shared)
 }
 
-/// [`detect`], with the level to carry on to the sound after
-/// ([`detect_after`]).
-pub fn detect_levelled(env: &[f32], fs: f64, bph: u32) -> (Vec<Beat>, Vec<f32>, Option<f32>) {
-    let beat = 3600.0 / bph as f64;
-    // Pass 1: maxima, used only to build the template.
-    let (coarse, _) = track_peaks(env, fs, beat, Some(PASS1_GATE_S), None);
-    let origin = (PRE_S * fs).round() as usize;
-    let mut sample = Vec::new();
-    let heard_any = coarse.iter().any(|c| c.1 > 0.0);
-    for side in 0..2 {
-        // A maximum of nothing is no beat: in digital silence pass 1 still
-        // follows the beat, and a template built on its picks there would
-        // be a template of silence (#782). Sound that is all silence keeps
-        // every pick, as there is nothing else to build one from.
-        let times: Vec<f64> = coarse
-            .iter()
-            .skip(side)
-            .step_by(2)
-            .filter(|c| c.1 > 0.0 || !heard_any)
-            .map(|c| c.0)
-            .collect();
-        let step = (times.len() / 1000).max(1);
-        let times: Vec<f64> = times.into_iter().step_by(step).collect();
-        let drop = if times.len() >= 3 {
-            median_window(env, fs, &times, PRE_S, PRE_S)
-                .and_then(|wide| drop_offset(&wide, fs, origin))
-                .unwrap_or(0.0)
-        } else {
-            0.0
-        };
-        sample.extend(times.iter().map(|t| t + drop));
-    }
-    // Sound too short for a beat's window has no template, so no beats:
-    // an empty template, never one of NaN (#1210).
-    let Some(template) = median_template(env, fs, &sample) else {
-        return (Vec::new(), Vec::new(), None);
-    };
-    let (beats, level) = detect_after(env, fs, bph, &template, None);
-    // Pass 2 lines the beats up more closely than the maxima did, so a
-    // template rebuilt from its beats is sharper for the final pass.
-    let good: Vec<f64> = beats
-        .iter()
-        .filter(|b| b.is_good())
-        .map(|b| b.time)
-        .collect();
-    let step = (good.len() / 2000).max(1);
-    let sample: Vec<f64> = good.into_iter().step_by(step).collect();
-    if sample.len() < 10 {
-        return (beats, template, level);
-    }
-    let Some(template) = median_template(env, fs, &sample) else {
-        return (beats, template, level);
-    };
-    let (beats, level) = detect_after(env, fs, bph, &template, None);
-    (beats, template, level)
+/// [`detect`] with its level, as a lever's take is read.
+#[cfg(test)]
+fn detect_levelled(env: &[f32], fs: f64, bph: u32) -> (Vec<Beat>, Vec<f32>, Option<f32>) {
+    let t = crate::templates::detect_for(env, fs, bph, crate::escapement::Escapement::SwissLever);
+    (t.beats, t.template.shared, t.level)
 }
 
 /// How far from its last beat pass 1 looks for a side's next one, seconds.
 /// Sounds within a beat are further apart than this, and the beat-to-beat
 /// change in timing much less.
-const PASS1_GATE_S: f64 = 0.001;
+pub(crate) const PASS1_GATE_S: f64 = 0.001;
 
 /// How high a later sound must stand against a beat's highest to be its
 /// drop, the last sound of the beat ([`drop_offset`], [`onto_the_drop`]).
@@ -691,7 +641,7 @@ const DROP_DIP: f32 = 0.5;
 /// the floor and is separated from the sound before it by a dip below
 /// [`DROP_DIP`] of the lower of the two. A drop's lumpy tail does not count, since it neither stands
 /// that high nor dips that far.
-fn drop_offset(template: &[f32], fs: f64, origin: usize) -> Option<f64> {
+pub(crate) fn drop_offset(template: &[f32], fs: f64, origin: usize) -> Option<f64> {
     let t = moving_average(template, ((0.0002 * fs) as usize).max(1));
     let quiet = ((0.003 * fs) as usize).min(t.len());
     let mut floor_v = t[..quiet].to_vec();
@@ -716,21 +666,8 @@ fn drop_offset(template: &[f32], fs: f64, origin: usize) -> Option<f64> {
 }
 
 /// Find every beat by correlating with a given template, on sound that
-/// starts `off` seconds into the take ([`detect_after_at`]). Long
-/// recordings are processed in chunks with one template throughout, so the
-/// beat's reference point cannot shift from one chunk to the next.
-pub fn detect_with_template_at(
-    env: &[f32],
-    fs: f64,
-    bph: u32,
-    template: &[f32],
-    off: f64,
-) -> Vec<Beat> {
-    detect_after_at(env, fs, bph, template, None, off).0
-}
-
-/// [`detect_with_template_at`] on sound that follows sound already tracked,
-/// whose typical beat matched the template at `level`: returns the beats
+/// follows sound already tracked, whose typical beat matched the template
+/// at `level`: returns the beats
 /// and the level to carry on to the sound after. A stretch heard as
 /// silence then gives no beats, rather than the noise's peaks (#609).
 pub fn detect_after(
@@ -740,18 +677,20 @@ pub fn detect_after(
     template: &[f32],
     level: Option<f32>,
 ) -> (Vec<Beat>, Option<f32>) {
-    detect_after_at(env, fs, bph, template, level, 0.0)
+    detect_after_at(env, fs, bph, template, None, level, 0.0)
 }
 
 /// [`detect_after`] on sound that starts `off` seconds into the take, so
 /// that each beat is put on its drop on the take's own grid of
 /// [`DROP_BLOCK_S`] ([`onto_the_drop`]), the same however the sound is
-/// cut into reads.
+/// cut into reads; with a co-axial's `sides`, on the sound its own side's
+/// template puts its drop instead ([`crate::templates::onto_own_side`]).
 pub fn detect_after_at(
     env: &[f32],
     fs: f64,
     bph: u32,
     template: &[f32],
+    sides: Option<&crate::templates::Sides>,
     level: Option<f32>,
     off: f64,
 ) -> (Vec<Beat>, Option<f32>) {
@@ -778,7 +717,10 @@ pub fn detect_after_at(
         });
     }
     keep_sides_on_one_sound(&corr, fs, typical, &mut beats);
-    onto_the_drop(env, fs, template, &mut beats, off);
+    match sides {
+        Some(s) => crate::templates::onto_own_side(env, fs, s, &mut beats, off),
+        None => onto_the_drop(env, fs, template, &mut beats, off),
+    }
     (beats, level)
 }
 
@@ -941,7 +883,7 @@ pub const DROP_BLOCK_S: f64 = crate::distribution::STRETCH_S;
 /// [`SIDE_SOUND_GAP_S`] took for the drop in one read and not another,
 /// while a beat's sounds keep their spacing to within a few hundredths of
 /// a ms (#1819).
-const DROP_SNAP_S: f64 = 0.0005;
+pub(crate) const DROP_SNAP_S: f64 = 0.0005;
 
 /// How far a block's beats on its side's line may lie from it, as their
 /// median, for the block to be a watch's, whose beats are moved onto their

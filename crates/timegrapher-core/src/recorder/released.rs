@@ -32,8 +32,9 @@ pub(super) struct HeldWhole {
 }
 
 impl HeldWhole {
-    /// Whether the copy still holds it: a file of its own at its length.
-    fn there(&self) -> bool {
+    /// Whether a file of its own is at its place, at its length. Not
+    /// whether that folder still holds this take: [`Folders::holds`].
+    fn at_len(&self) -> bool {
         regular_file(&self.at).is_ok_and(|m| m.len() == self.len)
     }
 
@@ -171,8 +172,11 @@ impl Recorder {
     /// Delete here each hour its copy holds whole, once no thread is
     /// keeping it as FLAC, and read it from the copy from then on. An hour
     /// the copy no longer holds as the save left it, or whose file here
-    /// can't be deleted, stays here, read from here as before.
+    /// can't be deleted, stays here, read from here as before. The copy's
+    /// folder must name this take ([`Folders::saving`]), each folder read
+    /// once.
     pub(super) fn release_due(&mut self) {
+        let mut folders = Folders::saving(&self.started_utc);
         let mut i = 0;
         while i < self.releasing.len() {
             let h = &self.releasing[i];
@@ -184,7 +188,7 @@ impl Recorder {
             let Some(name) = self.segments.iter().find(|s| h.is(s)).cloned() else {
                 continue;
             };
-            if self.is_open(&name) || !h.there() {
+            if self.is_open(&name) || !folders.holds(&h) {
                 continue;
             }
             if fs::remove_file(self.dir.join(&name)).is_ok() {
@@ -199,6 +203,21 @@ impl Recorder {
             .iter()
             .find(|h| h.name == name)
             .map(|h| h.at.as_path())
+    }
+
+    /// The audio files so far, in order ([`Recorder::segment_paths`]). An
+    /// hour its copy holds alone is read from there while the copy still
+    /// holds it as checked ([`Folders::holds`]); otherwise from its place
+    /// here, where it no longer is, so a reader finds it missing rather
+    /// than reading another take put in the copy's place (Felix 108 on
+    /// #2650). Each copy folder is looked at once.
+    pub(super) fn read_from(&self) -> Vec<PathBuf> {
+        let mut folders = Folders::looking(&self.started_utc);
+        let mut at = |n: &String| match self.released.iter().find(|h| &h.name == n) {
+            Some(h) if folders.holds(h) => h.at.clone(),
+            _ => self.dir.join(n),
+        };
+        self.segments.iter().map(&mut at).collect()
     }
 
     /// The hour `name` its copy holds alone, opened for a save to read
@@ -274,10 +293,13 @@ impl Recorder {
     }
 
     /// Whether every hour kept in the saved copy alone is still there as
-    /// it was saved: when one isn't (the take was deleted, or its sound
-    /// removed), the recording can't be carried on or saved again whole.
+    /// it was saved, in a folder that still holds this take: when one
+    /// isn't (the take was deleted, its sound removed, or another take put
+    /// in its place), the recording can't be carried on or saved again
+    /// whole.
     pub fn hours_reachable(&self) -> bool {
-        self.released.iter().all(HeldWhole::there)
+        let mut folders = Folders::looking(&self.started_utc);
+        self.released.iter().all(|h| folders.holds(h))
     }
 
     /// Whether an hour checked in the copy is still kept here too, waiting
@@ -299,17 +321,26 @@ impl Recorder {
 
     /// Look again at whether the copy saved last still holds the sound it
     /// was saved with (#2052): each closed hour it wrote at its length, the
-    /// hour still being written at least as long as it was left, and every
-    /// hour kept in a copy alone (one a save elsewhere couldn't check whole
-    /// stays read from the earlier copy, see `saved_into`). Stat only: for
-    /// now and then (the window back in front, a refusal), never every
-    /// frame; a save itself starts afresh.
+    /// hour still being written at least as long as it was left, each in a
+    /// folder that still holds this take, and every hour kept in a copy
+    /// alone (one a save elsewhere couldn't check whole stays read from the
+    /// earlier copy, see `saved_into`). Stat and each folder's
+    /// `session.json` only, no sound read: for now and then (the window
+    /// back in front, a refusal), never every frame; a save itself starts
+    /// afresh.
     pub fn look_at_saved_copy(&mut self) {
         let open = |(at, len): &(PathBuf, u64)| regular_file(at).is_ok_and(|m| m.len() >= *len);
-        self.saved_hours.gone = self.saved_name.is_some()
-            && !(self.saved_hours.hours.iter().all(HeldWhole::there)
+        let lengths = || {
+            self.saved_hours.hours.iter().all(HeldWhole::at_len)
                 && self.grown.as_ref().is_none_or(open)
-                && self.hours_reachable());
+        };
+        let mut folders = Folders::looking(&self.started_utc);
+        let hours = self.saved_hours.hours.iter().map(|h| h.at.as_path());
+        let grown = self.grown.iter().map(|(at, _)| at.as_path());
+        let ours = |f: &mut Folders| hours.chain(grown).all(|at| f.ours(at));
+        let reachable = |f: &mut Folders| self.released.iter().all(|h| f.holds(h));
+        self.saved_hours.gone = self.saved_name.is_some()
+            && !(lengths() && ours(&mut folders) && reachable(&mut folders));
     }
 
     /// Whether the copy saved last was found, when last looked at, no
@@ -318,5 +349,61 @@ impl Recorder {
     /// after a save.
     pub fn saved_copy_gone(&self) -> bool {
         self.saved_hours.gone
+    }
+}
+
+/// The copy folders a check has looked at, each once, and whether it
+/// holds this take (Felix 108 on #2650): a file of its own at its length
+/// is not enough, as the copy deleted and another take of that name put
+/// in its place, with a sound file of that name and length, doesn't hold
+/// this take's hour.
+pub(super) struct Folders<'a> {
+    started: &'a str,
+    saving: bool,
+    seen: Vec<(PathBuf, bool)>,
+}
+
+impl<'a> Folders<'a> {
+    /// For a step that deletes or saves: the folder's `session.json`
+    /// must name this start ([`super::claim::names_this_take`]), as
+    /// [`Recorder::open_released`] asks of the hour it opens.
+    pub(super) fn saving(started: &'a str) -> Self {
+        Self {
+            started,
+            saving: true,
+            seen: Vec::new(),
+        }
+    }
+
+    /// For a look only (the window's frames, a reader): the folder holds
+    /// no other take ([`super::claim::names_another_take`]). A save puts
+    /// the copy's `session.json` in place in two renames, so for a moment
+    /// there is none (Felix 117 on #2671): that is not another take.
+    pub(super) fn looking(started: &'a str) -> Self {
+        Self {
+            started,
+            saving: false,
+            seen: Vec::new(),
+        }
+    }
+
+    /// Whether the copy holds `h` as checked: at its place and length, in
+    /// a folder that holds this take.
+    pub(super) fn holds(&mut self, h: &HeldWhole) -> bool {
+        h.at_len() && self.ours(&h.at)
+    }
+
+    /// Whether the folder of the file `at` holds this take.
+    pub(super) fn ours(&mut self, at: &Path) -> bool {
+        let folder = at.parent().unwrap_or(Path::new(""));
+        if let Some((_, ours)) = self.seen.iter().find(|(f, _)| f == folder) {
+            return *ours;
+        }
+        let ours = match self.saving {
+            true => super::claim::names_this_take(folder, self.started),
+            false => !super::claim::names_another_take(folder, self.started),
+        };
+        self.seen.push((folder.to_path_buf(), ours));
+        ours
     }
 }
