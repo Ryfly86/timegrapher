@@ -12,7 +12,9 @@ use crate::analysis::AnalysisConfig;
 use crate::audio::{self, AudioError};
 use crate::beats::{self, Beat};
 use crate::dsp::envelope;
+use crate::escapement::Escapement;
 use crate::profile;
+use crate::templates::Template;
 use serde::Serialize;
 use std::path::Path;
 
@@ -175,10 +177,10 @@ impl BeatLog {
 struct State {
     fs: f64,
     cfg: StreamConfig,
-    template: Option<Vec<f32>>,
+    template: Option<Template>,
     /// The template a short window gave, to read the chunk the watch is
     /// first heard in with in place of that chunk's own ([`State::chunk`]).
-    lock_try: Option<Vec<f32>>,
+    lock_try: Option<Template>,
     /// Whether the chunk the watch was first heard in is read with the
     /// template a short window gave ([`BeatLog::lock_template_kept`]).
     lock_template_kept: bool,
@@ -246,7 +248,12 @@ impl State {
         // template a short window gives, as live locks on with, which is
         // kept when the chunk's own reads both sides in fewer amplitude
         // windows by more than 2 SE, as live keeps its lock's (#1503).
-        let Some(lock) = lock_template(&c.env, self.fs, self.bph) else {
+        let Some(lock) = lock_template(
+            &c.env,
+            self.fs,
+            self.bph,
+            self.cfg.analysis.amplitude.escapement,
+        ) else {
             return job;
         };
         let mut alt = before;
@@ -281,7 +288,7 @@ impl State {
         let (local, heard_first) = match &self.template {
             Some(t) => {
                 let at = x0 as f64 / fs;
-                let (b, level) = beats::detect_after_at(env, fs, self.bph, t, self.level, at);
+                let (b, level) = t.detect_after_at(env, fs, self.bph, self.level, at);
                 self.level = level;
                 self.listen_for_lock(x, x0, core_b);
                 (b, false)
@@ -384,7 +391,7 @@ impl State {
         if let Some(t) = f.template {
             // A short window's template, tried in its place ([`State::chunk`]).
             if let Some(lock) = self.lock_try.take() {
-                let (b, level) = beats::detect_after(env, self.fs, f.bph, &lock, None);
+                let (b, level) = lock.detect_after_at(env, self.fs, f.bph, None, 0.0);
                 (found, self.template, self.level) = (b, Some(lock), level);
             } else {
                 self.template = Some(t);
@@ -1137,12 +1144,12 @@ fn watch_heard_in(
 /// a watch is first heard in at `bph`: the beats of its first
 /// [`crate::live::LiveConfig`] window from where its sound starts, when
 /// that holds enough of them ([`LOCK_BEATS`]). None where it doesn't.
-fn lock_template(env: &[f32], fs: f64, bph: u32) -> Option<Vec<f32>> {
+fn lock_template(env: &[f32], fs: f64, bph: u32, escapement: Escapement) -> Option<Template> {
     let from = beats::sound_onset(env, fs)?;
     let window = crate::live::LiveConfig::default().window_s;
     let to = (from + (window * fs).ceil() as usize).min(env.len());
-    let (b, t) = beats::detect(&env[from..to], fs, bph);
-    (b.len() >= LOCK_BEATS).then_some(t)
+    let d = crate::templates::detect_for(&env[from..to], fs, bph, escapement);
+    (d.beats.len() >= LOCK_BEATS).then_some(d.template)
 }
 
 /// The fewest beats a short window holds for live to lock on with them.
@@ -1251,8 +1258,8 @@ pub struct FirstBeats {
     pub bph: u32,
     /// The beats found, times from the start of `env`.
     pub beats: Vec<Beat>,
-    /// The beat template, kept only when the beats are a watch's.
-    pub template: Option<Vec<f32>>,
+    /// The beat templates, kept only when the beats are a watch's.
+    pub template: Option<Template>,
     /// The level to carry on to the sound after ([`beats::detect_after`]).
     pub level: Option<f32>,
 }
@@ -1279,7 +1286,8 @@ pub fn first_beats_in(
 ) -> Option<FirstBeats> {
     let from = beats::sound_onset(env, fs)?;
     let bph = bph.unwrap_or_else(|| beats::guess_bph(env, fs));
-    let (b, t, level) = beats::detect_levelled(&env[from..], fs, bph);
+    let d = crate::templates::detect_for(&env[from..], fs, bph, a.amplitude.escapement);
+    let (b, t, level) = (d.beats, d.template, d.level);
     let shift = from as f64 / fs;
     let beats: Vec<Beat> = b
         .into_iter()
