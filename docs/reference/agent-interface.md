@@ -493,7 +493,7 @@ the id or name from `devices`), or reads `--file`, and reports in `check`:
 | `clipped_samples` | samples at full scale, plus flat tops below it (clipping before the converter) |
 | `bph`, `beats_expected`, `beats_found` | the beat rate used and the peaks the check found; where `watch_heard` is false they are noise, not a watch's beats |
 | `tick_level_dbfs`, `noise_level_dbfs`, `tick_to_noise_db` | ticks against the background between them (high-passed at 1.5 kHz); where `watch_heard` is false the tick level is the noise's peaks |
-| `signal_x` | median beat peak over the median envelope, the desktop app's "signal N×"; pure noise reads about 2× (see [validation.md](../research/validation.md#signal-above-noise-signal_x-what-the-added-noise-tests-showed)) |
+| `signal_x` | median beat peak over the median envelope, the desktop app's "signal N×"; white noise reads about 1.6×, a real empty stand up to about 3.5×, so an empty stand is told by `watch_heard`, not this figure (see [validation.md](../research/validation.md#signal-above-noise-signal_x-what-the-added-noise-tests-showed)) |
 | `gap_rise_db` | background late in the gap over early in it, dB |
 | `watch_heard` | whether a watch is heard, as `analyze` decides it; false where no regular beat is found, as on an empty stand |
 | `rate_s_per_day`, `rate_corrected_s_per_day` | `analyze`'s rate on the sound card's clock, and corrected for it where the recording's USB lines apply (else null); both null where `analyze` gives no rate |
@@ -647,7 +647,9 @@ or adds it as text. `add-take` copies a take folder (a `session.toml` or
 `session.json` with its sound, or `analysis/` for one kept as its
 analysis) into a watch's `takes/`, or moves it with `--move`; it is put
 together beside its place and moved in whole, so a copy cut short is
-never a take, and a folder already in the library is refused.
+never a take, and a folder already in the library is refused, as is one
+still being recorded ("… is being recorded now; stop its recording
+first", core `library::plan_add`, the check the app's add makes too).
 `move-take` moves a take of the library (its `path` from `show`) to
 another watch, filing one from Unsorted, and writes into its
 `session.toml` the watch's name and the calibre, lift angle and beat

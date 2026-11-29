@@ -569,6 +569,12 @@ fn big_stretch(average_s: f64, floored: bool) -> String {
         .unwrap_or_else(|| "the stretch of Average Over".into())
 }
 
+/// The hover of the status bar's fact while the Watches list's takes are
+/// read from their sound (#2637).
+const TAKES_READING_HINT: &str = "Each take's Rate, Amplitude and Beat Error, and its USB \
+     microphone's clock if it has one, are read from its sound, one take at a time. Move \
+     Watches… waits until the status bar no longer says so.";
+
 impl TimegrapherApp {
     /// Under 10 s of sound since Listen started or the latest break, no
     /// figures yet: a word saying what they wait for, and its hover
@@ -1104,12 +1110,20 @@ impl TimegrapherApp {
         let beats = c.beats;
         let whole = c.whole;
         let compact = c.compact;
+        let empty = r.and_then(|r| r.amplitude_deg).is_none();
+        // Out of range is said in the figure's place, so not in a chip too.
+        let out = amplitude_out_words(caveats, empty, lift_now);
+        let chips: Vec<Caveat> = caveats
+            .iter()
+            .filter(|c| out.is_none() || !matches!(c, Caveat::AmplitudeOutOfRange { .. }))
+            .copied()
+            .collect();
         let facts = reading_limits(
             steady::title(SeriesKind::Amplitude),
-            caveats,
+            &chips,
             lift_now,
             beats,
-            r.and_then(|r| r.amplitude_deg).is_none(),
+            empty,
         );
         card_title(
             ui,
@@ -1149,10 +1163,13 @@ impl TimegrapherApp {
             let big = big_stretch(self.bench.take.average_s, true);
             behind += &whole_text(&c.whole_breaks, text, spread, (w.span, &big));
         }
-        behind += &format!(
-            " Worked out with a lift angle of {}°, on the Calibre card.",
-            fields::plain(lift_now)
-        );
+        // Out of Range's own sentence names the lift (Walter 86, Hugh 67).
+        if out.is_none() {
+            behind += &format!(
+                " Worked out with a lift angle of {}°, on the Calibre card.",
+                fields::plain(lift_now)
+            );
+        }
         if let Some(t) = r
             .filter(|_| c.heard)
             .and_then(|r| amplitude_pm_words(r, self.bench.take.average_s))
@@ -1160,8 +1177,9 @@ impl TimegrapherApp {
             behind += &format!("\n\n{t}");
         }
         let amplitude = r.and_then(amplitude_figure);
-        // Faint sides say why it is empty, in the card's own chip.
-        let faint = caveats.iter().any(|c| empties(c) == Some(Scope::Amplitude));
+        // Faint sides, or sides out of range, say why it is empty, in the
+        // card's own chip.
+        let faint = amplitude_said(caveats);
         let (fig, spark, place) = sparkline::lay(rows.inner, rows.figure, rows.controls);
         let caption = steady::title(SeriesKind::Amplitude);
         let spark = trend_chip(ui, spark, caption, &facts, c.short);
@@ -1172,7 +1190,7 @@ impl TimegrapherApp {
             fig,
             amplitude.as_deref(),
             &unit,
-            c.wait(amplitude.is_some(), faint).as_ref(),
+            c.wait(amplitude.is_some(), faint).or(out).as_ref(),
             &with_moment(c.moment.as_deref(), behind.trim_start()),
             (compact, Some(1)),
         );
@@ -1880,6 +1898,18 @@ impl TimegrapherApp {
             ui.label(RichText::new(k.words()).small().color(pal.text_secondary))
                 .on_hover_text(library_folder::WAV_KEEP_HINT);
         }
+        // The Watches list's takes being read from their sound, which
+        // Move Watches… waits for: the fact goes when they are all read,
+        // the reading thread drawing the window again as each is (#2637).
+        let left = self.watches_view.take_readings.left();
+        if left > 0 {
+            ui.label(
+                RichText::new(format!("Reading takes for the Watches list: {left} left"))
+                    .small()
+                    .color(pal.text_secondary),
+            )
+            .on_hover_text(TAKES_READING_HINT);
+        }
         // A take opened, its painting or masks changed: Save keeps them.
         if self.session.recorder.is_none() && self.marks_unsaved() {
             ui.label(RichText::new("Changes not saved").color(pal.text_secondary))
@@ -2537,6 +2567,36 @@ pub(super) fn take_limits(
         .copied()
         .collect();
     caveat_facts(&take, lift_deg, beats)
+}
+
+/// Whether a caveat on the Amplitude card already says why it has no
+/// figure, so it waits for nothing ([`card_wait`]): sides too faint to
+/// read ([`empties`]), or every side read out of range at the lift
+/// angle in use (core's [`Caveat::AmplitudeOutOfRange`], #2578).
+pub(super) fn amplitude_said(caveats: &[Caveat]) -> bool {
+    caveats.iter().any(|c| {
+        empties(c) == Some(Scope::Amplitude) || matches!(c, Caveat::AmplitudeOutOfRange { .. })
+    })
+}
+
+/// What the Amplitude card says in its figure's place where it is
+/// `empty` because every side read out of range at the lift angle
+/// `lift_deg`: core's "Out of Range", with the caveat's sentence, which
+/// names the lift and the range, as its hover (#2578).
+pub(super) fn amplitude_out_words(
+    caveats: &[Caveat],
+    empty: bool,
+    lift_deg: f64,
+) -> Option<(String, String)> {
+    let c = caveats
+        .iter()
+        .find(|c| matches!(c, Caveat::AmplitudeOutOfRange { .. }))
+        .filter(|_| empty)?;
+    let w = measure::Wait::OutOfRange;
+    Some((
+        w.title(),
+        c.long(Some(lift_deg)).unwrap_or_else(|| w.text()),
+    ))
 }
 
 /// The card a caveat leaves without a figure, said there though it bears

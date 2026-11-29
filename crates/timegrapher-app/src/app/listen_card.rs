@@ -737,6 +737,10 @@ impl TimegrapherApp {
         if !form.arrows {
             row.spacing_mut().icon_width = 0.0;
             row.spacing_mut().icon_spacing = 0.0;
+            // The narrowest card: the boxes' sides give up what the row
+            // lacks, so both keep inside the card's padding (#2565).
+            let pad = arrowless_pad(&row, &form, &avg_now, &field.words, foot.width());
+            row.spacing_mut().button_padding.x = pad;
         }
         let arrows = |b: egui::ComboBox| {
             if form.arrows {
@@ -2331,6 +2335,31 @@ pub(super) fn fit_form(
         .into_iter()
         .find(|f| need(*f) <= room)
         .unwrap_or(FIELD_FORMS[FIELD_FORMS.len() - 1])
+}
+
+/// The least padding either side of an arrowless box's words, points:
+/// the narrowest Listen card's boxes keep this much at the least.
+const ARROWLESS_PAD_MIN: f32 = 4.0;
+
+/// The padding either side of the words in `form`'s two arrowless boxes
+/// (`ui` set up without arrows) so the row fits `room` whole: `ui`'s own
+/// where it fits, else what the room leaves, down to
+/// [`ARROWLESS_PAD_MIN`] (#2565).
+fn arrowless_pad(
+    ui: &egui::Ui,
+    form: &FieldForm,
+    avg_now: &str,
+    wind: &timegrapher_core::reading_text::WindFieldWords,
+    room: f32,
+) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let words =
+        text_w(ui, &form.average(avg_now), font.clone()) + text_w(ui, &form.wind(wind), font);
+    let spare = room - ui.spacing().item_spacing.x - words;
+    (spare / 4.0).clamp(
+        ARROWLESS_PAD_MIN,
+        ui.spacing().button_padding.x.max(ARROWLESS_PAD_MIN),
+    )
 }
 
 /// The width of a box saying `text` in `ui`'s style: its words in the

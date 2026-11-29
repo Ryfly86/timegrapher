@@ -1,6 +1,7 @@
 //! A take folder still being recorded into is never added to a watch
 //! (#2582): neither copied in half written nor moved from under its
-//! recorder. Once its recording has stopped, it goes in as any other.
+//! recorder, by `add-take` or by the app's Open-and-add. Once its
+//! recording has stopped, it goes in as any other.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -92,6 +93,47 @@ fn a_take_being_recorded_is_neither_copied_nor_moved_in() {
         assert_eq!(files(&dir), before);
         assert!(lib.find("Pepsi").unwrap().takes.is_empty());
         fs::remove_file(&link).unwrap();
+    }
+
+    // The app's Open-and-add of a folder with no session.toml (or of a
+    // lone sound file in it) takes add_recording: refused the same way.
+    let toml = [("session.toml", String::from("watch = \"Pepsi\"\n"))];
+    let wav = fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "wav"))
+        .expect("the recorder writes a WAV");
+    for from in [dir.clone(), wav.clone()] {
+        let e = lib.add_recording(&from, &id, "Live", &toml).unwrap_err();
+        assert_eq!(
+            e,
+            format!(
+                "{} is being recorded now; stop its recording first",
+                dir.display()
+            )
+        );
+        assert_eq!(files(&dir), before);
+        assert!(lib.find("Pepsi").unwrap().takes.is_empty());
+        let takes = watch.join(timegrapher_core::library::TAKES);
+        assert!(fs::read_dir(&takes).map(|d| d.count() == 0).unwrap_or(true));
+    }
+
+    #[cfg(unix)]
+    {
+        // A link to the live WAV from another folder: its real folder
+        // is checked, not the link's.
+        let elsewhere = scratch("wav-link");
+        fs::create_dir_all(&elsewhere).unwrap();
+        let wav_link = elsewhere.join("audio.wav");
+        std::os::unix::fs::symlink(&wav, &wav_link).unwrap();
+        let e = lib
+            .add_recording(&wav_link, &id, "Live", &toml)
+            .unwrap_err();
+        assert!(e.contains("is being recorded now"), "{e}");
+        assert_eq!(files(&dir), before);
+        assert!(lib.find("Pepsi").unwrap().takes.is_empty());
+        let _ = fs::remove_dir_all(&elsewhere);
     }
 
     // Stopped, it moves in as any other take.
