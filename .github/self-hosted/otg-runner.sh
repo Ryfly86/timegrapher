@@ -5,27 +5,34 @@
 # and main, never a fork's pull request, and only while a runner is online;
 # otherwise GitHub's runners take them (.github/ci/linux_runner.sh).
 #
-#   sudo bash tg-runner.sh install TOKEN [COUNT]
+#   sudo bash otg-runner.sh install TOKEN [COUNT]
 #       Once. TOKEN is the registration token from GitHub, Settings >
 #       Actions > Runners > New self-hosted runner (it lasts an hour and
 #       registers any number). COUNT runners (default 4), each its own
-#       service under the account `tgrunner`, which has no sudo and cannot
+#       service under the account `otgrunner`, which has no sudo and cannot
 #       see /home/peter. Installs the build packages, and this script as
-#       /usr/local/bin/tg-runner.
+#       /usr/local/bin/otg-runner.
 #       Run it again to update an installed machine's service settings:
-#       `tg-runner pause`, then `sudo bash tg-runner.sh install - COUNT`
+#       `otg-runner pause`, then `sudo bash otg-runner.sh install - COUNT`
 #       (no token needed once every runner is registered), then
-#       `tg-runner resume`.
-#   tg-runner pause          Stop now (before recording a take). Jobs on the
+#       `otg-runner resume`.
+#   otg-runner pause         Stop now (before recording a take). Jobs on the
 #                            runners are cut off and their runs started again
 #                            on GitHub's runners.
-#   tg-runner pause --drain  Send no more jobs here, let running ones
+#   otg-runner pause --drain Send no more jobs here, let running ones
 #                            finish (up to 45 min), then stop.
-#   tg-runner resume         Start again.
-#   tg-runner status         Services, jobs running, and the switch.
-#   sudo tg-runner uninstall TOKEN
+#   otg-runner resume        Start again.
+#   otg-runner status        Services, jobs running, and the switch.
+#   sudo otg-runner uninstall TOKEN
 #       Remove the runners (TOKEN from the same page, "Remove") and the
 #       account.
+#
+# Names (#2606): a new install uses otg names (account otgrunner, home
+# /home/otgrunner, label and runners otg-linux-N, /etc/otg-runner.conf,
+# command otg-runner). A machine installed before that keeps its tg names
+# (tgrunner, tg-linux-N, /etc/tg-runner.conf, command tg-runner) until its
+# runners are moved, and this script still updates, pauses and removes it
+# under those names.
 #
 # If the machine drops off after a run's mode job picked it, that run's
 # Linux jobs wait (up to GitHub's 24 h). Fix: "Re-run all jobs" on the
@@ -38,18 +45,21 @@
 set -euo pipefail
 
 REPO=peterhudson/timegrapher
-USER_NAME=tgrunner
+# otg, or tg on a machine installed before the move (the comment at the top).
+if [ ! -e /etc/otg-runner.conf ] && [ -e /etc/tg-runner.conf ]; then P=tg; else P=otg; fi
+CMD=$P-runner
+USER_NAME=${P}runner
 HOME_DIR=/home/$USER_NAME
-CONF=/etc/tg-runner.conf
-HOOK=/usr/local/lib/tg-runner/job-started.sh
-LABEL=tg-linux
+CONF=/etc/$CMD.conf
+HOOK=/usr/local/lib/$CMD/job-started.sh
+LABEL=$P-linux
 # Packages the Linux jobs need beyond what a runner brings (ci.yml's apt
 # steps skip themselves when these are present).
 PACKAGES=(git curl ca-certificates jq python3 build-essential pkg-config
   libasound2-dev pandoc tar unzip xz-utils)
 
 say() { printf '%s\n' "$*"; }
-die() { printf 'tg-runner: %s\n' "$*" >&2; exit 1; }
+die() { printf '%s: %s\n' "$CMD" "$*" >&2; exit 1; }
 
 count() {
   if [ -r "$CONF" ]; then . "$CONF"; fi
@@ -119,7 +129,7 @@ cmd_pause() {
   sudo systemctl disable --now $(units)
   say "runners stopped"
   rerun_cut_off
-  say "paused. Resume with: tg-runner resume"
+  say "paused. Resume with: $CMD resume"
 }
 
 cmd_resume() {
@@ -228,6 +238,9 @@ cmd_install() {
     # A test past MemoryMax then fails alone (OOMPolicy=continue) instead
     # of stopping the runner, and a stopped runner starts again (28 Nov,
     # job 141119174809: 20 corpus readers in 16 GB stopped tg-linux-3).
+    # Each setting goes under its OTG_ name and also its TG_ name, which
+    # copies of .github/ci from before #2606 still read, until no branch
+    # needs them (#2606 step 4).
     # Each runner has its own Rust toolchains (RUSTUP_HOME, CARGO_HOME): one
     # shared ~/.rustup was updated by three jobs at once when Rust 1.100.1
     # came out and broke for all of them (28 Nov).
@@ -237,15 +250,18 @@ cmd_install() {
     # and share of the cores; Peter's work first, and none of his files,
     # media or temporary files in reach.
     mkdir -p "/etc/systemd/system/$(unit "$i").d"
-    cat > "/etc/systemd/system/$(unit "$i").d/tg-runner.conf" <<EOF
+    cat > "/etc/systemd/system/$(unit "$i").d/$CMD.conf" <<EOF
 [Service]
 Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=$HOOK
+Environment=OTG_RUNNER_REPO=$REPO
 Environment=TG_RUNNER_REPO=$REPO
+Environment=OTG_CACHE=$HOME_DIR/cache/$i
 Environment=TG_CACHE=$HOME_DIR/cache/$i
 Environment=RUSTUP_HOME=$HOME_DIR/cache/$i/rustup
 Environment=CARGO_HOME=$HOME_DIR/cache/$i/cargo
 Environment=CARGO_BUILD_JOBS=$threads
 Environment=NEXTEST_TEST_THREADS=$threads
+Environment=OTG_MIN_FREE_GB=$floor
 Environment=TG_MIN_FREE_GB=$floor
 Nice=10
 CPUWeight=20
@@ -262,13 +278,13 @@ EOF
   done
   [ -z "$tarball" ] || rm -f "$tarball"
   printf 'COUNT=%s\n' "$n" > "$CONF"
-  install -m 755 "$0" /usr/local/bin/tg-runner
+  install -m 755 "$0" "/usr/local/bin/$CMD"
   systemctl daemon-reload
   # shellcheck disable=SC2046
   systemctl enable $(units)
   # shellcheck disable=SC2046
   systemctl restart $(units)
-  say "== done: $n runners, $threads threads each. Check: tg-runner status"
+  say "== done: $n runners, $threads threads each. Check: $CMD status"
 }
 
 cmd_uninstall() {
@@ -283,7 +299,8 @@ cmd_uninstall() {
     (cd "$dir" && sudo -u "$USER_NAME" ./config.sh remove --token "$token" || true)
   done
   systemctl daemon-reload
-  # A home that is a disk of its own (the workstation's tg-ci SSD) stays:
+  # A home that is a disk of its own (the workstation's SSD, filesystem
+  # label otg-ci, or tg-ci before the move) stays:
   # deleting the home with the account would empty the whole disk.
   if mountpoint -q "$HOME_DIR"; then
     userdel "$USER_NAME" 2>/dev/null || true
@@ -293,7 +310,7 @@ cmd_uninstall() {
   else
     userdel -r "$USER_NAME" 2>/dev/null || true
   fi
-  rm -f "$CONF" /usr/local/bin/tg-runner
+  rm -f "$CONF" "/usr/local/bin/$CMD"
   rm -rf "$(dirname "$HOOK")"
   say "removed"
 }
