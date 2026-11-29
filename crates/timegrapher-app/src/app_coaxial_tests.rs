@@ -371,6 +371,33 @@ fn a_co_axial_picked_over_an_opened_take_reads_its_whole_take_again() {
         (afresh.m.beat_error(), afresh.m.beat_error_ms),
         "the whole take shown is read for the co-axial"
     );
+    // A lever's calibre at the same beat rate: no new rate reads the take
+    // again, the new escapement does, so its beats are found for the
+    // lever, as a take opened and set to it straight from Not Set reads
+    // (Walter 93).
+    app.pick_calibre("Miyota 8215".into());
+    assert_eq!(app.bench.take.bph, Some(21_600));
+    assert!(app.bench.recording.batch.is_none(), "no new beat rate");
+    app.keep_escapement();
+    assert!(app.bench.recording.batch.is_some(), "read again");
+    let lever_again = settled(&mut app);
+    let engine = app.bench.recording.live.as_ref().expect("the engine");
+    assert_eq!(engine.config().analysis.amplitude.escapement, SwissLever);
+    let mut straight = TimegrapherApp::with_devices(Vec::new(), None);
+    straight.open_recording(&path, false);
+    let _ = settled(&mut straight);
+    straight.pick_calibre("Miyota 8215".into());
+    let straight_whole = settled(&mut straight);
+    let beats = |a: &TimegrapherApp| a.bench.recording.live.as_ref().map(|l| l.beats().len());
+    assert_eq!(beats(&app), beats(&straight));
+    assert_eq!(
+        (lever_again.m.beat_error_ms, lever_again.m.rate_s_per_day),
+        (
+            straight_whole.m.beat_error_ms,
+            straight_whole.m.rate_s_per_day
+        ),
+        "read for the lever as a take set to it straight away"
+    );
     let _ = std::fs::remove_dir_all(&base);
 }
 
