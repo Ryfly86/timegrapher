@@ -294,6 +294,8 @@ impl Writer {
         h.jumps = seen.jumps.iter().copied().filter(|&t| t < to_s).collect();
         h.sided = seen.sided.iter().copied().filter(|&t| t < to_s).collect();
         h.lock_template_kept = seen.lock_template_kept;
+        // A later window may lock on, so each part's list says it anew.
+        h.rate_guessed = seen.rate_guessed;
         h.beats += b.rows;
         h.windows += w.rows;
         h.profiles += p.rows;
@@ -604,7 +606,49 @@ mod tests {
             jumps: &[],
             sided: &[],
             lock_template_kept: false,
+            rate_guessed: false,
         }
+    }
+
+    /// Each part's list keeps whether the rate is only guessed (#2583),
+    /// as `analysis/` does: a take with no watch heard reopens from its
+    /// parts on Auto, not at the rate guessed from its noise, and once a
+    /// later window locks on, the next part's list says so.
+    #[test]
+    fn the_parts_keep_whether_the_rate_is_guessed() {
+        let take =
+            std::env::temp_dir().join(format!("tg-checkpoint-guessed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&take);
+        std::fs::create_dir_all(&take).unwrap();
+        let mut w = Writer::new(Writing {
+            take: &take,
+            every_s: 12.0,
+            sample_rate: 48_000,
+            bytes_per_frame: 2,
+            cfg: &StreamConfig::default(),
+            software: serde_json::json!({"name": "timegrapher", "version": "test"}),
+            status: Arc::new(Mutex::new(Checkpointed::default())),
+        });
+        let guessed = |rate_guessed| Seen {
+            rate_guessed,
+            ..seen(12.0)
+        };
+        w.after_chunk(&guessed(true), &[], 12.0);
+        let back = read(&take).unwrap().stored;
+        assert_eq!(back.header.duration_s, 12.0);
+        assert!(back.header.rate_guessed && back.log.rate_guessed);
+        w.after_chunk(
+            &Seen {
+                rate_guessed: false,
+                ..seen(24.0)
+            },
+            &[],
+            24.0,
+        );
+        let back = read(&take).unwrap().stored;
+        assert_eq!(back.header.duration_s, 24.0);
+        assert!(!back.header.rate_guessed && !back.log.rate_guessed);
+        let _ = std::fs::remove_dir_all(take);
     }
 
     /// A part that can't be written says why until one is: a chunk after

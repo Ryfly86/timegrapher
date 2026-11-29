@@ -59,39 +59,43 @@ fn lead_left_out(c: &[Caveat]) -> Option<f64> {
 
 #[test]
 fn a_watch_after_a_long_noise_lead_reads_as_the_watch_with_the_lead_named() {
-    for (noise_s, watch_s) in [(49.0, 30.0), (60.0, 60.0), (120.0, 40.0)] {
-        let what = format!("{noise_s} s of noise, then {watch_s} s of watch");
-        let (alone, led) = noise_then_watch(noise_s, watch_s);
-        let cfg = AnalysisConfig::default();
-        let want = analyze(&alone, &cfg).summary;
-        let got = analyze(&led, &cfg).summary;
-        assert!(want.watch_heard, "{what}: the watch alone");
-        assert!(
-            lead_left_out(&want.caveats).is_none(),
-            "{what}: no lead on the watch alone"
-        );
-        assert!(got.watch_heard, "{what}: {:?}", got.caveats);
-        let lead = lead_left_out(&got.caveats).expect("the lead named");
-        assert!((lead - noise_s).abs() < 1.0, "{what}: lead {lead}");
-        let near = |a: Option<f64>, b: Option<f64>, tol: f64, name: &str| {
-            let (a, b) = (a.unwrap(), b.unwrap());
-            assert!((a - b).abs() <= tol, "{what}: {name} {a} against {b}");
-        };
-        // The beats found are counted against those expected over the
-        // sound after the lead, the time listened (#1417).
-        for s in [&want, &got] {
-            let f = s.beats_found_fraction;
-            assert!((0.97..1.03).contains(&f), "{what}: found {f}");
-        }
-        near(got.rate_s_per_day, want.rate_s_per_day, 0.3, "rate");
-        near(got.amplitude_deg, want.amplitude_deg, 1.0, "amplitude");
-        near(
-            got.beat_error_unlock_ms,
-            want.beat_error_unlock_ms,
-            0.03,
-            "beat error",
-        );
-    }
+    // The cases run over the machine's cores.
+    on_every_core(
+        &[(49.0, 30.0), (60.0, 60.0), (120.0, 40.0)],
+        |&(noise_s, watch_s)| {
+            let what = format!("{noise_s} s of noise, then {watch_s} s of watch");
+            let (alone, led) = noise_then_watch(noise_s, watch_s);
+            let cfg = AnalysisConfig::default();
+            let want = analyze(&alone, &cfg).summary;
+            let got = analyze(&led, &cfg).summary;
+            assert!(want.watch_heard, "{what}: the watch alone");
+            assert!(
+                lead_left_out(&want.caveats).is_none(),
+                "{what}: no lead on the watch alone"
+            );
+            assert!(got.watch_heard, "{what}: {:?}", got.caveats);
+            let lead = lead_left_out(&got.caveats).expect("the lead named");
+            assert!((lead - noise_s).abs() < 1.0, "{what}: lead {lead}");
+            let near = |a: Option<f64>, b: Option<f64>, tol: f64, name: &str| {
+                let (a, b) = (a.unwrap(), b.unwrap());
+                assert!((a - b).abs() <= tol, "{what}: {name} {a} against {b}");
+            };
+            // The beats found are counted against those expected over the
+            // sound after the lead, the time listened (#1417).
+            for s in [&want, &got] {
+                let f = s.beats_found_fraction;
+                assert!((0.97..1.03).contains(&f), "{what}: found {f}");
+            }
+            near(got.rate_s_per_day, want.rate_s_per_day, 0.3, "rate");
+            near(got.amplitude_deg, want.amplitude_deg, 1.0, "amplitude");
+            near(
+                got.beat_error_unlock_ms,
+                want.beat_error_unlock_ms,
+                0.03,
+                "beat error",
+            );
+        },
+    );
 }
 
 /// At 18,000 and 19,800 bph a 10 s window of the noise can scatter under
@@ -101,7 +105,7 @@ fn a_watch_after_a_long_noise_lead_reads_as_the_watch_with_the_lead_named() {
 /// the rate. With the rate set too, as the guess is the same.
 #[test]
 fn a_noise_lead_before_a_slower_watch_ends_where_the_watch_starts() {
-    for (bph, noise_s, seed) in [
+    let cases = [
         (18_000, 49.0, 5),
         (18_000, 60.0, 5),
         (18_000, 60.0, 21),
@@ -118,7 +122,9 @@ fn a_noise_lead_before_a_slower_watch_ends_where_the_watch_starts() {
         (18_000, 60.0, 707),
         (19_800, 60.0, 808),
         (21_600, 60.0, 909),
-    ] {
+    ];
+    // The cases run over the machine's cores.
+    on_every_core(&cases, |&(bph, noise_s, seed)| {
         let what = format!("{bph} bph after {noise_s} s of noise ({seed})");
         let (alone, led) = noise_then(noise_s, 60.0, bph, seed);
         let want = analyze(&alone, &AnalysisConfig::default()).summary;
@@ -140,7 +146,7 @@ fn a_noise_lead_before_a_slower_watch_ends_where_the_watch_starts() {
             let (r, w) = (got.rate_s_per_day.unwrap(), want.rate_s_per_day.unwrap());
             assert!((r - w).abs() <= 0.3, "{what}: rate {r} against {w}");
         }
-    }
+    });
 }
 
 /// A watch heard from the start whose first `rough_s` scatter about
@@ -190,7 +196,9 @@ fn scatter(watch: &Audio, bph: u32, upto_s: f64, sd_frac: f64, seed: u64) -> Aud
 #[test]
 fn a_noise_window_paired_across_the_step_onto_the_watch_stays_in_the_lead() {
     let bph = 18_000;
-    for (sd, seed) in [(0.001, 101), (0.0005, 101), (0.001, 2004), (0.001, 3001)] {
+    // The cases run over the machine's cores.
+    let cases = [(0.001, 101), (0.0005, 101), (0.001, 2004), (0.001, 3001)];
+    on_every_core(&cases, |&(sd, seed)| {
         let what = format!("watch scattering {sd} of a beat after noise {seed}");
         let watch = scatter(&watch_at(bph, 60.0), bph, 60.0 - 0.2, sd, 77);
         let want = analyze(&watch, &AnalysisConfig::default()).summary;
@@ -207,7 +215,7 @@ fn a_noise_window_paired_across_the_step_onto_the_watch_stays_in_the_lead() {
             let (r, w) = (got.rate_s_per_day.unwrap(), want.rate_s_per_day.unwrap());
             assert!((r - w).abs() <= 0.3, "{what}: rate {r} against {w}");
         }
-    }
+    });
 }
 
 /// A watch heard from the start whose first 30 to 60 s scatter about
@@ -216,12 +224,14 @@ fn a_noise_window_paired_across_the_step_onto_the_watch_stays_in_the_lead() {
 /// a lead would be (#1418). The rate stays the watch's.
 #[test]
 fn a_watchs_rough_start_is_left_out_as_a_lead() {
-    for (bph, rough_s) in [
+    let cases = [
         (28_800, 45.0),
         (18_000, 45.0),
         (21_600, 60.0),
         (28_800, 30.0),
-    ] {
+    ];
+    // The cases run over the machine's cores.
+    on_every_core(&cases, |&(bph, rough_s)| {
         let what = format!("{bph} bph, rough for {rough_s} s");
         let s = analyze(
             &rough_start(bph, rough_s, 0.005, 3),
@@ -233,7 +243,7 @@ fn a_watchs_rough_start_is_left_out_as_a_lead() {
         assert!(lead > 10.0 && lead <= rough_s + 1.0, "{what}: lead {lead}");
         let r = s.rate_s_per_day.unwrap();
         assert!((r - 5.0).abs() <= 0.3, "{what}: rate {r}");
-    }
+    });
 }
 
 /// Under 20 s of watch after the noise, nothing is left out: the file
@@ -242,13 +252,15 @@ fn a_watchs_rough_start_is_left_out_as_a_lead() {
 /// would read as a watch with the lead left out.
 #[test]
 fn a_brief_watch_after_a_long_noise_lead_is_still_no_watch() {
-    for (noise_s, watch_s) in [(110.0, 15.0), (60.0, 11.0), (110.0, 11.0)] {
+    // The cases run over the machine's cores.
+    let cases = [(110.0, 15.0), (60.0, 11.0), (110.0, 11.0)];
+    on_every_core(&cases, |&(noise_s, watch_s)| {
         let what = format!("{noise_s} s of noise, then {watch_s} s of watch");
         let (_, led) = noise_then_watch(noise_s, watch_s);
         let got = analyze(&led, &AnalysisConfig::default()).summary;
         assert!(!got.watch_heard, "{what}: {:?}", got.caveats);
         assert!(lead_left_out(&got.caveats).is_none(), "{what}");
-    }
+    });
 }
 
 /// An entry of a take that starts into its recording names the lead it
@@ -353,18 +365,18 @@ fn stand_noise_alone_is_no_watch_when_guessed_again() {
         samples: Vec::new(),
         sample_rate: watch_at(28_800, 1.0).sample_rate,
     };
-    for noise_s in [60.0, 180.0] {
-        for seed in [3021, 3022, 3023] {
-            let what = format!("{noise_s} s of noise ({seed})");
-            let got = analyze(
-                &noise_before(noise_s, &none, seed),
-                &AnalysisConfig::default(),
-            )
-            .summary;
-            assert!(!got.watch_heard, "{what}: {:?}", got.caveats);
-            assert!(lead_left_out(&got.caveats).is_none(), "{what}");
-        }
-    }
+    // The cases, in the same order, run over the machine's cores.
+    let cases = [60.0, 180.0].map(|noise_s| [3021, 3022, 3023].map(|seed| (noise_s, seed)));
+    on_every_core(cases.as_flattened(), |&(noise_s, seed)| {
+        let what = format!("{noise_s} s of noise ({seed})");
+        let got = analyze(
+            &noise_before(noise_s, &none, seed),
+            &AnalysisConfig::default(),
+        )
+        .summary;
+        assert!(!got.watch_heard, "{what}: {:?}", got.caveats);
+        assert!(lead_left_out(&got.caveats).is_none(), "{what}");
+    });
 }
 
 /// A read at a harmonic of the watch's rate loses to the read at its own
@@ -443,7 +455,8 @@ fn a_watch_fading_in_or_after_noise_reads_as_the_watch() {
         (19_800, 60.0, 0.0, 3148),
         (28_800, 60.0, 0.0, 3149),
     ];
-    for (bph, noise_s, fade_s, seed) in cases {
+    // The cases run over the machine's cores.
+    on_every_core(&cases, |&(bph, noise_s, fade_s, seed)| {
         let what = format!("{bph} bph fading in over {fade_s} s after {noise_s} s ({seed})");
         let alone = watch_at(bph, 90.0);
         let want = analyze(&alone, &AnalysisConfig::default()).summary;
@@ -477,5 +490,5 @@ fn a_watch_fading_in_or_after_noise_reads_as_the_watch() {
                 "{what}: lead {lead}"
             );
         }
-    }
+    });
 }
