@@ -1290,6 +1290,8 @@ mod tests {
         assert_eq!(super::queue_blocks(4_800, 48_000), 1_200);
         assert_eq!(super::queue_blocks(4_410, 44_100), 1_200);
         assert_eq!(super::queue_blocks(u32::MAX, 8_000), 1);
+        // Reads shorter than 10 ms keep the bound on memory.
+        assert_eq!(super::queue_blocks(100, 48_000), super::QUEUE_BLOCKS);
     }
 
     #[test]

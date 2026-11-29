@@ -1527,6 +1527,9 @@ fn a_listed_gap_too_short_for_the_clock_log_to_show_counts() {
     let shown = at(timegrapher_core::breaks::MIN_GAP_S);
     assert!(!clock.keeps_gap(&shown));
     assert_eq!(clock.unseen(&[shown]), 1);
+    // A negative gap (a clock stepped back) is judged by the log as
+    // before: not kept where it spans it.
+    assert!(!clock.keeps_gap(&at(-0.011)));
 }
 
 /// A hole in a run read in stretches is left out as a mask is: its beats

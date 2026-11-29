@@ -150,8 +150,10 @@ pub struct Break {
     pub audio_s: f64,
     /// Frames in the whole take before it; readers key on this.
     pub frame: u64,
-    /// The file the sound after it starts in: a new one after a pause, the
-    /// one being written where sound was lost and listening ran on (#2605).
+    /// The file the sound after it starts in: a new one after a pause,
+    /// usually the one being written where sound was lost and listening ran
+    /// on (#2605; the next, at a break exactly where an hour ends). Readers
+    /// key on `frame`, never on this.
     pub segment: String,
     /// Host time of the first frame after it.
     pub utc: String,

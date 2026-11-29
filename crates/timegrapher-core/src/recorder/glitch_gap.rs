@@ -7,7 +7,7 @@
 //! step between the two is the sound lost.
 
 use std::collections::VecDeque;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 /// Seconds of sound each side of a glitch whose blocks' arrival measures
 /// the sound it lost: many blocks, so some came on time, and short enough
@@ -72,10 +72,7 @@ impl GlitchGap {
     /// being measured.
     pub(super) fn block(&mut self, at: SystemTime, frames: u64, rate: u32) -> Option<(usize, f64)> {
         let rate = f64::from(rate.max(1));
-        let arrived = at
-            .duration_since(UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_secs_f64());
-        let off = arrived - frames as f64 / rate;
+        let off = crate::breaks::offset_s(at, frames as f64 / rate);
         let span = (GLITCH_SPAN_S * rate) as u64;
         self.before.push_back((frames, off));
         while self.before.front().is_some_and(|b| frames - b.0 >= span) {
@@ -95,7 +92,7 @@ impl GlitchGap {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+    use std::time::{Duration, UNIX_EPOCH};
 
     /// 20 ms blocks at 48 kHz, the `k`th arriving `late(k)` after its
     /// end, with `lost` seconds gone before block 100: the gaps given
@@ -124,13 +121,13 @@ mod tests {
     /// most of them came, from the first block after it on, for a second.
     #[test]
     fn a_glitch_is_measured_from_the_blocks_either_side() {
-        // Blocks up to 8 ms late, one in seven on time.
-        let late = |k: usize| {
-            if k % 7 == 3 {
-                0.0
-            } else {
-                0.001 * (k % 9) as f64
-            }
+        // Blocks up to 8 ms late, one in seven on time; the one just
+        // before the glitch 5 ms late, so the least before it is not the
+        // last.
+        let late = |k: usize| match k {
+            99 => 0.005,
+            _ if k % 7 == 3 => 0.0,
+            _ => 0.001 * (k % 9) as f64,
         };
         let found = run(&late, 0.010_667);
         assert_eq!(found.first().map(|f| f.0), Some(100));
@@ -144,6 +141,34 @@ mod tests {
             found.iter().all(|f| (f.1 - 0.032).abs() < 1e-6),
             "{found:?}"
         );
+    }
+
+    /// Only the last second before a glitch measures it, so a sound card's
+    /// clock error over the take doesn't: 100 ppm over 60 s of on-time
+    /// blocks would move the least offset 6 ms.
+    #[test]
+    fn a_glitch_is_measured_on_the_second_before_it_alone() {
+        let t0 = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let mut g = GlitchGap::default();
+        // The card runs 100 ppm slow: each 20 ms block arrives 2 µs
+        // later than the last, on time all along.
+        let at = |k: usize, lost: f64| {
+            let s = 0.02 * (k + 1) as f64 * (1.0 + 1e-4) + lost;
+            t0 + Duration::from_secs_f64(s)
+        };
+        let (glitch, lost) = (3_000usize, 0.010_667);
+        let mut last = None;
+        for k in 0..glitch + 50 {
+            let frames = 960 * (k as u64 + 1);
+            if k == glitch {
+                g.glitched();
+                g.broke(0, frames - 960, 0.0);
+            }
+            let shift = if k >= glitch { lost } else { 0.0 };
+            last = g.block(at(k, shift), frames, 48_000).or(last);
+        }
+        let (_, gap) = last.expect("measured");
+        assert!((gap - lost).abs() < 1e-4, "{gap}");
     }
 
     /// No loss, or less than the jitter tells, is listed as none.

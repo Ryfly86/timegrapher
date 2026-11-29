@@ -879,9 +879,10 @@ impl ClockFit {
     /// [`crate::clean::Cuts`] matches them. The log is the better witness
     /// (#646), but of a gap of [`breaks::MIN_GAP_S`] or more only: one
     /// shorter (sound a glitch or a full queue lost) is no step it can
-    /// show, so the listed gap counts (#2605).
+    /// show, so the listed gap counts (#2605). A negative gap is no
+    /// shorter gap: the log judges it as before.
     pub fn keeps_gap(&self, b: &Break) -> bool {
-        b.gap_s < breaks::MIN_GAP_S
+        (0.0..breaks::MIN_GAP_S).contains(&b.gap_s)
             || !self.witnesses(b.audio_s)
             || self.breaks.iter().any(|c| {
                 c.audio_s >= b.audio_s - 1e-9 && c.audio_s - b.audio_s <= breaks::JUMP_MATCH_S
