@@ -204,9 +204,9 @@ impl TakeReadings {
         // asked for before it.
         let sent = work.tx.send(job).is_ok();
         if !sent {
-            self.work = None;
-            self.clocks.clear();
-            self.clocks_pending.clear();
+            // Gone before its answers came in: as when `poll` finds it gone
+            // (Felix 114 on #2662).
+            self.stopped();
         }
         sent
     }
@@ -918,5 +918,34 @@ mod tests {
             Some(&TakeReading::Read(Err(STOPPED.into())))
         );
         assert_eq!(x.reading(&kept), Some(&Reading::default()));
+    }
+
+    /// A send that finds the reading threads gone also lets go of every
+    /// take still waiting, so Move Watches… isn't refused for good when a
+    /// want in the same frame finds them gone before `poll` does (Felix
+    /// 114 on #2662).
+    #[test]
+    fn a_send_that_finds_the_threads_gone_holds_no_take() {
+        let base = PathBuf::from("Timegrapher Data");
+        let waiting = base.join("a");
+        let mut x = TakeReadings::known([(waiting.clone(), TakeReading::Reading)]);
+        x.pending.insert(waiting.clone());
+        x.set_now(Some(waiting.clone()));
+        let (tx, jobs) = mpsc::channel();
+        drop(jobs);
+        let (_done, rx) = mpsc::channel();
+        x.work = Some(Work {
+            tx,
+            rx,
+            queue: Arc::default(),
+        });
+        assert!(x.asked_under(&base));
+        let sent = x.send(Job::Clock(base.join("b"), 0), &egui::Context::default());
+        assert!(!sent);
+        assert!(!x.asked_under(&base) && !x.being_read(&base));
+        assert_eq!(
+            x.of(&waiting),
+            Some(&TakeReading::Read(Err(STOPPED.into())))
+        );
     }
 }
