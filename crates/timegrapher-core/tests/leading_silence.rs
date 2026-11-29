@@ -4,6 +4,7 @@
 
 use timegrapher_core::audio::Audio;
 use timegrapher_core::beats::Beat;
+use timegrapher_core::cores::on_every_core;
 use timegrapher_core::stream::{analyze_samples, BeatLog, StreamConfig};
 use timegrapher_core::synth::{generate, SynthConfig};
 use timegrapher_core::timing::fit;
@@ -90,20 +91,22 @@ fn reads_as_alone(alone: &Audio, led: &Audio, bph: Option<u32>, what: &str) {
 
 #[test]
 fn digital_silence_before_the_watch_is_passed_over() {
-    for bph in [21_600, 28_800] {
-        let alone = watch(bph, 0.0);
-        for lead_s in [5.0, 49.0, 60.0] {
-            let led = after_lead(&alone, lead_s, 0.0);
-            for set in [None, Some(bph)] {
-                reads_as_alone(
-                    &alone,
-                    &led,
-                    set,
-                    &format!("{bph} bph, {lead_s} s, set {set:?}"),
-                );
-            }
-        }
-    }
+    // Each watch is made once per rate; the cases, in the same order, run
+    // over the machine's cores.
+    let alone = on_every_core(&[21_600, 28_800], |&bph| (bph, watch(bph, 0.0)));
+    let cases = [0, 1].map(|w| {
+        [5.0, 49.0, 60.0].map(|lead_s| [None, Some(alone[w].0)].map(|set| (w, lead_s, set)))
+    });
+    on_every_core(cases.as_flattened().as_flattened(), |&(w, lead_s, set)| {
+        let (bph, alone) = &alone[w];
+        let led = after_lead(alone, lead_s, 0.0);
+        reads_as_alone(
+            alone,
+            &led,
+            set,
+            &format!("{bph} bph, {lead_s} s, set {set:?}"),
+        );
+    });
 }
 
 /// The watch's stretch of a recording with a noise before it reads as
@@ -174,27 +177,28 @@ fn stretch_reads_as_alone(alone: &Audio, led: &Audio, lead_s: f64, bph: Option<u
 fn a_low_noise_before_the_watch_leaves_the_watch_read_as_alone() {
     let alone = watch(21_600, 0.0);
     let noise = 0.5 * floor(&alone);
-    for lead_s in [5.0, 49.0] {
+    // The cases, in the same order, run over the machine's cores.
+    let cases = [5.0, 49.0].map(|lead_s| [None, Some(21_600)].map(|set| (lead_s, set)));
+    on_every_core(cases.as_flattened(), |&(lead_s, set)| {
         let led = after_lead(&alone, lead_s, noise);
-        for set in [None, Some(21_600)] {
-            stretch_reads_as_alone(
-                &alone,
-                &led,
-                lead_s,
-                set,
-                &format!("noise, {lead_s} s, set {set:?}"),
-            );
-        }
-    }
+        stretch_reads_as_alone(
+            &alone,
+            &led,
+            lead_s,
+            set,
+            &format!("noise, {lead_s} s, set {set:?}"),
+        );
+    });
 }
 
 #[test]
 fn a_watch_rising_in_level_after_silence_reads_as_alone() {
     let alone = watch(21_600, 20.0);
-    for lead_s in [5.0, 49.0] {
+    // The cases run over the machine's cores.
+    on_every_core(&[5.0, 49.0], |&lead_s| {
         let led = after_lead(&alone, lead_s, 0.0);
         reads_as_alone(&alone, &led, None, &format!("ramp, {lead_s} s"));
-    }
+    });
 }
 
 /// A low noise before the watch inside the first stretch read at once is

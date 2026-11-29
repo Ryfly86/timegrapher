@@ -1376,7 +1376,26 @@ pub fn measure_reading(
     if let Some(caveat) = log.escapement.amplitude_caveat(m.amplitude_deg.is_some()) {
         crate::measure::add(&mut m.caveats, caveat);
     }
+    let read = m.watch_heard && !awaiting;
+    say_out_of_range_floored(&mut m.caveats, &amp, &figures, cells, read);
     m
+}
+
+/// Why a floored reading's amplitude is withheld, where its sides read
+/// out of range: [`crate::measure::out_of_range`] by the reading's own
+/// figure after [`floor_figures`] of `cells` nominal windows, and only on
+/// a reading with figures (`read`: a watch heard, no verdict awaited),
+/// in place of the assessment's (Norm 60, Vernon 123 on #2625). The one
+/// call a saved take's reading and `analyze` share.
+pub fn say_out_of_range_floored(
+    caveats: &mut Vec<crate::measure::Caveat>,
+    wins: &[&AmplitudeWindow],
+    figures: &WindowFigures,
+    cells: usize,
+    read: bool,
+) {
+    let out = crate::measure::out_of_range(wins, figures.amplitude_deg.is_some(), cells);
+    crate::measure::say_out_of_range(caveats, out.filter(|_| read));
 }
 
 /// A clock fit for a sound card known to be `ppm` fast (negative: slow),
