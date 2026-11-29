@@ -197,8 +197,9 @@ and under it one pop-up, **Set**, of the six positions (with their keys)
 instead of the buttons (none while a take is on show or a test runs); the keys still work, and the bars aren't shown. Listen keeps
 its two icons, gives the take's length beside its caption ("Listen
 12:48"; on the narrowest windows in the Listen icon's hover instead),
-and shows Average Over's pop-up as **Avg 10 s**. At the narrowest, the
-boxes read "10 s" and "Wind"; their hovers give the whole words. Compact, Calibre keeps
+and its two boxes take the widest form that fits whole, down to **10 s**
+and **Wind** without their arrows, as at 1000 and 800 wide. Their hovers
+give the whole words. Compact, Calibre keeps
 its pop-up with the lift and beat rate under it; on the narrowest
 windows the lift alone, since nothing finds the lift while Auto finds the
 beat rate, with the beat rates in a **Beat Rate** submenu under the
@@ -805,7 +806,11 @@ under 10 s of beats, a beat error given as a size because its sign
 differs either side of a cut, or Tick and Tock named by the beat count
 across a break rather than by their sound. After the sixth, **Finish**
 reads the six together and stops listening, as Stop does. The figures are `session`'s for the same
-stretches. **Save as
+stretches. A position's row is read once live's beats are final to the end
+of its stretch (core `LiveAnalyzer::settled_s`), and every row read so far
+is read again once live's template built again from the first chunk takes
+over (`LiveAnalyzer::template_switch_s`), so Stop and the test's own end
+give the figures the rows already show (#2510). **Save as
 CSV…** saves the watch's name, its calibre, beat rate and lift angle,
 when the test began and its settling and measuring times, then the
 table, the averages, the largest differences and those lines, as a CSV file a
@@ -1090,8 +1095,10 @@ Watches view, and the pane is not brought forward. `timegrapher session`
 gives the same run in `power_reserve`, with `source` `long_take`.
 
 `power-reserve.json` (`schema` `power-reserve/1`) holds `started_utc`,
-`position`, `sound_kept`, `ending` (`stopped`, `by_hand`, `limit`, or
-`recording_failed` or `input_failed`, each "at least" as long as heard),
+`position`, `sound_kept`, `ending` (`stopped`, `by_hand`, `limit`,
+`stop_not_confirmed` (a stop the live check found that the saved reading
+doesn't show, core `power_reserve::confirmed`), or `recording_failed` or
+`input_failed`, each of the last three "at least" as long as heard),
 `first_beat_s` and `last_beat_s` (audio seconds of the take), `run_s`
 (true seconds from the first to the last), `pauses[]` (`from_s`, `to_s`:
 the silences of 30 s or more inside the run) and `hours[]`: `hour` (0,
@@ -1862,10 +1869,12 @@ take with none) and its state
 (Not Started, Listening, Stopped, Opening or Opened), such as "Quick
 Listen · No watch · Listening", "New Take · Pepsi · Not Started" or
 "w.wav · No watch picked · Opened". Then, while listening, the input;
-the signal, "signal 12×" ("signal —" before there is one; it stays
-through a settle, as it is the sound's own, #2007), how far the typical
+the signal, "signal 12.4×" ("signal —" before there is one; it stays
+through a settle, as it is the sound's own, #2007; rounded down to 0.1×,
+as `doctor` shows it, #2358), how far the typical
 beat's peak stands above the typical level between beats (noise alone
-reads about 2×, and below 4× no beats are logged). It measures
+reads under 4×, and listening counts beats only from sound at 4× or
+more, unless they clip, #2545). It measures
 loudness, not the shape of the tick, so hum, knocks or a holder that
 smears the sound aren't caught by it. Then how much sound the session
 holds and whether it is saved, and the latest message. It repeats
@@ -2081,8 +2090,8 @@ folder can't be moved while another copy has it open. The Watches view adds watc
       names it goes by under it), then for a custom calibre its name,
       maker, beat rate, lift angle and escapement (Swiss lever, co-axial,
       pin lever or detent; Swiss lever until another is picked, #2387);
-      the name and maker are kept on Return or clicking away, Escape puts
-      them back, and a name the list already has stays as it was, saying
+      each box is kept on Return or clicking away and Escape puts it back
+      (#2518), and a name the list already has stays as it was, saying
       so under the box (#2481); then the **Wheels** group, a row
       for each wheel's time for one turn, a caption under the group saying
       so:

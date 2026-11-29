@@ -65,15 +65,18 @@ pub(super) fn card_wait(
 /// the cards' shared wait, or the card's own ([`card_wait`]); and where
 /// `r` has figures but no beat error from either edge, its sides not yet
 /// told apart, core's "Waiting for Tick and Tock", never a bare dash
-/// (Norm and Hugh 5 on #2133).
+/// (Norm and Hugh 5 on #2133); with the sound `over`, core's "Tick and
+/// Tock Unclear" (Hugh 5 on #2162).
 pub(super) fn beat_error_card_wait(
     unheard: Option<&(String, String)>,
     r: Option<&LiveReading>,
+    over: bool,
 ) -> Option<(String, String)> {
     let be = r.and_then(beat_error_figure);
     let sides = r
         .and_then(|r| {
-            measure::beat_error_wait(r.rate_s_per_day, r.beat_error_ms, r.beat_error_unlock_ms)
+            let (rate, drop, unlock) = (r.rate_s_per_day, r.beat_error_ms, r.beat_error_unlock_ms);
+            measure::beat_error_wait(rate, drop, unlock, over)
         })
         .map(wait_words);
     card_wait(unheard, r, be.is_some(), false).or(sides.filter(|_| be.is_none()))
@@ -88,6 +91,18 @@ pub(super) fn no_beat(r: &LiveReading) -> bool {
 /// A wait's short words and its hover sentence, as core gives them.
 fn wait_words(w: measure::Wait) -> (String, String) {
     (w.title(), w.text())
+}
+
+/// The status bar's signal fact: "signal —" before there is a figure, and
+/// the figure through core's one formatter, rounded down to 0.1×, so it
+/// reads as `doctor` reads it and under 3.0× exactly when the ticks are
+/// faint (#2358, Norm on #2091).
+pub(super) fn signal_label(signal: Option<f32>) -> String {
+    let s = signal.map_or_else(
+        || "—".to_string(),
+        |s| timegrapher_core::diagnose::signal_text(f64::from(s)),
+    );
+    format!("signal {s}")
 }
 
 /// The Listen card where the reading cards keep their full width beside
@@ -574,6 +589,18 @@ impl TimegrapherApp {
                     measure::listening_text(since),
                 ),
             })
+    }
+
+    /// What the Beat Error card says in its figure's place for reading
+    /// `r` ([`beat_error_card_wait`]), with the sound over as the cards
+    /// show it ([`Self::sound_over`]): "Tick and Tock Unclear" once it is,
+    /// "Waiting for Tick and Tock" while it isn't (Hugh 5 on #2162).
+    pub(super) fn beat_error_words(
+        &self,
+        unheard: Option<&(String, String)>,
+        r: Option<&LiveReading>,
+    ) -> Option<(String, String)> {
+        beat_error_card_wait(unheard, r, self.sound_over())
     }
 
     /// Whether the cards show the end of a sound that is over: stopped, or
@@ -1214,7 +1241,7 @@ impl TimegrapherApp {
             from = format!("{words}\n\n{from}");
         }
         let be = r.and_then(beat_error_figure);
-        let wait = beat_error_card_wait(c.unheard.as_ref(), r);
+        let wait = self.beat_error_words(c.unheard.as_ref(), r);
         let (fig, spark, place) = sparkline::lay(rows.inner, rows.figure, rows.controls);
         let spark = trend_chip(ui, spark, caption, &be_facts, c.short);
         let colour = theme::pal(ui).trace_beat_error;
@@ -1884,11 +1911,8 @@ impl TimegrapherApp {
             // Always in its place while listening, so what follows it
             // never moves on its own: "signal —" before there is one
             // (#2007).
-            let s = self
-                .signal()
-                .map_or_else(|| "—".to_string(), |s| format!("{s:.0}×"));
             ui.label(
-                RichText::new(format!("signal {s}"))
+                RichText::new(signal_label(self.signal()))
                     .small()
                     .color(pal.text_secondary),
             )
