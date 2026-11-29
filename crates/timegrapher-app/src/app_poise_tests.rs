@@ -1559,8 +1559,9 @@ fn guided_test_saved(
 #[test]
 fn a_finished_test_reads_as_session_reads_its_saved_take() {
     let base = std::env::temp_dir().join(format!("tg-app-poise-1958-{}", std::process::id()));
-    let mut kept = Vec::new();
-    for block in [480, 4093] {
+    // Each block size is a test of its own, run and saved in its own
+    // folder; the two run side by side and come back in this order.
+    let kept = timegrapher_core::cores::on_every_core(&[480, 4093], |&block| {
         let again = block == 4093;
         let app = poise_test_saved(
             &base.join(block.to_string()),
@@ -1581,8 +1582,10 @@ fn a_finished_test_reads_as_session_reads_its_saved_take() {
         let (m, _) = read_manifest(&dir).unwrap().unwrap();
         let settings = app.entry_settings(&m);
         assert_eq!(m.recordings.len(), 8);
-        for (r, e) in readings.iter().zip(&m.recordings) {
-            let session = timegrapher_core::take::measure_entry(
+        // Each stop is read on its own; they run side by side and come
+        // back in this order.
+        let sessions = timegrapher_core::cores::on_every_core(&m.recordings, |e| {
+            timegrapher_core::take::measure_entry(
                 &dir,
                 &m,
                 e,
@@ -1590,7 +1593,9 @@ fn a_finished_test_reads_as_session_reads_its_saved_take() {
                 timegrapher_core::take::usb,
                 |first| timegrapher_core::take::correction_for(&m, first, None, None),
             )
-            .expect("read");
+            .expect("read")
+        });
+        for (r, session) in readings.iter().zip(sessions) {
             assert_eq!(
                 serde_json::to_value(&r.measurement).unwrap(),
                 serde_json::to_value(&session.measurement).unwrap(),
@@ -1618,8 +1623,8 @@ fn a_finished_test_reads_as_session_reads_its_saved_take() {
         .collect();
         let sound = std::fs::read(dir.join("audio-001.flac")).unwrap();
         let file = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
-        kept.push((sound, file, on_card));
-    }
+        (sound, file, on_card)
+    });
     // The block size reaches only the clock log, whose stamps are taken
     // as each block comes: the sound and session file saved are the same
     // to the byte, and read from them the figures are the same to the bit.

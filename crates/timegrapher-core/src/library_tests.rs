@@ -528,10 +528,11 @@ fn a_takes_rate_at_its_end_is_corrected_from_its_clock_log() {
 /// A take whose recording carries USB lines keeps its rate corrected
 /// by them, not by its clock log, which then only places breaks: as
 /// reading the take and `timegrapher series` do.
-#[test]
-fn a_takes_usb_lines_set_its_rate_over_its_clock_log() {
-    let dir = scratch("usb-lines");
-    fs::create_dir_all(&dir).unwrap();
+/// A take in `dir` whose minute of sound carries USB lines from a card
+/// 20 ppm slow, with a clock log that would correct on its own at 50 ppm
+/// and an end rate of 3.5 s/d.
+fn usb_take(dir: &Path) {
+    fs::create_dir_all(dir).unwrap();
     let fs_hz = 48_000u32;
     let n = fs_hz as usize * 60;
     // Quiet noise, and USB lines at 5, 6 and 7 kHz from a card 20 ppm
@@ -577,6 +578,12 @@ fn a_takes_usb_lines_set_its_rate_over_its_clock_log() {
         r#"{"result":{"rate_s_per_day":3.5,"amplitude_deg":281.0,"beat_error_unlock_ms":-0.4}}"#,
     )
     .unwrap();
+}
+
+#[test]
+fn a_takes_usb_lines_set_its_rate_over_its_clock_log() {
+    let dir = scratch("usb-lines");
+    usb_take(&dir);
     let a = read_take(&dir, 0).unwrap().at_end.unwrap();
     let usb = crate::clock::usb_lines(&[dir.join("audio-001.wav")])
         .unwrap()
@@ -596,6 +603,68 @@ fn a_takes_usb_lines_set_its_rate_over_its_clock_log() {
     .unwrap();
     let a = read_take(&dir, 0).unwrap().at_end.unwrap();
     assert_eq!(a.rate_corrected_s_per_day, Some(want));
+}
+
+/// The end rate a take's USB lines correct, as [`usb_take`] makes it.
+fn usb_take_rate(dir: &Path) -> f64 {
+    let usb = crate::clock::usb_lines(&[dir.join("audio-001.wav")])
+        .unwrap()
+        .expect("lines found");
+    crate::clockstore::correct_rate(3.5, usb.ppm)
+}
+
+/// The app's scans leave a take's clock for later, so the frame doesn't
+/// wait on its sound (#2413): the take keeps its rate as heard, and is
+/// listed as unread until its USB lines are read on a thread of its own.
+/// A scan after that gives the take the corrected rate a scan that reads
+/// the clock at once gives, and the cache keeps it.
+#[test]
+fn a_scan_can_leave_a_takes_clock_for_later() {
+    let root = scratch("clocks-later");
+    Library::create(&root).unwrap();
+    let dir = root.join(UNSORTED).join(TAKES).join("t");
+    usb_take(&dir);
+    let mut lib = Library::open_with(&root, Clocks::Later).unwrap();
+    let a = lib.unsorted.takes[0].at_end.clone().unwrap();
+    assert_eq!(a.rate_s_per_day, Some(3.5));
+    assert_eq!(a.rate_corrected_s_per_day, None);
+    assert_eq!(lib.clocks_unread(), std::slice::from_ref(&dir));
+    // Unread, it is read again at each scan until its clock is read.
+    lib.scan();
+    assert_eq!(lib.clocks_unread(), std::slice::from_ref(&dir));
+    read_clock(&dir);
+    lib.scan();
+    let want = usb_take_rate(&dir);
+    let a = lib.unsorted.takes[0].at_end.clone().unwrap();
+    assert_eq!(a.rate_corrected_s_per_day, Some(want));
+    assert!(lib.clocks_unread().is_empty());
+    let cache: Cache = serde_json::from_slice(&fs::read(root.join(CACHE_FILE)).unwrap()).unwrap();
+    assert!(cache.clocks_unread.is_empty());
+    let kept = &cache.takes.values().next().unwrap().1;
+    assert_eq!(
+        kept.at_end.as_ref().unwrap().rate_corrected_s_per_day,
+        Some(want)
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// A take whose clock the app left for later is read in full by the
+/// command line, which lists its corrected end rate, though the cache
+/// holds the take as the app read it.
+#[test]
+fn a_clock_left_for_later_is_read_by_the_command_line() {
+    let root = scratch("clocks-later-cli");
+    Library::create(&root).unwrap();
+    let dir = root.join(UNSORTED).join(TAKES).join("t");
+    usb_take(&dir);
+    let app = Library::open_with(&root, Clocks::Later).unwrap();
+    assert_eq!(app.clocks_unread(), std::slice::from_ref(&dir));
+    let cli = Library::read(&root).unwrap();
+    let a = cli.unsorted.takes[0].at_end.clone().unwrap();
+    assert_eq!(a.rate_corrected_s_per_day, Some(usb_take_rate(&dir)));
+    assert!(cli.clocks_unread().is_empty());
+    drop(app);
+    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]

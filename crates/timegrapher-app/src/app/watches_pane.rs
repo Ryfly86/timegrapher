@@ -1359,7 +1359,9 @@ impl TimegrapherApp {
     pub(super) fn ensure_library(&mut self) {
         if matches!(self.library, Ok(None)) {
             self.library = match self.library_root() {
-                Some(root) => library::Library::open_or_create(&root).map(Some),
+                Some(root) => {
+                    library::Library::open_or_create_with(&root, library::Clocks::Later).map(Some)
+                }
                 None => Err("there is no folder for it: choose one in Settings".into()),
             };
         }
