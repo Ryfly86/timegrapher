@@ -293,7 +293,11 @@ impl ShortPool {
 /// The heavy spot withheld for the band, in words: the stop's amplitude
 /// near 219.5°, or, where only its ± reaches the band, the ± and "may"
 /// (Norm on #1960).
-fn null_band_line(angle_deg: f64, amplitude_deg: f64, reached_by_se: Option<f64>) -> String {
+pub(crate) fn null_band_line(
+    angle_deg: f64,
+    amplitude_deg: f64,
+    reached_by_se: Option<f64>,
+) -> String {
     let d = base_digits::AMPLITUDE;
     let (hour, a) = (hour_code(angle_deg), fixed_text(amplitude_deg, d));
     let null = fixed_text(NULL_AMPLITUDE_DEG, 1);
@@ -558,7 +562,7 @@ pub fn fit(points: &[Point], slope: Option<Slope>) -> Option<PoiseFit> {
 /// none, the stop whose ± reaches furthest past 219.5°
 /// ([`null_band_margin`]), so the words name the reason that binds (Norm
 /// on #1960).
-fn null_band_stop(pts: &[Point], amps: &[f64]) -> Option<Withheld> {
+pub(crate) fn null_band_stop(pts: &[Point], amps: &[f64]) -> Option<Withheld> {
     let reach = |p: &Point, a: f64| {
         let in_value = in_null_band(a, None);
         // Values in the band before any ±-only stop, nearest 219.5°; then
@@ -654,7 +658,7 @@ fn heavy_fit(
 }
 
 /// Every standard error, or none if any is missing or not positive.
-fn all_se(ses: impl Iterator<Item = Option<f64>>) -> Option<Vec<f64>> {
+pub(crate) fn all_se(ses: impl Iterator<Item = Option<f64>>) -> Option<Vec<f64>> {
     ses.map(|s| s.filter(|s| s.is_finite() && *s > 0.0))
         .collect()
 }
@@ -681,19 +685,54 @@ fn wave_fit(
         .collect();
     let (beta, mut cov) = wls(&rows, y, ses)?;
     if let (Some(c), Some((d, sigma))) = (cov.as_mut(), common) {
-        let (g, _) = wls(&rows, d, ses)?;
-        for (i, row) in c.iter_mut().enumerate() {
-            for (j, v) in row.iter_mut().enumerate() {
-                *v += sigma * sigma * g[i] * g[j];
-            }
-        }
+        add_common(&rows, ses, c, d, sigma)?;
     }
     let (a, b) = (beta[1], beta[2]);
+    let turn = cov
+        .as_ref()
+        .map(|c| [[c[1][1], c[1][2]], [c[2][1], c[2][2]]]);
+    let (size, peak_deg) = turn_of(a, b, turn);
+    Some(Wave {
+        mean: Term {
+            value: beta[0],
+            se: cov.as_ref().map(|c| c[0][0].max(0.0).sqrt()),
+            no_pm: None,
+        },
+        size,
+        peak_deg,
+    })
+}
+
+/// Adds an error shared by every point, σ·d_i, to a fit's covariance:
+/// σ²·g·gᵀ, g the fit of `d` on the same `rows` and weights. None where
+/// that fit cannot be solved.
+pub(crate) fn add_common(
+    rows: &[Vec<f64>],
+    ses: Option<&[f64]>,
+    cov: &mut Matrix,
+    d: &[f64],
+    sigma: f64,
+) -> Option<()> {
+    let (g, _) = wls(rows, d, ses)?;
+    for (i, row) in cov.iter_mut().enumerate() {
+        for (j, v) in row.iter_mut().enumerate() {
+            *v += sigma * sigma * g[i] * g[j];
+        }
+    }
+    Some(())
+}
+
+/// The size √(a² + b²) and peak angle (degrees 0 to 360) of a once-round
+/// pair a·cos α + b·sin α, each with its ± from `cov`, the pair's 2 × 2
+/// covariance, where there is one: the one place a wave's size and angle
+/// ± are read, for [`wave_fit`] and the two-test comparison
+/// ([`crate::poise_compare`]).
+pub(crate) fn turn_of(a: f64, b: f64, cov: Option<[[f64; 2]; 2]>) -> (Term, Term) {
     let size = a.hypot(b);
     let (size_se, peak_se) = match &cov {
         Some(c) if size > 0.0 => {
             let quad = |g: [f64; 2]| {
-                (g[0] * g[0] * c[1][1] + 2.0 * g[0] * g[1] * c[1][2] + g[1] * g[1] * c[2][2])
+                (g[0] * g[0] * c[0][0] + 2.0 * g[0] * g[1] * c[0][1] + g[1] * g[1] * c[1][1])
                     .max(0.0)
                     .sqrt()
             };
@@ -709,23 +748,15 @@ fn wave_fit(
         }
         _ => (None, None),
     };
-    Some(Wave {
-        mean: Term {
-            value: beta[0],
-            se: cov.as_ref().map(|c| c[0][0].max(0.0).sqrt()),
-            no_pm: None,
-        },
-        size: Term {
-            value: size,
-            se: size_se,
-            no_pm: None,
-        },
-        peak_deg: Term {
-            value: b.atan2(a).to_degrees().rem_euclid(360.0),
-            se: peak_se,
-            no_pm: None,
-        },
-    })
+    let term = |value, se| Term {
+        value,
+        se,
+        no_pm: None,
+    };
+    (
+        term(size, size_se),
+        term(b.atan2(a).to_degrees().rem_euclid(360.0), peak_se),
+    )
 }
 
 /// The twice-round terms, fitted beside the once-round wave: cos 2α where
@@ -768,13 +799,19 @@ fn shape_fit(pts: &[Point], y: &[f64], ses: Option<&[f64]>) -> (Option<Term>, Op
     (c2_term, s2_term)
 }
 
-type Matrix = Vec<Vec<f64>>;
+pub(crate) type Matrix = Vec<Vec<f64>>;
 
 /// Least squares of `y` on `rows` by core's one solve
 /// ([`dsp::least_squares_cov`]): weighted by 1/se² with `ses`, with the
 /// covariance (XᵀWX)⁻¹; unweighted and with no covariance without. Rows
-/// of 3, 4 or 5 columns, as the wave and its twice-round check take.
-fn wls(rows: &[Vec<f64>], y: &[f64], ses: Option<&[f64]>) -> Option<(Vec<f64>, Option<Matrix>)> {
+/// of 3, 4 or 5 columns, as the wave and its twice-round check take, and 4
+/// or 6, as the two-test comparison's joint and separate fits take
+/// ([`crate::poise_compare`]).
+pub(crate) fn wls(
+    rows: &[Vec<f64>],
+    y: &[f64],
+    ses: Option<&[f64]>,
+) -> Option<(Vec<f64>, Option<Matrix>)> {
     let k = rows.first()?.len();
     if rows.len() < k {
         return None;
@@ -786,6 +823,7 @@ fn wls(rows: &[Vec<f64>], y: &[f64], ses: Option<&[f64]>) -> Option<(Vec<f64>, O
         3 => fixed::<3>(rows, y, &w)?,
         4 => fixed::<4>(rows, y, &w)?,
         5 => fixed::<5>(rows, y, &w)?,
+        6 => fixed::<6>(rows, y, &w)?,
         _ => return None,
     };
     Some((beta, ses.map(|_| cov)))
@@ -887,7 +925,7 @@ impl PoiseFit {
     pub fn heavy_spot_line(&self) -> String {
         match (&self.heavy_spot, self.withheld) {
             (Some(h), _) => {
-                let (hour, deg) = spot_at(h);
+                let (hour, deg) = spot_at(&h.peak_deg);
                 format!("Heavy spot hangs lowest with {hour} at the top ({deg}°).")
             }
             (
@@ -916,7 +954,7 @@ impl PoiseFit {
     pub fn heavy_spot_row(&self) -> (String, String) {
         let value = match &self.heavy_spot {
             Some(h) => {
-                let (hour, deg) = spot_at(h);
+                let (hour, deg) = spot_at(&h.peak_deg);
                 format!("{hour} at the top, {deg}°")
             }
             None => "Not stated".into(),
@@ -999,17 +1037,17 @@ impl PoiseFit {
     }
 }
 
-/// Where the heavy spot `h` hangs lowest: the hour at the top, and its
+/// Where the heavy spot whose bearing is `peak` hangs lowest: the hour at the top, and its
 /// bearing in degrees with its ±, as [`PoiseFit::heavy_spot_line`] and
 /// [`PoiseFit::heavy_spot_row`] both write them.
-fn spot_at(h: &Wave) -> (&'static str, String) {
+pub(crate) fn spot_at(peak: &Term) -> (&'static str, String) {
     (
-        hour_code(h.peak_deg.value),
-        figure_with_pm(h.peak_deg.value, h.peak_deg.se, 0, false),
+        hour_code(peak.value),
+        figure_with_pm(peak.value, peak.se, 0, false),
     )
 }
 
-fn caveat_text(c: &Caveat) -> String {
+pub(crate) fn caveat_text(c: &Caveat) -> String {
     match c {
         Caveat::AmplitudeWave { size_deg, se_deg } => format!(
             "Amplitude also changes once round, {}° each way, so part of the wave may be \
