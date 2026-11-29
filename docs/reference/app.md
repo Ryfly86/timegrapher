@@ -1958,7 +1958,11 @@ Settings' **Watches Folder** category shows where it is and how many watches and
 takes it holds and their size (a "—" while a take is recorded into it,
 its hover saying why, #2039), with **Show in Finder** (Explorer on
 Windows, File Manager on Linux), **Move Watches…** (into a folder picked,
-asking first; onto another disk it is copied, each file with its
+asking first; refused while a take in it is recorded, saved, copied in,
+played, or read or waiting to be read for the Watches list, or while
+saved takes are kept as FLAC, with why shown under the button until the
+cause has passed, #2640, #2644, #2645; while it moves, the Watches list
+reads no more takes; onto another disk it is copied, each file with its
 modification time, checked and only then removed, and a link or a
 special file such as a named pipe in it stops the copy, leaving the
 folder as it was; while it moves, closing the window or File > Quit is

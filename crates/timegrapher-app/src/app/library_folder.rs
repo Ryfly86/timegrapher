@@ -59,6 +59,11 @@ const COPYING_INSIDE: &str = "The Watches folder can't move while a take is stil
 pub(super) const READING_INSIDE: &str = "The Watches folder can't move while takes in it are \
      being read for the Watches list. Wait for that to finish, then choose Move Watches… again.";
 
+/// Move Watches… while a take in the folder is being played: its sound
+/// is open, as when it is read (#2644).
+pub(super) const PLAYING_INSIDE: &str = "The Watches folder can't move while a take in it is \
+     being played. Press Stop, then choose Move Watches… again.";
+
 /// Move Library… while saved takes are being kept as FLAC.
 pub(super) const WAV_KEEP_WAIT: &str =
     "The library moves once its saved takes are kept as FLAC: try again when the status bar \
@@ -197,13 +202,10 @@ impl TimegrapherApp {
                 let (Some(root), Ok(Some(_))) = (self.library_root(), &self.library) else {
                     return;
                 };
-                // Its takes are being converted where they are now.
-                if self.bench.keeping.wav_keep.is_some() {
-                    self.message = Some((WAV_KEEP_WAIT.into(), false));
-                    return;
-                }
-                if let Some(why) = self.move_refused(&root) {
-                    self.message = Some((why.into(), false));
+                // Said under the button, not in the status bar behind
+                // Settings' backdrop (#2640).
+                self.bench.keeping.move_refused = self.move_wait(&root).is_some();
+                if self.bench.keeping.move_refused {
                     return;
                 }
                 let mut d = rfd::FileDialog::new().set_title("Move the Library Into a Folder");
@@ -354,10 +356,13 @@ impl TimegrapherApp {
     pub(super) fn move_library(&mut self, from: PathBuf, to: PathBuf) {
         // Asked again here: a take may have started, or a save begun,
         // while the folder was picked or the move asked about.
-        if let Some(why) = self.move_refused(&from) {
-            self.message = Some((why.into(), false));
+        self.bench.keeping.move_refused = self.move_wait(&from).is_some();
+        if self.bench.keeping.move_refused {
             return;
         }
+        // Nothing more is read for the Watches list until the move ends,
+        // so no old-folder take is opened while it is copied (#2645).
+        self.watches_view.take_readings.hold(true);
         // A library this copy of the app holds can't be moved.
         if let Ok(Some(l)) = &mut self.library {
             l.unlock();
@@ -370,11 +375,33 @@ impl TimegrapherApp {
         self.bench.keeping.library_moving = Some((to, rx));
     }
 
+    /// Why Move Watches… was refused, while the cause lasts: once it has
+    /// passed, nothing is said (#2640).
+    pub(super) fn move_refusal(&mut self) -> Option<&'static str> {
+        if !self.bench.keeping.move_refused {
+            return None;
+        }
+        let why = self.library_root().and_then(|r| self.move_wait(&r));
+        self.bench.keeping.move_refused = why.is_some();
+        why
+    }
+
+    /// Why the library at `root` can't be moved now, if it can't: its
+    /// takes being converted where they are now, then
+    /// [`Self::move_refused`].
+    pub(super) fn move_wait(&self, root: &Path) -> Option<&'static str> {
+        if self.bench.keeping.wav_keep.is_some() {
+            return Some(WAV_KEEP_WAIT);
+        }
+        self.move_refused(root)
+    }
+
     /// Why the library at `root` can't be moved now, if it can't: a take
     /// still growing inside it, or a save being written, would be copied
     /// half written, and the save would note the old place after the
-    /// move (Vernon on #1667); nor while a take in it is being read for
-    /// the Watches list (#2576).
+    /// move (Vernon on #1667); nor while a take in it is played, or read
+    /// or waiting to be read for the Watches list, its sound open
+    /// (#2576, #2644, #2645).
     fn move_refused(&self, root: &Path) -> Option<&'static str> {
         let recording =
             self.running() && self.session.saved_to().is_some_and(|p| p.starts_with(root));
@@ -386,9 +413,12 @@ impl TimegrapherApp {
         if recording || saving {
             return Some(RECORDING_INSIDE);
         }
+        if self.playing_in(root) {
+            return Some(PLAYING_INSIDE);
+        }
         self.watches_view
             .take_readings
-            .being_read(root)
+            .asked_under(root)
             .then_some(READING_INSIDE)
     }
 
@@ -423,6 +453,10 @@ impl TimegrapherApp {
                 self.read_library();
                 self.error("Moving your watches stopped without finishing.".into());
             }
+        }
+        // Ended either way: the Watches list's readings go on (#2645).
+        if self.bench.keeping.library_moving.is_none() {
+            self.watches_view.take_readings.hold(false);
         }
     }
 }
@@ -589,5 +623,110 @@ mod tests {
         };
         delay(&mut app);
         assert!(delay(&mut app) <= std::time::Duration::from_secs(1));
+    }
+
+    /// Move Watches… is refused while a take in the folder is being played,
+    /// as Move To… is for that take: its sound is open, so on Windows the
+    /// folder can't be renamed. One rule for both; a recording played from
+    /// outside the folder doesn't hold it (#2644).
+    #[test]
+    fn the_watches_folder_waits_while_a_take_in_it_is_played() {
+        let base = std::env::temp_dir().join(format!("tg-app-move-playing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Timegrapher Data");
+        drop(library::Library::create(&root).unwrap());
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root.clone()));
+        let take = root
+            .join(library::UNSORTED)
+            .join(library::TAKES)
+            .join("2026-10-20 14.32");
+        app.bench.keeping.opened_path = take.join("audio-001.flac").display().to_string();
+        let tx = crate::app::tests::queued_capture(&mut app, &base);
+        assert!(app.running());
+        let waits = Some(library_folder::PLAYING_INSIDE);
+        assert_eq!(
+            app.take_busy(&take, false).as_deref(),
+            Some("This take is being played. Press Stop first.")
+        );
+        app.library_action(settings_window::LibraryAction::Move);
+        assert!(!app.picking(), "no folder asked for");
+        assert_eq!(app.move_refusal(), waits);
+        let to = base.join("Elsewhere");
+        app.move_library(root.clone(), to.clone());
+        assert!(app.bench.keeping.library_moving.is_none());
+        assert_eq!(app.move_refusal(), waits);
+        assert!(root.is_dir() && !to.exists());
+        // Played from outside the Watches folder, it doesn't hold it.
+        app.bench.keeping.opened_path = base.join("Opened").join("a.wav").display().to_string();
+        assert_eq!(app.move_refusal(), None, "the cause has passed");
+        app.library_action(settings_window::LibraryAction::Move);
+        assert!(app.picking());
+        drop(tx);
+        app.bench.recording.capture = None;
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Move Watches… waits for every take in the folder still asked for on
+    /// the Watches reading thread, not only the one being read at that
+    /// moment; once the move starts nothing more is asked of the thread
+    /// until it ends, so no old-folder take is opened while it is copied
+    /// (#2645).
+    #[test]
+    fn the_watches_folder_waits_for_takes_queued_to_be_read() {
+        let base = std::env::temp_dir().join(format!("tg-app-move-queued-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Timegrapher Data");
+        drop(library::Library::create(&root).unwrap());
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root.clone()));
+        let takes = root.join(library::UNSORTED).join(library::TAKES);
+        let (first, second) = (
+            takes.join("2026-10-20 14.32"),
+            takes.join("2026-10-20 15.00"),
+        );
+        let ctx = egui::Context::default();
+        let at = timegrapher_core::library::ReadingsRevision::default();
+        // A take waits on the reading thread, none is being read: the move
+        // waits for it all the same.
+        app.watches_view.take_readings.set_waiting(second.clone());
+        assert!(!app.watches_view.take_readings.being_read(&root));
+        app.library_action(settings_window::LibraryAction::Move);
+        assert!(!app.picking(), "no folder asked for");
+        assert_eq!(app.move_refusal(), Some(library_folder::READING_INSIDE));
+        // Asked and answered, it holds it no more.
+        app.watches_view.take_readings.want(&first, &at, &ctx);
+        app.watches_view.take_readings.want(&second, &at, &ctx);
+        // Sent to the thread, until its answer is taken in.
+        assert!(app.watches_view.take_readings.asked_under(&root));
+        app.watches_view.take_readings.wait();
+        assert_eq!(app.move_refusal(), None, "the cause has passed");
+        // Moving: nothing more is asked until the move ends.
+        let to = base.join("Elsewhere").join("Timegrapher Data");
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        app.move_library(root.clone(), to.clone());
+        assert!(app.bench.keeping.library_moving.is_some());
+        let third = takes.join("2026-10-20 16.00");
+        app.watches_view.take_readings.want(&third, &at, &ctx);
+        assert_eq!(app.watches_view.take_readings.of(&third), None, "held");
+        let t = std::time::Instant::now();
+        while app.bench.keeping.library_moving.is_some() && t.elapsed().as_secs() < 30 {
+            app.poll_library_move(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(library::Library::is_library(&to), "{:?}", app.message);
+        let moved = to
+            .join(library::UNSORTED)
+            .join(library::TAKES)
+            .join("2026-10-20 16.00");
+        app.watches_view.take_readings.want(&moved, &at, &ctx);
+        assert!(
+            app.watches_view.take_readings.of(&moved).is_some(),
+            "let go"
+        );
+        app.watches_view.take_readings.wait();
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
