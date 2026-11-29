@@ -2235,7 +2235,10 @@ mod tests {
                     let pos = Position::parse(p).unwrap();
                     let take = folder.join(format!("take_{p}"));
                     start.wait();
-                    add_to_session(&o, pos, set, &take, "2026-10-28T00:00:00Z", &check()).unwrap();
+                    add_to_session(&o, pos, set, &take, "2026-10-28T00:00:00Z", &check(), None)
+                        .unwrap()
+                        .1
+                        .unwrap();
                 });
             }
         });

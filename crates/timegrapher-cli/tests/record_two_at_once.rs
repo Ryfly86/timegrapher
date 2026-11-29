@@ -239,8 +239,8 @@ fn a_second_power_reserve_take_keeps_its_own_run() {
 }
 
 /// A folder that already holds a Power Reserve Test's run is refused for
-/// another, before anything is made, and its run is left as it was
-/// (#2654).
+/// another, before anything is made, and its run is left as it was; an
+/// ordinary take into it is still added (#2654).
 #[test]
 fn a_folder_with_a_run_refuses_another_power_reserve_test() {
     let dir = scratch("reserve-again");
@@ -278,6 +278,20 @@ fn a_folder_with_a_run_refuses_another_power_reserve_test() {
         fs::read_dir(&session).unwrap().count(),
         takes,
         "nothing made"
+    );
+    // An ordinary take into the same folder is added, and the run stays.
+    let plain = bin()
+        .args(["record", session.to_str().unwrap(), "--position", "CU"])
+        .args(["--bph", "28800", "--seconds", "8"])
+        .arg(format!("--file={}", wav.display()))
+        .output()
+        .unwrap();
+    assert!(ok(&plain), "{}", String::from_utf8_lossy(&plain.stderr));
+    let cu = take_of(&session, "CU");
+    assert!(listed(&session).contains(&cu.file_name().unwrap().to_string_lossy().into_owned()));
+    assert_eq!(
+        fs::read(session.join("power-reserve.json")).unwrap(),
+        before
     );
     let _ = fs::remove_dir_all(&dir);
 }
