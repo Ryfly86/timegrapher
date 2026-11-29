@@ -185,10 +185,32 @@ pub(super) fn still_this_take(dir: &Path, started: &str) -> bool {
         Ok(true) => return true,
         Ok(false) => {}
     }
-    fs::read(dir.join(crate::take::RECORD))
+    names_this_take(dir, started)
+}
+
+/// Whether `dir`'s `session.json` names the start `started`. Read as a
+/// save reads the file it rewrites ([`super::read_settled`]), so a virus
+/// scan holding it open on Windows for a moment is waited for, not taken
+/// for another take (Felix 108 on #2650). Unreadable, or naming another
+/// start: false.
+pub(super) fn names_this_take(dir: &Path, started: &str) -> bool {
+    super::read_settled(&dir.join(crate::take::RECORD))
         .ok()
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
         .is_some_and(|v| v["started_utc"].as_str() == Some(started))
+}
+
+/// For a look only, never a save: whether `dir`'s `session.json`, read
+/// now with no wait (the window's frames call it), names a start other
+/// than `started`, or isn't one this recording wrote. None there, or held
+/// open for a moment, is not another take's: a save puts the file in
+/// place in two renames, and a scan may hold it just after (Felix 117
+/// on #2671).
+pub(super) fn names_another_take(dir: &Path, started: &str) -> bool {
+    fs::read(dir.join(crate::take::RECORD)).is_ok_and(|b| {
+        !serde_json::from_slice::<serde_json::Value>(&b)
+            .is_ok_and(|v| v["started_utc"].as_str() == Some(started))
+    })
 }
 
 /// `name` less the ` 2`, ` 3`… a take's folder is given where its name
