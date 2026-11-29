@@ -601,18 +601,53 @@ fn heavy_fit(
     if let Some(why) = null_band_stop(pts, amps) {
         return (None, Some(why));
     }
+    let input = heavy_input(pts, amps, rate_ses, slope);
+    if let Some(s) = slope {
+        caveats.push(Caveat::IsochronismRemoved {
+            slope: s,
+            amplitude_se: input.carried,
+        });
+    }
+    let f: Vec<f64> = amps.iter().map(|&a| amplitude_factor(a)).collect();
+    let common = slope.map(|s| (input.lever.as_slice(), s.se));
+    let fitted = wave_fit(pts, &f, &input.rates, input.ses.as_deref(), common);
+    match fitted {
+        Some(w) if w.size.se.is_none() => (None, Some(Withheld::NoSe)),
+        Some(w) if !clear(&w.size) => (None, Some(Withheld::WithinNoise)),
+        Some(w) => (Some(w), None),
+        None => (None, Some(Withheld::NoFit)),
+    }
+}
+
+/// One test's rates and ±s as the heavy-spot fit takes them: the rates
+/// with any slope taken off ([`slope_off`]), the lever it was taken off
+/// by, and each rate's ± widened by the slope's share (s·SE_θ,
+/// [`slope_carried`]) and then by the amplitude's noise through f
+/// ([`factor_widened`], from a first fit at the measured amplitudes).
+/// The one rule [`heavy_fit`] and the trial correction
+/// ([`crate::poise_correction`]) both fit by.
+pub(crate) struct HeavyInput {
+    pub rates: Vec<f64>,
+    pub lever: Vec<f64>,
+    /// The ±s the heavy spot is fitted with, none where a rate lacks one.
+    pub ses: Option<Vec<f64>>,
+    /// Whether the slope's share of each rate's ± was carried (every
+    /// amplitude had a ±).
+    pub carried: bool,
+}
+
+pub(crate) fn heavy_input(
+    pts: &[Point],
+    amps: &[f64],
+    rate_ses: Option<&[f64]>,
+    slope: Option<Slope>,
+) -> HeavyInput {
     let mut rates: Vec<f64> = pts.iter().map(|p| p.rate_s_per_day).collect();
     let lever = slope_off(amps, &mut rates, slope);
     let carried = match (slope, rate_ses) {
         (Some(s), Some(r)) => slope_carried(pts, r, s),
         _ => None,
     };
-    if let Some(s) = slope {
-        caveats.push(Caveat::IsochronismRemoved {
-            slope: s,
-            amplitude_se: carried.is_some(),
-        });
-    }
     let ses = carried.as_deref().or(rate_ses);
     let f: Vec<f64> = amps.iter().map(|&a| amplitude_factor(a)).collect();
     let common = slope.map(|s| (lever.as_slice(), s.se));
@@ -627,15 +662,11 @@ fn heavy_fit(
         }),
         _ => None,
     };
-    let fitted = match widened.as_deref() {
-        Some(r) => wave_fit(pts, &f, &rates, Some(r), common),
-        None => first,
-    };
-    match fitted {
-        Some(w) if w.size.se.is_none() => (None, Some(Withheld::NoSe)),
-        Some(w) if !clear(&w.size) => (None, Some(Withheld::WithinNoise)),
-        Some(w) => (Some(w), None),
-        None => (None, Some(Withheld::NoFit)),
+    HeavyInput {
+        ses: widened.or_else(|| ses.map(<[f64]>::to_vec)),
+        carried: carried.is_some(),
+        rates,
+        lever,
     }
 }
 
@@ -835,6 +866,20 @@ fn shape_fit(pts: &[Point], y: &[f64], ses: Option<&[f64]>) -> (Option<Term>, Op
 }
 
 pub(crate) type Matrix = Vec<Vec<f64>>;
+
+/// The weighted sum of squared residuals of `y` about the fit `beta` on
+/// `rows`, each residual in its own ± `ses`: the χ² every poise fit that
+/// profiles the lift is judged by.
+pub(crate) fn chi2(rows: &[Vec<f64>], y: &[f64], beta: &[f64], ses: &[f64]) -> f64 {
+    rows.iter()
+        .zip(y)
+        .zip(ses)
+        .map(|((r, y), se)| {
+            let e = y - r.iter().zip(beta).map(|(x, b)| x * b).sum::<f64>();
+            (e / se).powi(2)
+        })
+        .sum()
+}
 
 /// Least squares of `y` on `rows` by core's one solve
 /// ([`dsp::least_squares_cov`]): weighted by 1/se² with `ses`, with the

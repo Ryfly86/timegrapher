@@ -35,7 +35,7 @@ pub const LIFT_STEPS: usize = 33;
 
 /// The share a normal falls outside ±[`CLEAR_SE`]: 4.55%, the one
 /// confidence every check of the comparison is held to.
-fn clear_tail() -> f64 {
+pub(crate) fn clear_tail() -> f64 {
     2.0 * (1.0 - crate::confidence::normal_cdf(CLEAR_SE))
 }
 
@@ -223,7 +223,7 @@ pub fn compare(full: &State, low: &State, slope: Option<Slope>) -> Comparison {
     c
 }
 
-fn side(s: &State) -> Side {
+pub(crate) fn side(s: &State) -> Side {
     let amps: Vec<f64> = s.points.iter().filter_map(|p| p.amplitude_deg).collect();
     Side {
         wind_h: s.wind_h,
@@ -233,7 +233,7 @@ fn side(s: &State) -> Side {
 }
 
 /// What `s` lacks for a fit (check 1), or None.
-fn lacks(s: &State) -> Option<Lacks> {
+pub(crate) fn lacks(s: &State) -> Option<Lacks> {
     let ok = |v: Option<f64>| v.is_some_and(f64::is_finite);
     if s.points.len() < MIN_SHOWN {
         Some(Lacks::Positions)
@@ -488,15 +488,7 @@ fn fit_at(d: &Data, ses: &[f64], k: f64, separate: bool, slope: Option<Slope>) -
     if let Some(s) = slope {
         poise::add_common(&rows, Some(ses), &mut cov, &d.lever, s.se)?;
     }
-    let chi2 = rows
-        .iter()
-        .zip(&d.rate)
-        .zip(ses)
-        .map(|((r, y), se)| {
-            let e = y - r.iter().zip(&beta).map(|(x, b)| x * b).sum::<f64>();
-            (e / se).powi(2)
-        })
-        .sum();
+    let chi2 = poise::chi2(&rows, &d.rate, &beta, ses);
     Some(Fitted { k, beta, cov, chi2 })
 }
 
@@ -516,13 +508,17 @@ fn row(d: &Data, i: usize, k: f64, separate: bool) -> Vec<f64> {
 /// The fits at each lift scale, [`LIFT_STEPS`] over 1 ±
 /// [`poise::NULL_BAND_SHARE`].
 fn profile(d: &Data, ses: &[f64], separate: bool, slope: Option<Slope>) -> Vec<Fitted> {
-    let share = poise::NULL_BAND_SHARE;
-    (0..LIFT_STEPS)
-        .filter_map(|i| {
-            let k = 1.0 - share + 2.0 * share * i as f64 / (LIFT_STEPS - 1) as f64;
-            fit_at(d, ses, k, separate, slope)
-        })
+    lift_scales()
+        .filter_map(|k| fit_at(d, ses, k, separate, slope))
         .collect()
+}
+
+/// The lift scales a two-test fit is profiled over: [`LIFT_STEPS`] evenly
+/// spaced over 1 ± [`poise::NULL_BAND_SHARE`], here and in the trial
+/// correction ([`crate::poise_correction`]).
+pub(crate) fn lift_scales() -> impl Iterator<Item = f64> {
+    let share = poise::NULL_BAND_SHARE;
+    (0..LIFT_STEPS).map(move |i| 1.0 - share + 2.0 * share * i as f64 / (LIFT_STEPS - 1) as f64)
 }
 
 /// Of `fits`, the one whose χ² is least.
@@ -645,13 +641,7 @@ fn cant_tell_text(why: CantTell, full: &Side, low: &Side) -> String {
             amplitude_deg,
             reached_by_se,
         } => {
-            let band = poise::null_band_line(angle_deg, amplitude_deg, reached_by_se);
-            let band = band.trim_end_matches(" Heavy spot not stated.");
-            let mut first = band.chars();
-            let band: String = first
-                .next()
-                .map(|c| c.to_lowercase().chain(first).collect())
-                .unwrap_or_default();
+            let band = null_band_clause(angle_deg, amplitude_deg, reached_by_se);
             format!("{lead}: in {}, {band}", test_name(wind_h))
         }
         CantTell::Alike { .. } => format!(
@@ -664,6 +654,23 @@ fn cant_tell_text(why: CantTell, full: &Side, low: &Side) -> String {
              tested. Eight positions in each test can show why."
         ),
     }
+}
+
+/// [`poise::null_band_line`] as a clause after a colon: lower case, and
+/// without its closing "Heavy spot not stated.", for the words of a
+/// two-test reading that names the test it is in.
+pub(crate) fn null_band_clause(
+    angle_deg: f64,
+    amplitude_deg: f64,
+    reached_by_se: Option<f64>,
+) -> String {
+    let band = poise::null_band_line(angle_deg, amplitude_deg, reached_by_se);
+    let band = band.trim_end_matches(" Heavy spot not stated.");
+    let mut first = band.chars();
+    first
+        .next()
+        .map(|c| c.to_lowercase().chain(first).collect())
+        .unwrap_or_default()
 }
 
 /// A test as the words name it: "the test at full wind", "the test 24 h
