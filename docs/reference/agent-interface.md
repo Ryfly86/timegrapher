@@ -405,9 +405,11 @@ same holds for a FOLDER that is one of a library watch's takes.
 `--power-reserve` makes the run a Power Reserve Test, in place of
 `--seconds`: it records in the one position until the watch stops (the
 last beat heard before 10 minutes with none, as the app's Power Reserve
-pane finds it) or 80 hours pass, then reads the take's sound as `session`
-reads it, on the take's clock log, and writes the run to the session
-folder's `power-reserve.json` (see [app.md](app.md), Power Reserve: the
+pane finds it) or 80 hours pass, then reads the take's sound on the take's
+clock log at the rate the test held (the rate given, else the one the watch
+was heard at last, core `power_reserve::TestRate`), checks a stop against
+the take read as `session` reads it (core `power_reserve::of_test`,
+`confirmed`), and writes the run to the session folder's `power-reserve.json` (see [app.md](app.md), Power Reserve: the
 start, position, `ending` (`stopped`, `by_hand` for a recording that ended
 while the watch still ran, `limit`, `stop_not_confirmed` for a stop the
 live check found that the saved reading doesn't show (its last beat less
