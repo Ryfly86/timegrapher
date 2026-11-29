@@ -69,6 +69,7 @@ jobs:
       quick: ${{ steps.mode.outputs.quick }}
       linux_test: ${{ steps.runner.outputs.test }}
       linux_regress: ${{ steps.runner.outputs.regress }}
+      linux_regress_heavy: ${{ steps.runner.outputs.heavy }}
       linux_quick: ${{ steps.runner.outputs.quick }}
     steps:
       # Only the scripts: release.yml's mode job runs pr_mode.sh too.
@@ -103,6 +104,7 @@ jobs:
           GH_TOKEN: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.head.repo.fork && github.event.pull_request.user.login != 'dependabot[bot]')) && secrets.RUNNER_STATUS_TOKEN || '' }}
           TRUSTED: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.head.repo.fork && github.event.pull_request.user.login != 'dependabot[bot]') }}
           SWITCH: ${{ vars.SELF_HOSTED_LINUX }}
+          REGRESS: ${{ vars.SELF_HOSTED_REGRESS }}
           REPO: ${{ github.repository }}
         run: bash .github/ci/linux_runner.sh
 
@@ -500,9 +502,9 @@ jobs:
         check: [engine, app, mcp]
     needs: mode
     if: *full-suite
-    # Only the MCP check may use the workstation; engine and app always run
-    # on GitHub's runners (.github/ci/linux_runner.sh says why).
-    runs-on: ${{ matrix.check == 'mcp' && fromJSON(needs.mode.outputs.linux_regress) || 'ubuntu-24.04' }}
+    # Engine and app follow their own pick, which keeps them on GitHub's
+    # runners unless SELF_HOSTED_REGRESS is "all" (.github/ci/linux_runner.sh).
+    runs-on: ${{ fromJSON(matrix.check == 'mcp' && needs.mode.outputs.linux_regress || needs.mode.outputs.linux_regress_heavy) }}
     permissions:
       contents: read
     # Above the longest step's own limit plus about 6 minutes of setup,
