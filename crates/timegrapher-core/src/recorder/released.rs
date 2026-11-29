@@ -214,7 +214,7 @@ impl Recorder {
         let opened = super::closed_hour::open_closed_hour(&h.at).and_then(|(at, f, len)| {
             let folder = at.parent().unwrap_or(Path::new(""));
             let ours = super::claim::still_this_take(folder, &self.started_utc);
-            if at != h.at || len != h.len || !ours {
+            if len != h.len || !ours {
                 return Err(io::Error::other(format!(
                     "{} is no longer the hour this recording kept there, so \
                      the recording no longer holds that hour and can't be saved whole",
