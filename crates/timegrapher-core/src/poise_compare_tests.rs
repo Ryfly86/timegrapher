@@ -802,6 +802,8 @@ fn a_session_names_the_test_that_lacks_a_fit() {
                 }
             }
         );
+        // Both tests are on the sides, fuller first, never one twice.
+        assert_eq!((c.full.wind_h, c.low.wind_h), (Some(0.0), Some(24.0)));
     }
 }
 
@@ -909,4 +911,48 @@ fn t10_the_bound_holds_a_part_along_the_heavy_spot() {
     .flatten()
     .collect();
     assert!(missed.is_empty(), "{missed:?}");
+}
+
+/// The bound's set of lift scales is those within 4 of the separate fit's
+/// least χ², not every one. With f the same at a test's every position the
+/// separate fit is the two tests fitted alone and its χ² is flat in k, so
+/// the amplitude here changes 30° round the dial, which fixes k: some
+/// agreeing tests' bound is then below the largest over all 33 (seed
+/// 4318).
+#[test]
+fn the_bound_is_over_the_two_se_set_of_k_only() {
+    let mut rng = Rng::new(4318);
+    let c = Case {
+        amp_wave: 30.0,
+        amps: (300.0, 150.0),
+        ..BASE
+    };
+    let mut narrower = 0;
+    for _ in 0..TRIALS {
+        let (full, low) = states(&mut rng, &c);
+        let Outcome::Agree {
+            other_under_s_per_day: x,
+            ..
+        } = compare(&full, &low, None).outcome
+        else {
+            continue;
+        };
+        let d = data(&full, &low, None);
+        let seps = profile(&d, &widened(&d, None), true, None);
+        let least = seps.iter().map(|f| f.chi2).fold(f64::INFINITY, f64::min);
+        let bound = |f: &Fitted| {
+            let cv = [[f.cov[4][4], f.cov[4][5]], [f.cov[5][4], f.cov[5][5]]];
+            let (v, _) = poise::turn_of(f.beta[4], f.beta[5], Some(cv));
+            v.value + CLEAR_SE * v.se.unwrap()
+        };
+        let within = seps
+            .iter()
+            .filter(|f| f.chi2 - least <= 4.0)
+            .map(bound)
+            .fold(0.0, f64::max);
+        let every = seps.iter().map(bound).fold(0.0, f64::max);
+        assert!((x - within).abs() < 1e-9, "{x} {within}");
+        narrower += usize::from(x < every - 1e-6);
+    }
+    assert!(narrower > 0);
 }
