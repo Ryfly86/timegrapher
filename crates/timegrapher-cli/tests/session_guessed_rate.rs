@@ -76,16 +76,16 @@ fn hiss_gives_no_rate_and_a_watch_its_rate() {
             line(&text, "Watch").starts_with("Watch        Auto, lift angle"),
             "{secs} s: {text}"
         );
-        assert!(!text.contains("72000"), "{secs} s: {text}");
+        let rated = |t: &str| {
+            (timegrapher_core::beats::STANDARD_BPH.iter()).any(|b| t.contains(&format!("{b} bph")))
+        };
+        assert!(!rated(&text), "{secs} s: {text}");
         assert!(doc["bph"].is_null(), "{secs} s: {}", doc["bph"]);
         let r = &doc["readings"][0];
         assert!(r["bph"].is_null(), "{secs} s: {}", r["bph"]);
         assert!(r["bph_set"].is_null(), "{secs} s");
         for t in doc["text_reports"].as_array().into_iter().flatten() {
-            assert!(
-                !t["text"].as_str().unwrap().contains("72000"),
-                "{secs} s: {t}"
-            );
+            assert!(!rated(t["text"].as_str().unwrap()), "{secs} s: {t}");
         }
     }
     let dir = Dir::new("watch");
