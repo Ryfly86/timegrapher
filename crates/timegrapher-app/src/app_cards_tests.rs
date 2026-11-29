@@ -1978,7 +1978,8 @@ fn a_listen_stopped_reads_auto(name: &str, mut block: impl FnMut(u64) -> Vec<f32
     app.poll_stop_read();
     assert!(
         app.stopped_take().is_some(),
-        "the take stopped is read whole"
+        "the take stopped is read whole: {:?}",
+        app.message
     );
     auto(&mut app, "stopped");
     drop(tx);
