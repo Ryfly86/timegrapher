@@ -201,6 +201,31 @@ impl Recorder {
             .map(|h| h.at.as_path())
     }
 
+    /// The hour `name` its copy holds alone, opened for a save to read
+    /// from there, with its length (#2560): `None` when the copy doesn't
+    /// hold it alone. Refused when the file there is not the one checked
+    /// whole: not at its length then, or in a folder that no longer holds
+    /// this take (its copy deleted and another take of that name put in
+    /// its place). The recording then has that hour nowhere, so the save
+    /// can't be whole. Looked at once the file is held open, so a take
+    /// put there after the look can't take its place in the save.
+    pub(super) fn open_released(&self, name: &str) -> Option<io::Result<(PathBuf, File, u64)>> {
+        let h = self.released.iter().find(|h| h.name == name)?;
+        let opened = super::closed_hour::open_closed_hour(&h.at).and_then(|(at, f, len)| {
+            let folder = at.parent().unwrap_or(Path::new(""));
+            let ours = super::claim::still_this_take(folder, &self.started_utc);
+            if at != h.at || len != h.len || !ours {
+                return Err(io::Error::other(format!(
+                    "{} is no longer the hour this recording kept there, so \
+                     the recording no longer holds that hour and can't be saved whole",
+                    h.at.display()
+                )));
+            }
+            Ok((at, f, len))
+        });
+        Some(opened)
+    }
+
     /// Whether a save is to check the hour `name` in its copy: not yet
     /// checked, and not the copy's own.
     pub(super) fn to_check(&self, name: &str) -> bool {

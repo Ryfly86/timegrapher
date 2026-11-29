@@ -1042,12 +1042,13 @@ impl Recorder {
                 release: None,
             });
         }
-        // An hour the copy holds alone is read from there (#2040).
+        // An hour the copy holds alone is read from there (#2040), only
+        // while it is still this take's, as checked (#2560).
         let here = self.released_at(name).is_none();
-        let path = self
-            .released_at(name)
-            .map_or_else(|| self.dir.join(name), Path::to_path_buf);
-        let (source, held, len) = open_closed_hour(&path)?;
+        let (source, held, len) = match self.open_released(name) {
+            Some(opened) => opened?,
+            None => open_closed_hour(&self.dir.join(name))?,
+        };
         Ok(PendingFile {
             as_flac: crate::flac::is_wav(&source),
             source,
