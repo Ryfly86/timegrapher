@@ -28,6 +28,9 @@ pub(super) struct Keeping {
     pub(super) wav_keep: Option<library_folder::WavKeep>,
     /// Where Move Library… is asking to move it to.
     pub(super) library_move_ask: Option<PathBuf>,
+    /// Move Watches… was refused: why is shown under its button in
+    /// Settings until the cause has passed (#2640).
+    pub(super) move_refused: bool,
     /// A move under way: where to, and its outcome when done.
     pub(super) library_moving: Option<(PathBuf, LibraryMove)>,
     /// Where the last Save put the session, if it has been saved.
@@ -78,6 +81,7 @@ impl Default for Keeping {
             take_add: None,
             wav_keep: None,
             library_move_ask: None,
+            move_refused: false,
             library_moving: None,
             save_dir: home.join("Timegrapher recordings").display().to_string(),
             open_ask: None,
