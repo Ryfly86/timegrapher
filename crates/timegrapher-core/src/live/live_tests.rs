@@ -285,6 +285,18 @@ fn no_beat_has_no_signal_figure() {
 }
 
 #[test]
+fn a_steady_input_reads_no_signal_figure() {
+    // A constant input (a mic holding a level as it opens) finds no
+    // beat: the reading has no figure, never "signal 0.0×" (#2546,
+    // Trevor 124's probe).
+    let mut live = LiveAnalyzer::new(48_000, LiveConfig::default());
+    for c in vec![0.05f32; 5 * 48_000].chunks(480) {
+        live.push(c);
+    }
+    assert_eq!(live.reading(10.0).snr, None);
+}
+
+#[test]
 fn one_silence_is_one_break() {
     // A 6 s silence while listening: the beats step more than once
     // before they are found again, but the whole take counts one
