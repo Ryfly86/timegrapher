@@ -254,8 +254,8 @@ pub fn onto_own_side(
         for b in run.iter() {
             if let Some(c) = at(b.time) {
                 let p = b.index.rem_euclid(2) as usize;
-                for s in 0..2 {
-                    sum[p][s] += own[s][c] as f64;
+                for (v, m) in sum[p].iter_mut().zip(&own) {
+                    *v += m[c] as f64;
                 }
             }
         }
