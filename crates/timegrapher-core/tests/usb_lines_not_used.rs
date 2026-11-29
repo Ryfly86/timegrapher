@@ -121,3 +121,39 @@ fn lines_a_card_can_give_correct_a_session_reading_and_are_not_said() {
     assert!(!r.caveats.contains(&Caveat::ClockUnknown));
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A take kept as its analysis alone (Keep Analysis Only) whose stored
+/// USB lines read the card 151 ppm fast: its session reading says why
+/// they are not used, as the take with its sound does.
+#[test]
+fn a_take_kept_as_its_analysis_says_why_its_stored_lines_are_not_used() {
+    use timegrapher_core::analysis_take;
+    let (dir, m) = take_with_lines("kept", 151.0);
+    let wav = dir.join("audio-001.wav");
+    let cfg = take::stream_settings(&m, None, take::Given::default());
+    let shapes = analysis_take::shape_stretches(&m, 60.0);
+    let kept = analysis_take::measure(
+        &[wav.as_path()],
+        &cfg,
+        &shapes,
+        serde_json::json!({}),
+        |_| {},
+    )
+    .unwrap();
+    let stored = kept.header.usb_clock.expect("the lines kept");
+    assert!((stored.ppm - 151.0).abs() < 0.1, "{stored:?}");
+    analysis_take::write(&dir, &kept).unwrap();
+    std::fs::remove_file(&wav).unwrap();
+    let m: Manifest = toml::from_str(
+        "audio = false\nbph = 28800\nlift = 52\n\n[[recording]]\nfile = '.'\nposition = 'DU'\n",
+    )
+    .unwrap();
+    let read = take::measure_entry(&dir, &m, &m.recordings[0], &settings(), take::usb, |_| {
+        Ok(None)
+    })
+    .unwrap();
+    assert!(read.kept.is_some(), "read as kept");
+    assert!(read.clock.is_none(), "no clock");
+    assert_eq!(not_used(&read.measurement.caveats), Some(stored.ppm));
+    std::fs::remove_dir_all(&dir).ok();
+}
