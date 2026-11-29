@@ -42,6 +42,7 @@ use timegrapher_core::calibre_store::{self, UserCalibres};
 #[cfg(test)]
 use timegrapher_core::calibres;
 use timegrapher_core::capture::Block;
+use timegrapher_core::escapement::Escapement;
 use timegrapher_core::library::{self, Library};
 use timegrapher_core::library::{base_digits, fixed_text, signed_text};
 use timegrapher_core::live::{keep_trend_point, LiveAnalyzer, LiveConfig, NumberingSeen};
@@ -148,6 +149,10 @@ pub(crate) struct Settings {
     /// Seconds `session` skips at the start of each take: the session
     /// file's, none when it gives none ([`take::measured`]'s default).
     pub(crate) settle_s: Option<f64>,
+    /// The escapement the take is read for while it is recorded and
+    /// checked: the session file's, else its calibre's
+    /// ([`Escapement::setting`], as `session` reads it; #2345).
+    pub(crate) escapement: Escapement,
 }
 
 impl Options {
@@ -386,7 +391,7 @@ fn record_in(
     };
     let reserve = if o.power_reserve {
         let ending = ending.unwrap_or(power_reserve::Ending::ByHand);
-        let r = reserve_results(&dir, &started, pos, set.bph, ending)?;
+        let r = reserve_results(&dir, &started, pos, (set.bph, set.escapement), ending)?;
         power_reserve::write(results_dir, &r)
             .map_err(|e| format!("{}: {e}", results_dir.join(power_reserve::FILE).display()))?;
         Some(r)
@@ -499,6 +504,10 @@ fn resolved(
     let calibre = table.map(|c| c.name.clone());
     // The lift every reader reads (#2226).
     let lift = take::lift_setting(o.lift, m.as_ref(), table);
+    let escapement = Escapement::setting(
+        m.as_ref().and_then(|m| m.escapement),
+        table.and_then(|c| c.escapement),
+    );
     let Some(m) = m else {
         let note = calibre_set_aside_note(table, bph);
         let set = Settings {
@@ -510,6 +519,7 @@ fn resolved(
             lift_known: lift.known,
             lift_from: lift.from,
             settle_s: None,
+            escapement,
         };
         return Ok((set, note));
     };
@@ -558,6 +568,7 @@ fn resolved(
         lift_known: lift.known,
         lift_from: lift.from,
         settle_s: m.settle_s,
+        escapement,
     };
     Ok((set, note))
 }
@@ -689,6 +700,7 @@ impl StopWatch {
         let mut cfg = LiveConfig::default();
         cfg.analysis.bph = set.bph;
         cfg.analysis.amplitude.lift_deg = set.lift;
+        cfg.analysis.amplitude.escapement = set.escapement;
         StopWatch {
             live: LiveAnalyzer::new(fs_hz, cfg),
             next_s: 2.0,
@@ -727,12 +739,13 @@ impl StopWatch {
 /// sound as `session` reads it, on the take's clock log: the stop, the run
 /// time and each hour. It ended as `ending` says, as decided while it
 /// listened, unless the saved reading contradicts a stop
-/// ([`power_reserve::confirmed`], #2502).
+/// ([`power_reserve::confirmed`], #2502). Its hours are read for
+/// `escapement`, the take's ([`Settings::escapement`], #2345).
 fn reserve_results(
     dir: &Path,
     started: &str,
     pos: Position,
-    bph: Option<u32>,
+    (bph, escapement): (Option<u32>, Escapement),
     ending: power_reserve::Ending,
 ) -> Result<power_reserve::Results, String> {
     use power_reserve::Results;
@@ -748,8 +761,10 @@ fn reserve_results(
         bph,
         lift_deg: None,
     };
+    let mut stream = take::stream_settings(&m, None, given);
+    stream.analysis.amplitude.escapement = escapement;
     let settings = take::EntrySettings {
-        stream: take::stream_settings(&m, None, given),
+        stream,
         card_clock: false,
         settle_s: None,
     };
@@ -824,6 +839,7 @@ impl Feed {
         cfg.analysis.bph = set.bph;
         cfg.analysis.amplitude.lift_deg = set.lift;
         cfg.analysis.lift_known = set.lift_known;
+        cfg.analysis.amplitude.escapement = set.escapement;
         let mut f = Feed {
             path: path.to_path_buf(),
             position: pos.common(),
@@ -1070,8 +1086,12 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
         .recordings
         .first()
         .ok_or_else(|| format!("{}: no recording listed", path.display()))?;
+    let mut stream = take::stream_settings(&m, None, take::Given::default());
+    // Read for the take's escapement, its calibre's too, as `session`
+    // reads it (#2345).
+    stream.analysis.amplitude.escapement = set.escapement;
     let settings = take::EntrySettings {
-        stream: take::stream_settings(&m, None, take::Given::default()),
+        stream,
         card_clock: false,
         settle_s: set.settle_s,
     };
@@ -1502,6 +1522,7 @@ mod tests {
             lift_known: true,
             lift_from: take::SettingFrom::Given,
             settle_s: None,
+            escapement: Escapement::SwissLever,
         };
         let why = "Grandpa's beat rate of 10800 bph is set aside, outside 12000 to 72000 bph";
         assert_eq!(watch_set_aside_note(&set(None, None), None), None);
@@ -1542,6 +1563,7 @@ mod tests {
             lift_known: true,
             lift_from: take::SettingFrom::Given,
             settle_s: None,
+            escapement: Escapement::SwissLever,
         };
         let mut feed = Feed::new(&path, Position::CH, 20.0, 48000, &set);
         let sound = generate(
@@ -1614,6 +1636,7 @@ mod tests {
             lift_known: true,
             lift_from: take::SettingFrom::Given,
             settle_s: None,
+            escapement: Escapement::SwissLever,
         };
         let mut feed = Feed::new(&path, Position::CH, 20.0, 48000, &set);
         let sound = generate(
@@ -1702,6 +1725,7 @@ mod tests {
             lift_known: true,
             lift_from: take::SettingFrom::Given,
             settle_s: None,
+            escapement: Escapement::SwissLever,
         };
         let mut feed = Feed::new(&path, Position::CH, 20.0, 48000, &set);
         let sound = generate(
@@ -1769,6 +1793,7 @@ mod tests {
             lift_known: true,
             lift_from: take::SettingFrom::Given,
             settle_s: None,
+            escapement: Escapement::SwissLever,
         };
         let mut feed = Feed::new(&path, Position::CH, 20.0, 48000, &set);
         let sound = generate(
@@ -1838,6 +1863,7 @@ mod tests {
             lift_known: true,
             lift_from: take::SettingFrom::Given,
             settle_s: None,
+            escapement: Escapement::SwissLever,
         };
         let text = format!(
             "{}\n[[recording]]\nfile = \".\"\nposition = \"DU\"\nsettle_s = 60\n",
@@ -1883,6 +1909,7 @@ mod tests {
                 lift_known: true,
                 lift_from: take::SettingFrom::Given,
                 settle_s: Some(0.0),
+                escapement: Escapement::SwissLever,
             };
             let c = check_saved(&dir, &set).unwrap();
             assert!(!c.watch_heard);
@@ -1939,7 +1966,7 @@ mod tests {
             &dir,
             "2026-10-27T18:00:00Z",
             Position::parse("DU").unwrap(),
-            Some(28800),
+            (Some(28800), Escapement::SwissLever),
             power_reserve::Ending::ByHand,
         )
         .unwrap();
@@ -1962,7 +1989,7 @@ mod tests {
             &dir,
             "2026-10-27T18:00:00Z",
             Position::parse("DU").unwrap(),
-            Some(28800),
+            (Some(28800), Escapement::SwissLever),
             power_reserve::Ending::ByHand,
         )
         .unwrap();
@@ -2008,6 +2035,7 @@ mod tests {
             lift_known: true,
             lift_from: take::SettingFrom::Given,
             settle_s: Some(0.0),
+            escapement: Escapement::SwissLever,
         };
         let c = check_saved(&dir, &set).unwrap();
         // The loud hour as read back from its file, alone.
@@ -2057,6 +2085,7 @@ mod tests {
             lift_known: true,
             lift_from: take::SettingFrom::Given,
             settle_s: None,
+            escapement: Escapement::SwissLever,
         };
         let c = check_saved(&dir, &set).unwrap();
         let mut scfg = StreamConfig::default();
@@ -2101,6 +2130,7 @@ mod tests {
             lift_known: true,
             lift_from: take::SettingFrom::Given,
             settle_s: None,
+            escapement: Escapement::SwissLever,
         };
         let check = || Check {
             bph_set_from: None,
@@ -2532,7 +2562,14 @@ mod tests {
     /// as `ending`, with no beat rate given.
     fn results_for(dir: &Path, ending: power_reserve::Ending) -> power_reserve::Results {
         let du = Position::parse("DU").unwrap();
-        reserve_results(dir, "2026-11-28T09:00:00Z", du, None, ending).unwrap()
+        reserve_results(
+            dir,
+            "2026-11-28T09:00:00Z",
+            du,
+            (None, Escapement::SwissLever),
+            ending,
+        )
+        .unwrap()
     }
 
     /// #2502: a live stop that the saved sound contradicts (the watch heard
