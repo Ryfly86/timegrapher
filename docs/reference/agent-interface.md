@@ -368,7 +368,8 @@ for each fact worth seeing there ("No regular beat found (timing scatter
 X ms, Y% of a beat)", "N% of beats clipped"); the exit code is 0. If the session file changed while the take
 recorded and now gives another beat rate or lift, the take is not added: it is
 kept on its own, and `record` exits 1 with an error naming the take's folder
-(#2407). Whether
+(#2407); a Power Reserve Test's `power-reserve.json` is then written in that
+folder, beside its own `session.toml`, not in FOLDER (#2596). Whether
 to record a position again is the agent's call from those facts.
 `timegrapher session FOLDER` then reads every take in the session.
 
@@ -409,7 +410,8 @@ pane finds it) or 80 hours pass, then reads the take's sound on the take's
 clock log at the rate the test held (the rate given, else the one the watch
 was heard at last, core `power_reserve::TestRate`), checks a stop against
 the take read as `session` reads it (core `power_reserve::of_test`,
-`confirmed`), and writes the run to the session folder's `power-reserve.json` (see [app.md](app.md), Power Reserve: the
+`confirmed`), and writes the run to the session folder's `power-reserve.json` (in the
+take's own folder instead when the session file doesn't list the take; see [app.md](app.md), Power Reserve: the
 start, position, `ending` (`stopped`, `by_hand` for a recording that ended
 while the watch still ran, `limit`, `stop_not_confirmed` for a stop the
 live check found that the saved reading doesn't show (its last beat less
