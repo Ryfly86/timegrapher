@@ -1298,32 +1298,40 @@ fn row_h(app: &TimegrapherApp, pane: Pane) -> f32 {
 fn the_paper_strip_keeps_its_dots_under_a_map() {
     let ctx = egui::Context::default();
     theme::install(&ctx);
-    for pane in [Pane::SteadyStft, Pane::SteadyWavelet, Pane::SteadyPeriods] {
-        for (w, h) in [(1280.0, 820.0), (1000.0, 700.0), (800.0, 600.0)] {
-            let mut app = ticking(12.0);
-            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(w, h));
-            let pass = |app: &mut TimegrapherApp| {
-                let input = egui::RawInput {
-                    screen_rect: Some(screen),
-                    ..Default::default()
-                };
-                let _ = ctx.run(input, |ctx| app.panels(ctx));
+    let cases: Vec<(Pane, (f32, f32))> =
+        [Pane::SteadyStft, Pane::SteadyWavelet, Pane::SteadyPeriods]
+            .into_iter()
+            .flat_map(|pane| {
+                [(1280.0, 820.0), (1000.0, 700.0), (800.0, 600.0)].map(|size| (pane, size))
+            })
+            .collect();
+    // Each case's app, the same 12 s of ticking, is built side by side
+    // (most of the test's time); the cases then run one after the other
+    // in this order on the one context, as before.
+    let apps = timegrapher_core::cores::on_every_core(&cases, |_| ticking(12.0));
+    for (&(pane, (w, h)), mut app) in cases.iter().zip(apps) {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(w, h));
+        let pass = |app: &mut TimegrapherApp| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
             };
-            app.reveal_pane(pane);
-            for _ in 0..4 {
-                pass(&mut app);
-            }
-            let need = app
-                .bench
-                .panes_view
-                .pane_need
-                .get(&Pane::Strip)
-                .copied()
-                .unwrap();
-            assert!(need >= STRIP_MIN_PLOT_H, "{pane:?} {w}: {need}");
-            let strip = row_h(&app, Pane::Strip);
-            assert!(strip + 1.0 >= need, "{pane:?} {w}x{h}: {strip} for {need}");
+            let _ = ctx.run(input, |ctx| app.panels(ctx));
+        };
+        app.reveal_pane(pane);
+        for _ in 0..4 {
+            pass(&mut app);
         }
+        let need = app
+            .bench
+            .panes_view
+            .pane_need
+            .get(&Pane::Strip)
+            .copied()
+            .unwrap();
+        assert!(need >= STRIP_MIN_PLOT_H, "{pane:?} {w}: {need}");
+        let strip = row_h(&app, Pane::Strip);
+        assert!(strip + 1.0 >= need, "{pane:?} {w}x{h}: {strip} for {need}");
     }
 }
 

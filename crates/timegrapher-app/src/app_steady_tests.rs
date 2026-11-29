@@ -639,7 +639,17 @@ fn figures(app: &TimegrapherApp) -> Vec<String> {
 #[test]
 fn three_minutes_of_silence_then_the_watch_is_tested_on_the_watch() {
     let ctx = egui::Context::default();
-    let mut app = heard_in_pieces(&[(false, 180.0), (true, 250.0)]);
+    // The three takes are built side by side (most of the test's time),
+    // and come back in this order.
+    let pieces: [&[(bool, f64)]; 3] = [
+        &[(false, 180.0), (true, 250.0)],
+        &[(false, 180.0), (true, 330.0)],
+        &[(true, 330.0)],
+    ];
+    let [mut app, mut longer, mut alone]: [TimegrapherApp; 3] =
+        timegrapher_core::cores::on_every_core(&pieces, |p| heard_in_pieces(p))
+            .try_into()
+            .unwrap_or_else(|_| unreachable!());
     for _ in 0..3 {
         app.bench.results.bg.shown_pass[0] = Some(ctx.cumulative_pass_nr());
         app.update_steady(&ctx);
@@ -648,18 +658,18 @@ fn three_minutes_of_silence_then_the_watch_is_tested_on_the_watch() {
         app.bench.results.steady_job.is_none(),
         "7:10 of sound, under 5 min heard: no tests"
     );
-    let mut app = heard_in_pieces(&[(false, 180.0), (true, 330.0)]);
+    let app = &mut longer;
     let heard = app.heard_in_position();
     assert!((steady::MIN_S..=330.0).contains(&heard), "{heard}");
-    let over = tested(&mut app, &ctx);
+    // Both takes' tests run at once, each on a thread of its own.
+    let (over, _) =
+        timegrapher_core::cores::both(|| tested(app, &ctx), || tested(&mut alone, &ctx));
     assert_eq!(over, heard);
     assert_eq!(
         app.steady_status(),
         format!("Tested over {} of beats", length_text(heard))
     );
-    let mut alone = heard_in_pieces(&[(true, 330.0)]);
-    tested(&mut alone, &ctx);
-    assert_eq!(figures(&app), figures(&alone));
+    assert_eq!(figures(app), figures(&alone));
 }
 
 /// The watch, 2 minutes of silence, the watch (Norm on #2451): the silence
