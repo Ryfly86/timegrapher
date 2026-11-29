@@ -51,10 +51,10 @@ class Script(unittest.TestCase):
     def test_groups_go_to_the_workstation_only_when_they_fit_on_idle_runners(self):
         cases = {
             "5": self.picks(SELF, SELF, SELF),
-            "4": self.picks(HOSTED, SELF, SELF),
-            "3": self.picks(HOSTED, SELF, SELF),
+            "4": self.picks(SELF, SELF, SELF),
+            "3": self.picks(SELF, SELF, SELF),
             "2": self.picks(SELF, HOSTED, SELF),
-            "1": self.picks(HOSTED, HOSTED, SELF),
+            "1": self.picks(HOSTED, SELF, SELF),
             "0": self.picks(HOSTED, HOSTED, HOSTED),
         }
         for idle, want in cases.items():
@@ -85,7 +85,13 @@ class Workflow(unittest.TestCase):
         found = jobs()
         for name, text in found.items():
             with self.subTest(job=name):
-                if name in PICKS:
+                if name == "regress":
+                    # Engine and app always on GitHub's runners; only MCP picks.
+                    self.assertIn("runs-on: ${{ matrix.check == 'mcp' && "
+                                  "fromJSON(needs.mode.outputs.linux_regress) || 'ubuntu-24.04' }}", text)
+                    self.assertIn("check: [engine, app, mcp]", text)
+                    self.assertIn("permissions:\n      contents: read\n", text)
+                elif name in PICKS:
                     self.assertIn(f"runs-on: ${{{{ fromJSON(needs.mode.outputs.{PICKS[name]}) }}}}", text)
                     self.assertIn("permissions:\n      contents: read\n", text)
                 else:

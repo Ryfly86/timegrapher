@@ -500,7 +500,9 @@ jobs:
         check: [engine, app, mcp]
     needs: mode
     if: *full-suite
-    runs-on: ${{ fromJSON(needs.mode.outputs.linux_regress) }}
+    # Only the MCP check may use the workstation; engine and app always run
+    # on GitHub's runners (.github/ci/linux_runner.sh says why).
+    runs-on: ${{ matrix.check == 'mcp' && fromJSON(needs.mode.outputs.linux_regress) || 'ubuntu-24.04' }}
     permissions:
       contents: read
     # Above the longest step's own limit plus about 6 minutes of setup,
