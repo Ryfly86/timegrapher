@@ -103,7 +103,7 @@ class Script(unittest.TestCase):
     @unittest.skipIf(not shutil.which("jq"), "needs jq")
     def test_the_api_query_counts_idle_runners_of_each_label(self):
         script = SCRIPT.read_text(encoding="utf-8")
-        query = script.split("--jq '", 1)[1].split("')\"", 1)[0]
+        query = script.split("\nfilter='", 1)[1].split("'\n", 1)[0]
         def runner(label, status="online", busy=False):
             return {"status": status, "busy": busy,
                     "labels": [{"name": "self-hosted"}, {"name": label}]}
