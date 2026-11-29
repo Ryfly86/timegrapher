@@ -693,6 +693,16 @@ desktop app's "signal N×" and `doctor`'s `check.signal_x`. Measured
 2026-10-09:
 
 - Pure noise reads about 1.9 to 2×.
+- A real empty stand reads higher (measured 2026-11-29, #2595). The
+  corpus take `silence_empty_stand` (the USB 1 kHz comb, peaks about 30 dB
+  over its RMS) reads 2.5 to 3.1× in `doctor`'s 10 s checks (60 checks),
+  2.9× and 3.0× over each 300 s part, and 2.2 to 3.5× heard live and read
+  every second. Gaussian noise now reads 1.5 to 1.8× on that live reading
+  and 1.6× in `doctor`'s check.
+  So the figure alone does not tell an empty stand from faint ticks:
+  `doctor` names an empty stand by `analyze`'s verdict ("No regular beat
+  found"), and says "Ticks too faint" (under 3×) only for a beat `analyze`
+  finds.
 - Real takes (median of 4 s windows): Patek 11×, Daytona 12×, Dandong
   3235 16×, Yacht-Master dial down 24× and crown up 28×, ETA in its holder
   31×, Peacock 33×, bare ETA 75 to 76×. All of them read within 1 s/d of
