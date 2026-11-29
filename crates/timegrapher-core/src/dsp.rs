@@ -41,8 +41,11 @@ pub fn envelope(x: &[f32], fs: f64, cfg: &EnvelopeConfig) -> Vec<f32> {
 
 /// [`envelope`] of `x`, a window whose first sample is sample `start` of a
 /// stream, for a window that moves along it: `reuse` keeps the last
-/// window's high-pass runs ([`Highpass4Reuse`]). Always exactly
-/// [`envelope`]'s result.
+/// window's high-pass runs ([`Highpass4Reuse`]). Exactly [`envelope`] with
+/// the high-pass of [`crate::filter::highpass4_from`] at `start`, whose
+/// ring floor is counted by stream sample: the same samples as
+/// [`envelope`] of `x` but for a zero's sign where the high-pass rang
+/// below 1e-200, which the rectifier then takes off.
 pub fn envelope_reusing(
     x: &[f32],
     start: u64,
