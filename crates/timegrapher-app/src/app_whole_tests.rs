@@ -535,7 +535,7 @@ fn a_take_on_auto_over_its_calibre_says_auto_on_the_calibre_card() {
     assert_eq!(app.bench.take.bph, None);
     assert!(!app.bph_set_by_calibre());
     let auto = app.auto_rate();
-    assert_eq!(app.bph_shown(false, auto), "Auto 17571 heard");
+    assert_eq!(app.bph_shown(auto), "Auto 17571 heard");
     assert_eq!(app.watch_facts().2, "17571 heard", "the strip's bare rate");
     assert_eq!(
         app.calibre_chips(),
@@ -548,7 +548,15 @@ fn a_take_on_auto_over_its_calibre_says_auto_on_the_calibre_card() {
     );
     // Picked again, the calibre sets the rate.
     app.pick_calibre("Audemars Piguet 2121".into());
+    let t = std::time::Instant::now();
+    while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+        app.poll();
+    }
+    assert!(app.bench.recording.batch.is_none(), "{:?}", app.message);
     assert_eq!(app.bench.take.bph, Some(19800));
+    let r = app.card_reading().expect("the take read again");
+    assert_eq!(r.bph_set, Some(19800), "the reading shown is read at 19800");
+    assert!(!r.watch_heard, "a 17,570 watch read at 19,800");
     assert!(app.bph_set_by_calibre());
     assert!(app.calibre_chips().is_empty());
 }

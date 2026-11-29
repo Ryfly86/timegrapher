@@ -1720,12 +1720,12 @@ fn a_found_beat_rate_is_auto_then_the_rate() {
     for calibre in ["", "Audemars Piguet 2121"] {
         app.bench.take.calibre = calibre.into();
         assert!(!app.bph_set_by_calibre(), "{calibre}");
-        assert_eq!(app.bph_parts(false, Some(Found(18000))), auto("18000"));
-        assert_eq!(app.bph_shown(false, Some(Found(18000))), "Auto 18000");
-        assert_eq!(app.bph_parts(false, heard), auto("17571 heard"));
-        assert_eq!(app.bph_shown(false, heard), "Auto 17571 heard");
-        assert_eq!(app.bph_parts(false, None), auto(""));
-        assert_eq!(app.bph_shown(false, None), "Auto");
+        assert_eq!(app.bph_parts(Some(Found(18000))), auto("18000"));
+        assert_eq!(app.bph_shown(Some(Found(18000))), "Auto 18000");
+        assert_eq!(app.bph_parts(heard), auto("17571 heard"));
+        assert_eq!(app.bph_shown(heard), "Auto 17571 heard");
+        assert_eq!(app.bph_parts(None), auto(""));
+        assert_eq!(app.bph_shown(None), "Auto");
     }
     // The Beat Rate row heading the Calibre menu where the card is narrow.
     let row = listen_card::rate_row_words;
@@ -1739,12 +1739,11 @@ fn a_found_beat_rate_is_auto_then_the_rate() {
     // Read at the calibre's rate, the calibre sets it.
     app.bench.take.bph = Some(19800);
     assert!(app.bph_set_by_calibre());
-    assert_eq!(app.bph_shown(true, heard), "19800 bph");
+    assert_eq!(app.bph_shown(heard), "19800 bph");
     app.bench.take.calibre.clear();
     app.bench.take.bph = Some(21600);
     let set = (None, "21600 bph".to_string());
-    assert_eq!(app.bph_parts(false, Some(Found(28800))), set);
-    assert_eq!(app.bph_parts(true, Some(Found(28800))), set);
+    assert_eq!(app.bph_parts(Some(Found(28800))), set);
 }
 
 /// With no watch, hovering the strip's watch cell shows one tooltip: the
@@ -1848,6 +1847,14 @@ fn the_beat_rate_found_comes_from_the_reading_shown() {
     app.bench.take.bph = Some(cb);
     assert!(app.calibre_chips().is_empty(), "read at the calibre's rate");
     app.bench.take.bph = None;
+    // On Auto, found at the calibre's own rate: no chip, the bare name.
+    app.bench.take.calibre = "ETA 2824-2".into();
+    assert_eq!(app.cal.bph("ETA 2824-2"), Some(28800));
+    assert!(
+        app.calibre_chips().is_empty(),
+        "found at the calibre's rate"
+    );
+    assert_eq!(app.calibre_line_words().0, "ETA 2824-2");
     app.bench.take.calibre.clear();
     app.bench.panes_view.strip_end = Some(15.0);
     let r = app.card_reading().unwrap();
@@ -1997,6 +2004,7 @@ fn a_watchs_calibre_line_on_auto_says_auto() {
     app.pick_watch(&id);
     let _ = std::fs::remove_dir_all(&base);
     assert_eq!(app.bench.take.bph, Some(19800));
+    assert_eq!(app.read_on_auto_words(), None, "a rate is set");
     assert_eq!(
         app.calibre_line_words(),
         (
@@ -2016,4 +2024,15 @@ fn a_watchs_calibre_line_on_auto_says_auto() {
         app.read_on_auto_words().unwrap(),
         "The Audemars Piguet 2121 beats at 19800 bph. This take is read on Auto."
     );
+    // The Rate and Lift row's fact on Auto with no watch heard: Auto,
+    // never the calibre's rate (Hugh 65's nit 1).
+    assert!(
+        app.bph_set_by_calibre(),
+        "the watch's calibre: text, not a pop-up"
+    );
+    assert_eq!(
+        app.bph_parts(app.auto_rate()),
+        (Some("Auto"), String::new())
+    );
+    assert_eq!(app.bph_shown(app.auto_rate()), "Auto");
 }

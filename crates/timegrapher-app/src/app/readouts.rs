@@ -5,7 +5,6 @@ use crate::sparkline;
 use timegrapher_core::figure_text::{figure, figure_with_pm as with_pm, true_minus};
 use timegrapher_core::library::{base_digits as base, fixed_text, pm_text, signed_text};
 use timegrapher_core::measure::{self, Scope};
-use timegrapher_core::set_rate::AutoRate;
 use timegrapher_core::steady_views;
 
 /// What the reading cards draw from.
@@ -1263,31 +1262,19 @@ impl TimegrapherApp {
     /// the rate found or heard (Hugh 65 on #2432).
     pub(super) fn calibre_chips(&self) -> Vec<(String, String)> {
         let calibre = &self.bench.take.calibre;
-        let Some(cb) = self
-            .cal
-            .bph(calibre)
+        self.calibre_rate_not_read_at()
             .filter(|_| self.take_shows_rate_and_lift())
-        else {
-            return Vec::new();
-        };
-        let read = match (self.bench.take.bph, self.auto_rate()) {
-            (Some(b), _) => (b != cb).then(|| format!("read at {b} bph")),
-            (None, Some(a)) => {
-                (a != AutoRate::Found(cb)).then(|| format!("read on Auto: {}", a.text()))
-            }
-            (None, None) => None,
-        };
-        read.map(|read| {
-            (
-                format!("{calibre} is {cb} bph"),
-                format!(
-                    "The {calibre} beats at {cb} bph. This take is {read}. Pick the calibre \
-                     again to read the take at {cb} bph."
-                ),
-            )
-        })
-        .into_iter()
-        .collect()
+            .map(|(cb, read)| {
+                (
+                    format!("{calibre} is {cb} bph"),
+                    format!(
+                        "The {calibre} beats at {cb} bph. This take is {read}. Pick the \
+                         calibre again to read the take at {cb} bph."
+                    ),
+                )
+            })
+            .into_iter()
+            .collect()
     }
 
     /// The clock the readings of the take on show are put on, for a log
