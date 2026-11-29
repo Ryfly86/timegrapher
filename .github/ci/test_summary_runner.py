@@ -129,5 +129,52 @@ class DryRun(unittest.TestCase):
                 self.assertEqual(self.summary_runner(**env), HOSTED)
 
 
+@unittest.skipIf(os.name == "nt" or not shutil.which("bash") or not shutil.which("jq"), "needs bash and jq")
+class WithoutGh(unittest.TestCase):
+    """A test half on the workstation, which has curl and jq but no gh
+    (otg-runner.sh's PACKAGES): the same answer through curl, the token on
+    curl's stdin, never its command line. PATH holds only the fakes and jq."""
+
+    RUNNERS = ('{"runners": ['
+               '{"status": "online", "busy": false, "labels": [{"name": "self-hosted"}, {"name": "otg-linux"}]},'
+               '{"status": "online", "busy": true, "labels": [{"name": "self-hosted"}, {"name": "otg-linux"}]},'
+               '{"status": "offline", "busy": false, "labels": [{"name": "self-hosted"}, {"name": "otg-linux"}]}]}')
+
+    def run_without_gh(self, body, curl_status=0):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            bin_dir = tmp / "bin"
+            bin_dir.mkdir()
+            (bin_dir / "jq").symlink_to(shutil.which("jq"))
+            seen = tmp / "seen"
+            (tmp / "body.json").write_text(body + "\n")
+            curl = bin_dir / "curl"
+            curl.write_text(f'#!{shutil.which("bash")}\n'
+                            f'echo "argv: $*" > "{seen}"\n'
+                            f'IFS= read -r given; echo "stdin: $given" >> "{seen}"\n'
+                            f'[ {curl_status} = 0 ] || exit {curl_status}\n'
+                            f'while IFS= read -r line; do echo "$line"; done < "{tmp / "body.json"}"\n')
+            curl.chmod(0o755)
+            out = tmp / "out"
+            env = {"PATH": str(bin_dir), "GITHUB_OUTPUT": str(out), "REPO": "peterhudson/timegrapher",
+                   "TRUSTED": "true", "SWITCH": "", "GH_TOKEN": "secret-token"}
+            subprocess.run([shutil.which("bash"), str(SCRIPT)], env=env, check=True, capture_output=True)
+            picks = dict(line.split("=", 1) for line in out.read_text().split())
+            return runs_on(picks.get("quick", "")), seen.read_text()
+
+    def test_one_idle_runner_read_through_curl(self):
+        got, seen = self.run_without_gh(self.RUNNERS)
+        self.assertEqual(got, SELF)
+        argv, stdin = seen.splitlines()
+        self.assertIn("https://api.github.com/repos/peterhudson/timegrapher/actions/runners?per_page=100", argv)
+        self.assertNotIn("secret-token", argv)
+        self.assertEqual(stdin, 'stdin: header = "Authorization: Bearer secret-token"')
+
+    def test_none_idle_or_curl_fails_means_githubs_runner(self):
+        busy = self.RUNNERS.replace('"busy": false', '"busy": true')
+        self.assertEqual(self.run_without_gh(busy)[0], HOSTED)
+        self.assertEqual(self.run_without_gh(self.RUNNERS, curl_status=22)[0], HOSTED)
+
+
 if __name__ == "__main__":
     unittest.main()
