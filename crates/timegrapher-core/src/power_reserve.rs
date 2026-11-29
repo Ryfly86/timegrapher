@@ -267,6 +267,37 @@ pub fn confirmed(live: Ending, saved: &Heard, end_s: f64) -> Ending {
     }
 }
 
+/// A Power Reserve Test's results from its saved take (#2543), ended
+/// `live` as its live check decided. `at_rate` is the take read at the
+/// test's rate ([`TestRate`]: the rate given, else the one the watch was
+/// heard at last, as the live check holds it), and `own` the same take
+/// read at the rate it picks for itself. The run (first and last beat,
+/// pauses) and each hour ([`hours`], on the take's `clock` and `breaks`)
+/// are read from `at_rate`, as the live check and the app read them; the
+/// ending is `live` checked against `own` ([`confirmed`]), the
+/// independent backstop that must not share the live check's rate (Norm
+/// on #2543). `None` when no beat was heard at the test's rate.
+#[allow(clippy::too_many_arguments)]
+pub fn of_test(
+    at_rate: &crate::stream::BeatLog,
+    own: &crate::stream::BeatLog,
+    clock: Option<&crate::clock::ClockFit>,
+    breaks: &[crate::breaks::Break],
+    live: Ending,
+    started_utc: &str,
+    position: &str,
+    sound_kept: bool,
+) -> Option<Results> {
+    let saved = heard(&own.beats, beat_s(Some(own.bph)));
+    let ending = confirmed(live, &saved, own.duration_s);
+    let run = heard(&at_rate.beats, beat_s(Some(at_rate.bph)));
+    let mut r = Results::of(&run, ending, started_utc, position, sound_kept, |s| {
+        clock.map_or(s, |c| c.map(s))
+    })?;
+    r.hours = hours(at_rate, clock, breaks, &[], r.first_beat_s, r.last_beat_s);
+    Some(r)
+}
+
 /// The length of one beat, seconds, at the beat rate heard (`bph`), or
 /// at [`UNHEARD_BPH`] before one is: what [`heard`] takes.
 pub fn beat_s(bph: Option<u32>) -> f64 {
@@ -1473,6 +1504,40 @@ mod tests {
             .collect();
         log.duration_s = run_s;
         log
+    }
+
+    /// #2543: a test's run and hours come from the take read at the
+    /// test's rate, its ending from the take read at its own rate. Here
+    /// the take on its own (18,000) hears a run to 15 s, then silence;
+    /// read at the test's 28,800 it hears 700 s of the watch.
+    #[test]
+    fn a_tests_run_is_read_at_its_rate_and_its_stop_checked_at_the_takes() {
+        let own = take_of(10.0, 700.0);
+        let mut at_rate = jittered(700.0);
+        at_rate.duration_s = own.duration_s;
+        for live in [Ending::ByHand, Ending::Stopped] {
+            let r = of_test(&at_rate, &own, None, &[], live, "", "DU", true).unwrap();
+            assert_eq!(r.ending, live, "the take on its own shows a stop");
+            assert_eq!(r.last_beat_s, at_rate.beats.last().unwrap().time);
+            assert!(r.pauses.is_empty());
+            assert_eq!(r.hours.len(), 1);
+            assert_eq!(r.hours[0].bph, Some(28_800));
+        }
+        // The take on its own still hearing the watch at its end: a live
+        // stop is not confirmed, whatever the test's rate hears.
+        let ran_on = take_of(700.0, 0.0);
+        let r = of_test(
+            &at_rate,
+            &ran_on,
+            None,
+            &[],
+            Ending::Stopped,
+            "",
+            "DU",
+            true,
+        )
+        .unwrap();
+        assert_eq!(r.ending, Ending::StopNotConfirmed);
     }
 
     /// A take of `run_s` of beats at 18,000 bph from 5 s in, then

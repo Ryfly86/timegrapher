@@ -184,7 +184,13 @@ fn a_2026_07_28_client_gets_complete_results() {
 /// A recording a chat app follows live: the server keeps the take's latest
 /// readings in a file, `recording_status` hands them to the view, and the
 /// progress messages carry them. The file is played back in real time, so
-/// this takes about as long as the take, 12 s.
+/// this takes about as long as the take, 30 s.
+///
+/// A rate is read only once 10 s are heard, and the server sends a
+/// progress message every 2 s of its own clock. A 12 s take left about
+/// 1.5 s for a message to carry a rate, and a busy runner, whose readings
+/// trail the sound by a second or two, missed it (#2626). Thirty seconds
+/// leave about 18 s, several messages, even when readings trail by 10 s.
 #[test]
 fn a_recording_can_be_followed_live() {
     let cli = cli();
@@ -213,7 +219,7 @@ fn a_recording_can_be_followed_live() {
     c.send(
         json!({ "jsonrpc": "2.0", "id": 900, "method": "tools/call", "params": {
             "name": "record_position",
-            "arguments": { "folder": folder, "position": "CD", "seconds": 12 },
+            "arguments": { "folder": folder, "position": "CD", "seconds": 30 },
             "_meta": { "progressToken": "take" },
         }}),
     );
