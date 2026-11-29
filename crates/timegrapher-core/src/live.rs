@@ -168,7 +168,9 @@ pub struct LiveReading {
     /// reaches into no break or masked stretch, and each 2 s of it holds
     /// a beat. A reading that is not is over less than its averaging time.
     pub whole: bool,
-    /// Beat peak over the envelope's median on the latest pass.
+    /// Beat peak over the envelope's median on the latest pass
+    /// ([`signal_figure`]). `None` before a pass has found a beat, and
+    /// over digital silence.
     pub snr: Option<f32>,
     /// Beats in the reading with a clipped sample in their sound, counted as
     /// `analysis::Clipping` counts them for a recording.
@@ -2308,15 +2310,15 @@ fn clipped_out(x: &[f32], fs: f64, beats: &[Beat]) -> bool {
 }
 
 /// The signal figure of `beats` in `env`: the median beat peak over the
-/// median of the envelope, as the readings give it. `None` where the
-/// envelope's median is zero (digital silence, a muted input), which has
-/// no figure.
+/// median of the envelope, as the readings give it. `None` with no beats,
+/// which have no peak to measure (#2546), and where the envelope's median
+/// is zero (digital silence, a muted input): neither has a figure.
 pub fn signal_figure(env: &[f32], fs: f64, beats: &[Beat]) -> Option<f32> {
     snr(env, fs, beats)
 }
 
-/// Median beat peak over the median of the envelope, or `None` when that
-/// median is zero. With no beats it is 0.
+/// Median beat peak over the median of the envelope, or `None` with no
+/// beats or when that median is zero.
 fn snr(env: &[f32], fs: f64, beats: &[Beat]) -> Option<f32> {
     let w = (0.001 * fs) as usize;
     let mut peaks: Vec<f32> = beats
@@ -2329,7 +2331,7 @@ fn snr(env: &[f32], fs: f64, beats: &[Beat]) -> Option<f32> {
         })
         .collect();
     if peaks.is_empty() {
-        return Some(0.0);
+        return None;
     }
     let floor = snr_floor(env);
     (floor > 0.0).then(|| median_f32(&mut peaks) / floor)
