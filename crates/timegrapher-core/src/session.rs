@@ -459,11 +459,10 @@ pub struct Measurement {
 }
 
 impl Measurement {
-    /// Whether the rate this measurement was read at was heard or set
-    /// ([`crate::measure::rate_heard`]), never only guessed from noise
-    /// (#2566).
-    pub fn rate_heard(&self) -> bool {
-        crate::measure::rate_heard(self.rate_guessed, self.watch_heard && !self.awaiting)
+    /// Whether a watch is heard: the verdict says so and no longer waits
+    /// ([`Self::awaiting`]), as [`crate::analysis::Summary::heard_as_watch`].
+    pub fn heard_as_watch(&self) -> bool {
+        self.watch_heard && !self.awaiting
     }
 
     /// The beat rate heard over this measurement where it is read against
@@ -1336,7 +1335,7 @@ pub fn measure_reading(
         );
     }
     // No regular beat, or no verdict yet (#2014): no figures.
-    if !m.watch_heard || awaiting {
+    if !m.heard_as_watch() {
         m.rate_s_per_day = None;
         m.beat_error_ms = None;
         m.beat_error_unlock_ms = None;
@@ -1367,7 +1366,7 @@ pub fn measure_reading(
     );
     // A reading still waiting has no figure for a window count to qualify
     // (#2333).
-    if m.watch_heard && !awaiting {
+    if m.heard_as_watch() {
         for (reading, coverage) in [
             (crate::confidence::Figure::Rate, m.coverage.rate),
             (crate::confidence::Figure::Amplitude, m.coverage.amplitude),
@@ -1388,14 +1387,14 @@ pub fn measure_reading(
     if let Some(caveat) = log.escapement.beat_error_caveat(
         m.beat_error_source,
         figures.drop_why(),
-        m.watch_heard && !awaiting,
+        m.heard_as_watch(),
     ) {
         crate::measure::add(&mut m.caveats, caveat);
     }
     if let Some(caveat) = log.escapement.amplitude_caveat(m.amplitude_deg.is_some()) {
         crate::measure::add(&mut m.caveats, caveat);
     }
-    let read = m.watch_heard && !awaiting;
+    let read = m.heard_as_watch();
     say_out_of_range_floored(&mut m.caveats, &amp, &figures, cells, read);
     m
 }
@@ -1533,10 +1532,17 @@ impl Reading {
     }
 
     /// The beat rate set or heard for this reading, none where it was
-    /// only guessed from noise ([`Measurement::rate_heard`], Norm on
-    /// #2548): what its JSON's `bph` and a session's header give (#2566).
+    /// only guessed from noise or where the verdict hears no watch
+    /// ([`crate::measure::rate_given`], Norm on #2548 and on #2669): what its JSON's `bph` and a session's header give (#2566).
     pub fn rate(&self) -> Option<u32> {
-        (self.bph_set.is_some() || self.measurement.rate_heard()).then_some(self.bph)
+        let m = &self.measurement;
+        crate::measure::rate_given(
+            self.bph_set.is_some(),
+            m.rate_guessed,
+            m.watch_heard,
+            m.awaiting,
+        )
+        .then_some(self.bph)
     }
 }
 

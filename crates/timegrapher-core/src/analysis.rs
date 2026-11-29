@@ -177,12 +177,18 @@ impl Summary {
         self.shape = None;
     }
 
-    /// The beat rate heard or set: none where it was only guessed
-    /// ([`Self::rate_guessed`]) and the verdict hears no watch
-    /// ([`Self::heard_as_watch`]), as a reading opened from the log gives
-    /// none (Norm on #2548).
+    /// The beat rate heard or set ([`crate::measure::rate_given`]): none
+    /// on Auto where the verdict hears no watch, or where it still waits
+    /// and the rate was only guessed ([`Self::rate_guessed`]), as a
+    /// reading opened from the log gives none (Norm on #2548 and #2669).
     pub fn rate(&self) -> Option<u32> {
-        crate::measure::rate_heard(self.rate_guessed, self.heard_as_watch()).then_some(self.bph)
+        crate::measure::rate_given(
+            self.bph_set.is_some(),
+            self.rate_guessed,
+            self.watch_heard,
+            self.awaiting,
+        )
+        .then_some(self.bph)
     }
 
     /// Whether a watch is heard: its verdict says so and is not still

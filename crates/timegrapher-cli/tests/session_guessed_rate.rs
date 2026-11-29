@@ -85,7 +85,11 @@ fn hiss_gives_no_rate_and_a_watch_its_rate() {
         assert!(r["bph"].is_null(), "{secs} s: {}", r["bph"]);
         assert!(r["bph_set"].is_null(), "{secs} s");
         for t in doc["text_reports"].as_array().into_iter().flatten() {
-            assert!(!rated(t["text"].as_str().unwrap()), "{secs} s: {t}");
+            let t = t["text"].as_str().unwrap();
+            assert!(
+                !t.lines().any(|l| l.starts_with("Beat Rate")),
+                "{secs} s: {t}"
+            );
         }
     }
     let dir = Dir::new("watch");
@@ -98,4 +102,6 @@ fn hiss_gives_no_rate_and_a_watch_its_rate() {
     );
     assert_eq!(doc["bph"], 28800);
     assert_eq!(doc["readings"][0]["bph"], 28800);
+    let report = doc["text_reports"][0]["text"].as_str().unwrap();
+    assert!(report.contains("Beat Rate  28,800 bph"), "{report}");
 }
