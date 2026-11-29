@@ -641,7 +641,10 @@ mod tests {
         let tick = sine(3000.0, 4800);
         let mut x = Vec::new();
         x.extend(tick.iter().map(|v| v * 0.3));
-        x.extend(std::iter::repeat_n(0.0f32, 20 * 48_000));
+        // 62 more puts a check one sample after the second ticks' onset,
+        // where a floor on either past output alone, not both, would cut
+        // a sample of the onset (Trevor 147).
+        x.extend(std::iter::repeat_n(0.0f32, 20 * 48_000 + 62));
         x.extend(tick.iter().map(|v| v * 0.001));
         let quiet = 4800 + 48_000..4800 + 19 * 48_000;
         // The narrow notch rings for some 50 s before it falls that low.

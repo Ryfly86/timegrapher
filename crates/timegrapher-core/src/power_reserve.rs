@@ -1073,9 +1073,18 @@ impl Results {
 /// Write `r` into the take `dir` as [`FILE`], through a temporary file
 /// and a rename, so a reader never sees half of it.
 pub fn write(dir: &std::path::Path, r: &Results) -> std::io::Result<()> {
-    let tmp = dir.join(format!(".{FILE}.part"));
-    std::fs::write(&tmp, r.to_json())?;
-    crate::recorder::rename_settled(&tmp, &dir.join(FILE))
+    // A name of its own for each write, so two at once never share one
+    // (#2654).
+    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!(".{FILE}.{}-{n}.part", std::process::id()));
+    let wrote = std::fs::write(&tmp, r.to_json())
+        .and_then(|()| crate::recorder::rename_settled(&tmp, &dir.join(FILE)));
+    // A failed write leaves no temporary file behind (Felix on #2660).
+    if wrote.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    wrote
 }
 
 /// The whole seconds a run time counts, so every place that gives it
@@ -2131,6 +2140,39 @@ mod tests {
         assert_eq!(Results::from_json(&r.to_json()).unwrap(), r);
         assert!(r.to_json().contains("\"ending\": \"stopped\""));
         assert!(Results::of(&heard(&[], 0.2), Ending::ByHand, "", "DU", true, |s| s).is_none());
+    }
+
+    /// A write whose rename fails leaves no temporary file in the folder,
+    /// so a retried write never piles them up (Felix on #2660).
+    #[test]
+    fn a_failed_write_leaves_no_temporary_file() {
+        let h = Heard {
+            first_s: Some(10.0),
+            last_s: Some(4000.0),
+            pauses: vec![],
+        };
+        let r = Results::of(
+            &h,
+            Ending::ByHand,
+            "2026-10-22T09:15:00Z",
+            "DU",
+            true,
+            |s| s,
+        )
+        .unwrap();
+        let dir = std::env::temp_dir().join(format!("tg-reserve-write-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // A folder in the file's place, not empty, refuses the rename.
+        std::fs::create_dir_all(dir.join(FILE).join("held")).unwrap();
+        for _ in 0..2 {
+            assert!(write(&dir, &r).is_err());
+        }
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(left, [FILE]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A run under a minute reads its seconds, under an hour its minutes

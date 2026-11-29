@@ -214,7 +214,10 @@ Reserve Test: it records in the one position until the watch stops (the
 last beat heard before 10 minutes with none) or 80 hours pass, and
 writes the run, hour by hour, to the session folder's
 `power-reserve.json` (the take's own folder when the session file
-doesn't list the take; `ending`: `stopped`, `by_hand`, `limit`, or
+doesn't list the take; a session folder keeps one test's run, so a FOLDER
+that already holds `power-reserve.json` is refused, exit 1, and a test
+that finishes after another one into the same FOLDER is kept on its own,
+exit 1; `ending`: `stopped`, `by_hand`, `limit`, or
 `stop_not_confirmed` when the live check found a stop that the saved
 sound doesn't show (a beat heard less than 10 minutes before the end); the app's tests can also end `recording_failed` or `input_failed`
 (an unplugged or silent sound input); each of the last three a run at

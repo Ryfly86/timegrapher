@@ -423,7 +423,7 @@ pub struct LiveAnalyzer {
     /// The rate a fresh guess names instead of Auto's lock, and the
     /// passes of doubt it holds ([`LiveAnalyzer::lock_doubted`]).
     doubt: Option<(u32, u32)>,
-    template: Option<Vec<f32>>,
+    template: Option<crate::templates::Template>,
     /// Building the template again from the first chunk (#1327).
     rebuild: rebuild::Rebuild,
     beats: Vec<Beat>,
@@ -1264,10 +1264,12 @@ impl LiveAnalyzer {
     ) -> (u32, Vec<Beat>) {
         let fs = self.fs;
         match (&self.template, self.bph) {
-            (Some(t), Some(bph)) => (bph, beats::detect_with_template_at(env, fs, bph, t, off)),
+            (Some(t), Some(bph)) => (bph, t.detect_after_at(env, fs, bph, None, off).0),
             _ => {
                 let bph = bph_set.unwrap_or_else(|| beats::guess_bph(env, fs));
-                let (b, t) = beats::detect(env, fs, bph);
+                let escapement = self.cfg.analysis.amplitude.escapement;
+                let d = crate::templates::detect_for(env, fs, bph, escapement);
+                let (b, t) = (d.beats, d.template);
                 if locks_on(x, env, fs, &b, self.cfg.min_snr) {
                     self.template = Some(t);
                     self.bph = Some(bph);
@@ -1342,7 +1344,7 @@ impl LiveAnalyzer {
 
     /// The beats settled already in each block of [`beats::DROP_BLOCK_S`]
     /// this pass heard from its start, timed again as this pass puts them
-    /// on their drop ([`beats::detect_with_template_at`]). A side's beats
+    /// on their drop ([`crate::templates::Template::detect_after_at`]). A side's beats
     /// are put on their drop a block at a time, and a saved read hears the
     /// whole block. A pass that hears only the start of a block can find
     /// too few of its beats, or a mix of them on two sounds, to tell the
