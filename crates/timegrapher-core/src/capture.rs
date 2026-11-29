@@ -96,10 +96,44 @@ pub enum Event {
 
 /// How many blocks a capture's queue holds before an input has to drop
 /// sound (a live input, see [`Event::Lost`]) or wait (a replayed file). At
-/// the 10 ms blocks inputs commonly send that is two minutes of sound, or
-/// about 23 MB at 48 kHz, so memory stays bounded however long nothing
-/// takes the blocks (#483).
+/// the 10 ms blocks inputs commonly send that is two minutes of sound
+/// ([`QUEUE_SOUND_S`]), or about 23 MB at 48 kHz, so memory stays bounded
+/// however long nothing takes the blocks (#483).
 pub const QUEUE_BLOCKS: usize = 12_000;
+
+/// The seconds of sound a capture's queue holds: [`QUEUE_BLOCKS`] blocks
+/// of 10 ms, or fewer blocks of a live input asked for longer reads
+/// ([`queue_blocks`]).
+pub const QUEUE_SOUND_S: f64 = 120.0;
+
+/// The seconds of sound a live input on Linux is asked to bring with each
+/// read (#2605). The sound library there keeps two reads in hand, so a
+/// computer busy elsewhere for longer than a read can lose one. The
+/// input's own read is often 512 frames (10.7 ms at 48 kHz): about 21 ms
+/// in hand, which a busy computer overran and lost 10.7 ms of sound each
+/// time. This is 200 ms in hand: a read is never more than one read
+/// behind, so the computer may be busy elsewhere for a whole read, 100 ms,
+/// and lose none.
+pub const LIVE_READ_S: f64 = 0.1;
+
+/// The frames per read asked of a live input at `rate` frames a second:
+/// [`LIVE_READ_S`] of sound, within the `(min, max)` frames a read the
+/// input takes, when it says.
+pub fn live_read_frames(rate: u32, range: Option<(u32, u32)>) -> u32 {
+    let want = (LIVE_READ_S * f64::from(rate)).round().max(1.0) as u32;
+    match range {
+        Some((min, max)) if min <= max => want.clamp(min.max(1), max.max(1)),
+        _ => want,
+    }
+}
+
+/// How many blocks of `frames` at `rate` a live input's queue holds:
+/// [`QUEUE_SOUND_S`] of sound, so longer reads keep the same bound on
+/// sound and memory as [`QUEUE_BLOCKS`] blocks of 10 ms.
+pub fn queue_blocks(frames: u32, rate: u32) -> usize {
+    let blocks = QUEUE_SOUND_S * f64::from(rate.max(1)) / f64::from(frames.max(1));
+    (blocks.ceil() as usize).clamp(1, QUEUE_BLOCKS)
+}
 
 /// Why a reading that can't hold a gap stops at [`Event::Lost`].
 pub const LOST_TEXT: &str = "the input dropped sound because nothing took it in time";
@@ -831,6 +865,17 @@ mod device {
         }
     }
 
+    /// The frames per read a live input is asked for ([`live_read_frames`]):
+    /// on Linux only, where the sound library keeps just two reads in hand
+    /// (#2605). Elsewhere the input's own reads are kept.
+    fn long_read(supported: &cpal::SupportedStreamConfig) -> Option<u32> {
+        let range = match supported.buffer_size() {
+            cpal::SupportedBufferSize::Range { min, max } => Some((*min, *max)),
+            cpal::SupportedBufferSize::Unknown => None,
+        };
+        cfg!(target_os = "linux").then(|| live_read_frames(supported.config().sample_rate, range))
+    }
+
     /// Prefer 16-bit integer, the native format of most timegrapher microphones.
     fn format_rank(f: SampleFormat) -> u8 {
         match f {
@@ -879,20 +924,35 @@ mod device {
     ) -> Result<(Capture, Recorded), String> {
         let format = supported.sample_format();
         let config: cpal::StreamConfig = supported.config();
-        let (tx, rx) = sync_channel(QUEUE_BLOCKS);
+        let read = long_read(&supported);
+        let (tx, rx) = sync_channel(match read {
+            Some(frames) => queue_blocks(frames, config.sample_rate),
+            None => QUEUE_BLOCKS,
+        });
         let (dev, cfg) = (dev.clone(), config);
         let stream = Held::start(move || {
-            match format {
-                SampleFormat::I16 => build::<i16>(&dev, &cfg, tx),
-                SampleFormat::U16 => build::<u16>(&dev, &cfg, tx),
-                SampleFormat::I32 => build::<i32>(&dev, &cfg, tx),
-                SampleFormat::F32 => build::<f32>(&dev, &cfg, tx),
-                SampleFormat::I8 => build::<i8>(&dev, &cfg, tx),
-                SampleFormat::U8 => build::<u8>(&dev, &cfg, tx),
-                SampleFormat::F64 => build::<f64>(&dev, &cfg, tx),
-                other => return Err(format!("unsupported sample format {other}")),
+            let build_with = |cfg: &cpal::StreamConfig, tx: SyncSender<Event>| match format {
+                SampleFormat::I16 => Ok(build::<i16>(&dev, cfg, tx)),
+                SampleFormat::U16 => Ok(build::<u16>(&dev, cfg, tx)),
+                SampleFormat::I32 => Ok(build::<i32>(&dev, cfg, tx)),
+                SampleFormat::F32 => Ok(build::<f32>(&dev, cfg, tx)),
+                SampleFormat::I8 => Ok(build::<i8>(&dev, cfg, tx)),
+                SampleFormat::U8 => Ok(build::<u8>(&dev, cfg, tx)),
+                SampleFormat::F64 => Ok(build::<f64>(&dev, cfg, tx)),
+                other => Err(format!("unsupported sample format {other}")),
+            };
+            // The long read first (#2605); an input that refuses it is
+            // opened with its own.
+            if let Some(frames) = read {
+                let long = cpal::StreamConfig {
+                    buffer_size: cpal::BufferSize::Fixed(frames),
+                    ..cfg
+                };
+                if let Ok(s) = build_with(&long, tx.clone())? {
+                    return Ok(s);
+                }
             }
-            .map_err(|e| e.to_string())
+            build_with(&cfg, tx)?.map_err(|e| e.to_string())
         })?;
         let rec = Recorded {
             device: info.clone(),
@@ -1202,6 +1262,36 @@ mod device {
 
 #[cfg(test)]
 mod tests {
+    /// A live input is asked for reads of 100 ms (#2605): 200 ms in hand,
+    /// where the input's own 512-frame reads at 48 kHz held 21 ms and a
+    /// busy computer lost a read at a time. Within the reads it takes.
+    #[test]
+    fn a_live_input_is_asked_for_long_reads() {
+        assert_eq!(super::live_read_frames(48_000, None), 4_800);
+        assert_eq!(super::live_read_frames(44_100, Some((32, 8_192))), 4_410);
+        // Two reads in hand, of which one may be waiting: a stall of a
+        // read's length loses nothing. That is 100 ms now, and was
+        // 10.7 ms with the input's own reads.
+        let ridden = |frames: u32| f64::from(frames) / 48_000.0;
+        assert!(ridden(super::live_read_frames(48_000, None)) >= 0.1);
+        assert!(ridden(512) < 0.011);
+        // An input that takes no read so long gets its longest.
+        assert_eq!(super::live_read_frames(48_000, Some((64, 2_048))), 2_048);
+        assert_eq!(super::live_read_frames(8_000, Some((1_024, 4_096))), 1_024);
+        // A range the input gives backwards is not trusted.
+        assert_eq!(super::live_read_frames(48_000, Some((9, 3))), 4_800);
+    }
+
+    /// The queue holds the same two minutes of sound, and so the same
+    /// memory, whatever the reads (#483, #2605).
+    #[test]
+    fn the_queue_holds_two_minutes_whatever_the_reads() {
+        assert_eq!(super::queue_blocks(480, 48_000), super::QUEUE_BLOCKS);
+        assert_eq!(super::queue_blocks(4_800, 48_000), 1_200);
+        assert_eq!(super::queue_blocks(4_410, 44_100), 1_200);
+        assert_eq!(super::queue_blocks(u32::MAX, 8_000), 1);
+    }
+
     #[test]
     fn acquisition_durations_reject_invalid_and_unrepresentable_values() {
         for seconds in [
