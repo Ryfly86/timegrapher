@@ -1076,6 +1076,70 @@ mod source_tests {
         }
         assert!(kept >= 20, "{kept} readings");
     }
+
+    /// In positions, a run with a stretch no reading hears a watch in keeps
+    /// its time in the Distributions readings, as `series` reads it: the
+    /// stretch is left out of the run as a mask is, not joined over, so
+    /// the readings after it keep their place (Norm on #2480).
+    #[test]
+    fn a_runs_unheard_stretch_keeps_the_runs_time_in_the_readings() {
+        let mut app = super::super::tests::synthetic(400.0, 5.0);
+        app.bench.take.average_s = 10.0;
+        app.session
+            .load(&[(0.0, Position::DialUp), (300.0, Position::DialDown)], &[]);
+        app.bench.take.position = Position::DialUp;
+        for p in &mut app.bench.results.trend {
+            if (100.0..=200.0).contains(&p.t) {
+                p.heard = false;
+            }
+        }
+        app.update_dist_readings(None);
+        let grids = &app.bench.results.dist_readings.as_ref().unwrap().got.0;
+        let rate = &grids[0];
+        let last = rate.y.iter().rposition(|y| y.is_finite()).unwrap();
+        let end = rate.t0 + (last + 1) as f64 * rate.step;
+        assert!(
+            (280.0..=300.0 + 1e-6).contains(&end),
+            "the Dial Up run's readings end at {end} s, not near its 300 s"
+        );
+    }
+
+    /// A take opened with a mask reads none of the masked stretch into its
+    /// readings over time: its engine is readied with the take's masks, as
+    /// `series` reads its heard flags (Norm on #2480).
+    #[test]
+    fn an_opened_takes_readings_leave_out_its_masks() {
+        let app = super::super::tests::synthetic(400.0, 5.0);
+        let live = app.bench.recording.live.as_ref().unwrap();
+        let log = crate::steady::log_of(live).unwrap();
+        let mask = (150.0, 250.0);
+        let inputs = super::super::take_io::OpenInputs {
+            bph: live.bph(),
+            lift_deg: 52.0,
+            lift_known: true,
+            escapement: Default::default(),
+            average_s: 10.0,
+            masked: vec![mask],
+            changes: Vec::new(),
+            settles: Vec::new(),
+        };
+        let trend = super::super::take_io::ready_engine(log, &inputs, &[], None).trend(10.0);
+        let read: Vec<_> = trend
+            .iter()
+            .filter(|p| p.rate_s_per_day.is_some())
+            .collect();
+        assert!(read.len() >= 200, "{} readings", read.len());
+        // To within one 2 s cell, on which the readings are tiled.
+        let cell = timegrapher_core::distribution::STRETCH_S;
+        for p in read {
+            assert!(
+                p.t <= mask.0 + cell || p.t - 10.0 >= mask.1 - cell,
+                "a reading over {}..{} reaches into the mask {mask:?}",
+                p.t - 10.0,
+                p.t
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1164,6 +1228,30 @@ mod plot_cache_tests {
             was = now;
         }
         assert_eq!(was.n, first + 40_001);
+    }
+
+    /// The 2 s plot is worked out again when only the readings' heard
+    /// flags change, and then holds none of the stretch no reading hears a
+    /// watch in (#2480).
+    #[test]
+    fn the_2_s_plot_follows_the_heard_flags() {
+        let mut app = super::super::tests::synthetic(400.0, 5.0);
+        app.bench.take.average_s = 10.0;
+        app.bench.panes_view.hist_readings = false;
+        let ctx = super::super::tests::themed();
+        let amp = SeriesKind::Amplitude as usize;
+        let _ = circles(&mut app, &ctx, SeriesKind::Amplitude);
+        let was = app.bench.panes_view.dist.plots[amp].clone().unwrap();
+        for p in &mut app.bench.results.trend {
+            if (150.0..=250.0).contains(&p.t) {
+                p.heard = false;
+            }
+        }
+        let _ = circles(&mut app, &ctx, SeriesKind::Amplitude);
+        let now = app.bench.panes_view.dist.plots[amp].clone().unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&was, &now));
+        assert_eq!(now.n, app.position_windows().len());
+        assert!(now.n + 40 <= was.n, "{} then {}", was.n, now.n);
     }
 
     /// The 2 s values, the amplitude and beat error windows and the 2 s
