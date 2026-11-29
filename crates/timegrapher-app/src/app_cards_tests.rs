@@ -2076,6 +2076,24 @@ fn a_card_that_says_no_beats_heard_draws_no_sparkline() {
         .filter(|p| p.heard && p.rate_s_per_day.is_some())
         .count();
     assert!(rates >= 2, "{rates}");
+    let (text, traced) = trace_colours_painted(&app, &ctx);
+    assert_eq!(
+        super::readouts_tests::painted(&text, "No Beats"),
+        3,
+        "{text}"
+    );
+    assert_eq!(super::readouts_tests::painted(&text, "Heard"), 3, "{text}");
+    assert_eq!(traced, [false; 3], "trace shapes: {text}");
+    // At the newest edge, the watch heard again: each card draws its own.
+    app.bench.panes_view.strip_end = None;
+    assert!(!app.card_reading().expect("a reading").no_beat());
+    let (text, traced) = trace_colours_painted(&app, &ctx);
+    assert_eq!(traced, [true; 3], "trace shapes: {text}");
+}
+
+/// The reading cards painted once: their text, and whether a line or dot
+/// in each trace colour (Rate, Amplitude, Beat Error) was drawn.
+fn trace_colours_painted(app: &TimegrapherApp, ctx: &egui::Context) -> (String, [bool; 3]) {
     let mut drawn = Vec::new();
     let out = ctx.run(screen(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
@@ -2084,23 +2102,12 @@ fn a_card_that_says_no_beats_heard_draws_no_sparkline() {
             let _ = app.readouts(ui);
         });
     });
-    let text = painted_text(&out);
-    assert_eq!(
-        super::readouts_tests::painted(&text, "No Beats"),
-        3,
-        "{text}"
-    );
-    assert_eq!(super::readouts_tests::painted(&text, "Heard"), 3, "{text}");
-    let traced: Vec<_> = out
-        .shapes
-        .iter()
-        .filter(|c| match &c.shape {
-            egui::Shape::Path(p) => drawn
-                .iter()
-                .any(|d| p.stroke.color == egui::epaint::ColorMode::Solid(*d)),
-            egui::Shape::Circle(c) => drawn.contains(&c.fill),
+    let traced = std::array::from_fn(|i| {
+        out.shapes.iter().any(|c| match &c.shape {
+            egui::Shape::Path(p) => p.stroke.color == egui::epaint::ColorMode::Solid(drawn[i]),
+            egui::Shape::Circle(c) => c.fill == drawn[i],
             _ => false,
         })
-        .collect();
-    assert!(traced.is_empty(), "{} trace shapes: {text}", traced.len());
+    });
+    (painted_text(&out), traced)
 }
