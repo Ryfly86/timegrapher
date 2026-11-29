@@ -751,12 +751,42 @@ mod tests {
             });
             assert_eq!(read.unwrap().samples, heard, "{kind:?}");
         }
-        // With no FLAC kept, a refusal stays a refusal.
-        let alone = dir.join("audio-002.wav");
-        write_wav(&alone, &sound).unwrap();
-        let read = kept(&alone, |_| {
-            Err::<Audio, _>(AudioError::Io(std::io::ErrorKind::PermissionDenied.into()))
+        // Any other error from a WAV gone with its FLAC kept is that
+        // error: the FLAC isn't read (a sharing violation, Windows' 32,
+        // is not a delete pending).
+        for other in [
+            std::io::Error::other("a read error"),
+            std::io::Error::from_raw_os_error(32),
+        ] {
+            let text = other.to_string();
+            let mut other = Some(other);
+            let mut flac_read = false;
+            let read = kept(&wav, |p| match crate::flac::is_wav(p) {
+                true => Err::<Audio, _>(AudioError::Io(other.take().unwrap())),
+                false => {
+                    flac_read = true;
+                    load(p)
+                }
+            });
+            assert_eq!(read.unwrap_err().to_string(), text);
+            assert!(!flac_read, "{text}");
+        }
+        let refused = || AudioError::Io(std::io::ErrorKind::PermissionDenied.into());
+        // A WAV still there beside its FLAC, refused, stays refused: the
+        // refusal is the WAV's own, not a delete pending.
+        let both = dir.join("audio-003.wav");
+        write_wav(&both, &sound).unwrap();
+        crate::flac::encode_wav(&both, &crate::flac::flac_path(&both)).unwrap();
+        assert!(both.exists() && crate::flac::flac_path(&both).exists());
+        let read = kept(&both, |p| match crate::flac::is_wav(p) {
+            true => Err::<Audio, _>(refused()),
+            false => load(p),
         });
+        assert!(delete_pending(&read.unwrap_err()));
+        // A WAV gone with no FLAC kept, refused, stays refused.
+        let alone = dir.join("audio-002.wav");
+        assert!(!alone.exists());
+        let read = kept(&alone, |_| Err::<Audio, _>(refused()));
         assert!(delete_pending(&read.unwrap_err()));
         std::fs::remove_dir_all(&dir).unwrap();
     }
