@@ -1684,12 +1684,7 @@ impl Library {
             .or_else(|| self.is_unsorted(take).then_some(&self.unsorted))
             .filter(|_| take.is_dir())
             .ok_or_else(|| format!("{} is not a take of these watches", take.display()))?;
-        if crate::recorder::in_use(take) {
-            return Err(format!(
-                "{} is being recorded now; stop its recording first",
-                take.display()
-            ));
-        }
+        add::not_being_recorded(take)?;
         Ok(entry)
     }
 
@@ -1970,6 +1965,13 @@ impl Library {
         written: &[(&str, String)],
     ) -> Result<PathBuf, String> {
         self.writable()?;
+        // A recorder still writing here would leave half a take in the
+        // watch (#2582): a lone sound file is checked by its folder.
+        add::not_being_recorded(if from.is_dir() {
+            from
+        } else {
+            from.parent().unwrap_or(from)
+        })?;
         self.not_already_in(from)?;
         let to_watch = self
             .watches
