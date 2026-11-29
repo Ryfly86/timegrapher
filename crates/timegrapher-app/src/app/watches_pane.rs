@@ -589,10 +589,6 @@ impl TimegrapherApp {
         }
     }
 
-    /// Why `take` can't be moved or deleted now (or, with `keep`, kept
-    /// as its analysis), if it can't: it is being recorded or read, or
-    /// its analysis is being kept. A stopped session saved into it is let
-    /// go of first, by [`Self::answer_take_ask`].
     /// Whether the recording being played lies in `dir` (a take, or the
     /// Watches folder): its sound is open, so on Windows `dir` can't be
     /// renamed (#2576, #2644).
@@ -600,6 +596,10 @@ impl TimegrapherApp {
         self.running() && Path::new(&self.bench.keeping.opened_path).starts_with(dir)
     }
 
+    /// Why `take` can't be moved or deleted now (or, with `keep`, kept
+    /// as its analysis), if it can't: it is being recorded or read, or
+    /// its analysis is being kept. A stopped session saved into it is let
+    /// go of first, by [`Self::answer_take_ask`].
     pub(super) fn take_busy(&self, take: &Path, keep: bool) -> Option<String> {
         let inside = |p: &Path| p.starts_with(take);
         if self.running() && self.session.saved_to().is_some_and(inside) {

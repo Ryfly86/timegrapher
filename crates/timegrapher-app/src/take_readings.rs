@@ -134,6 +134,12 @@ impl Queue {
         w.drops = drops;
     }
 
+    /// Whether it is closed: one of the reading threads has ended (a
+    /// reading that panicked, say).
+    fn closed(&self) -> bool {
+        self.jobs.lock().map_or(true, |w| w.closed)
+    }
+
     /// Close it: nothing more goes in, and the reading thread ends.
     fn close(&self) {
         self.jobs.lock().unwrap().closed = true;
@@ -254,9 +260,13 @@ impl TakeReadings {
     /// Take in the readings worked out, and the clocks read, since last
     /// time.
     pub fn poll(&mut self) {
-        let Some(Work { rx, .. }) = &self.work else {
+        let Some(Work { rx, queue, .. }) = &self.work else {
             return;
         };
+        // Read before the answers: one sent before it closed is still
+        // taken in. The first thread keeps its sender while it waits for
+        // an ask, so a closed queue is the second one gone (Vernon 135).
+        let closed = queue.closed();
         let mut done = Vec::new();
         let gone = loop {
             match rx.try_recv() {
@@ -271,7 +281,7 @@ impl TakeReadings {
                 Done::Clock(dir) => self.clock_in(&dir),
             }
         }
-        if gone {
+        if gone || closed {
             self.stopped();
         }
     }
@@ -947,5 +957,48 @@ mod tests {
             x.of(&waiting),
             Some(&TakeReading::Read(Err(STOPPED.into())))
         );
+    }
+
+    /// A reading that panics closes the queue as its thread ends
+    /// (`CloseOnEnd`), while the first thread, waiting for an ask, keeps
+    /// its sender: `poll` lets go of every take waiting then, with nothing
+    /// new asked, not only once a later ask finds the threads gone
+    /// (Vernon 135 on #2662).
+    #[test]
+    fn a_reading_thread_that_ends_holds_no_take() {
+        let base = PathBuf::from("Timegrapher Data");
+        let waiting = base.join("a");
+        let ctx = egui::Context::default();
+        let mut x = TakeReadings::known([(waiting.clone(), TakeReading::Reading)]);
+        x.pending.insert(waiting.clone());
+        x.work = Some(start(&ctx, x.now.clone()));
+        x.poll();
+        assert!(x.asked_under(&base), "the threads still run");
+        // What a panic on the second thread does as it ends.
+        x.work.as_ref().unwrap().queue.close();
+        x.poll();
+        assert!(!x.asked_under(&base));
+        assert!(x.work.is_none(), "started again next time");
+        assert_eq!(
+            x.of(&waiting),
+            Some(&TakeReading::Read(Err(STOPPED.into())))
+        );
+    }
+
+    /// Held while the Watches folder moves, a clock asked for is not sent
+    /// to the reading thread; let go, it is (Vernon 135 on #2662).
+    #[test]
+    fn a_clock_asked_while_held_waits_for_the_move() {
+        let dir = PathBuf::from("Timegrapher Data").join("a");
+        let ctx = egui::Context::default();
+        let mut x = TakeReadings::default();
+        x.hold(true);
+        x.want_clocks(std::slice::from_ref(&dir), &ctx);
+        assert_eq!(x.clocks_waiting(), 0);
+        assert!(x.work.is_none(), "nothing sent");
+        x.hold(false);
+        x.want_clocks(std::slice::from_ref(&dir), &ctx);
+        assert_eq!(x.clocks_waiting(), 1);
+        assert!(x.asked_under(&dir));
     }
 }

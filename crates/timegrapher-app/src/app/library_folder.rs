@@ -661,8 +661,13 @@ mod tests {
         assert_eq!(app.move_refusal(), None, "the cause has passed");
         app.library_action(settings_window::LibraryAction::Move);
         assert!(app.picking());
+        // Stopped, a take still opened from the folder doesn't hold it
+        // (Vernon 135).
+        app.bench.keeping.opened_path = take.join("audio-001.flac").display().to_string();
         drop(tx);
         app.bench.recording.capture = None;
+        assert_eq!(app.move_wait(&root), None);
+        assert_eq!(app.take_busy(&take, false), None);
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
     }
