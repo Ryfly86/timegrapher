@@ -20,6 +20,23 @@ pub(super) fn silent(seconds: usize) -> TimegrapherApp {
     app
 }
 
+/// The signal figure and beats counted that live listening reads every
+/// `step` seconds of `samples` from 10 s on, pushed a second at a time,
+/// as the status bar shows them (#2545).
+pub(super) fn signal_every(samples: &[f32], fs: u32, step: usize) -> Vec<(f32, usize)> {
+    use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
+    let mut live = LiveAnalyzer::new(fs, LiveConfig::default());
+    let mut read = Vec::new();
+    for (i, second) in samples.chunks(fs as usize).enumerate() {
+        live.push(second);
+        if i >= 10 && i % step == 0 {
+            let r = live.reading(timegrapher_core::live::DEFAULT_AVERAGE_S);
+            read.push((r.snr.expect("a figure"), r.beats_used));
+        }
+    }
+    read
+}
+
 pub(super) fn synthetic(seconds: f64, rate: f64) -> TimegrapherApp {
     synthetic_varying(seconds, rate, |_| 0.0)
 }

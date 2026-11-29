@@ -450,6 +450,16 @@ pub struct LiveAnalyzer {
     /// silence lets a guessed rate go, so readings back in the log still
     /// fit.
     logged_bph: Option<u32>,
+    /// The rate an imported beat log on Auto only guessed, where it heard
+    /// no watch ([`BeatLog::rate_guessed`]): its peaks are numbered at it,
+    /// so readings fit them at it and judge them as the take's reading
+    /// does, but it is no beat rate heard (Norm on #2548), so neither
+    /// [`Self::bph`] nor a reading's `bph` gives it.
+    guessed_bph: Option<u32>,
+    /// Whether the whole of an imported log with a [`Self::guessed_bph`]
+    /// is heard as a watch by its verdict: the rate is then heard, though
+    /// listening never locked on at it (Norm on #2548, #2584).
+    guessed_heard: bool,
     /// Whether an imported beat log's lock was judged off every standard
     /// rate on Auto, as a take's reading judges it
     /// ([`crate::analysis::lock_off_standard`], #2327): the verdict of
@@ -555,6 +565,8 @@ impl LiveAnalyzer {
             quiet_passes: 0,
             candidates: VecDeque::new(),
             logged_bph: None,
+            guessed_bph: None,
+            guessed_heard: false,
             log_off_standard: false,
             log_template_kept: false,
             intrinsic_breaks: Vec::new(),
@@ -576,8 +588,18 @@ impl LiveAnalyzer {
         a.cfg.analysis.amplitude.escapement = log.escapement;
         a.total = (log.duration_s * a.fs).round() as u64;
         a.settled_to = log.duration_s;
-        a.bph = Some(log.bph);
-        a.logged_bph = Some(log.bph);
+        // A log of sound with no beat found carries 0 for its rate: no
+        // beats means no rate, and 0 bph is not one (#2181). On Auto, a
+        // rate only guessed, where no watch was heard, is no rate either
+        // (Norm on #2548): live takes one only from its lock, and this
+        // only where listening would have locked on at the log's rate
+        // ([`BeatLog::rate_guessed`]). Its peaks keep the rate they are
+        // numbered at, to be read at.
+        let numbered = (log.bph > 0).then_some(log.bph);
+        let guessed = log.rate_guessed && a.cfg.analysis.bph.is_none();
+        a.bph = numbered.filter(|_| !guessed);
+        a.logged_bph = a.bph;
+        a.guessed_bph = numbered.filter(|_| guessed);
         // The clean beats' sound the log kept, each with its side: the
         // verdict's sample, and the profiles' recent span.
         let mut kept = log.snippets.into_iter().peekable();
@@ -600,6 +622,14 @@ impl LiveAnalyzer {
         a.intrinsic_breaks = log.jumps;
         a.by_count = log.by_count;
         a.set_breaks(Vec::new());
+        // A watch its verdict hears, read whole, is heard at the rate its
+        // beats are numbered at, though listening never locked on there
+        // (Norm on #2548): one rate and one verdict on one surface.
+        if a.guessed_bph.is_some() {
+            let end = a.duration_s();
+            let r = a.own_reading_at(end, end);
+            a.guessed_heard = r.watch_heard && r.listening.is_none();
+        }
         a
     }
 
@@ -625,7 +655,14 @@ impl LiveAnalyzer {
 
     /// The beat rate in use, once known.
     pub fn bph(&self) -> Option<u32> {
-        self.bph
+        self.bph.or(self.guessed_bph.filter(|_| self.guessed_heard))
+    }
+
+    /// The rate the beats are numbered at, to be read at: the rate in
+    /// use, or the one they were logged at, or an imported log's guess
+    /// ([`Self::guessed_bph`]).
+    fn numbered_bph(&self) -> Option<u32> {
+        self.bph.or(self.logged_bph).or(self.guessed_bph)
     }
 
     /// Every settled beat; times are seconds from the start of the audio.
@@ -729,6 +766,8 @@ impl LiveAnalyzer {
         self.found_bph = false;
         self.doubt = None;
         self.logged_bph = self.bph;
+        self.guessed_bph = None;
+        self.guessed_heard = false;
         self.forget_locks();
         self.beats.clear();
         self.beats_gen = fresh_gen();
@@ -993,7 +1032,7 @@ impl LiveAnalyzer {
     pub fn set_lift(&mut self, lift_deg: f64) {
         let old = self.cfg.analysis.amplitude.lift_deg;
         if lift_deg > 0.0 && lift_deg != old {
-            if let Some(bph) = self.bph {
+            if let Some(bph) = self.numbered_bph() {
                 // A swing is two beats, at the balance's own period (#2228).
                 let osc_period_s = 2.0 * crate::timing::own_beat_period_s(&self.beats, bph);
                 let escapement = self.cfg.analysis.amplitude.escapement;
@@ -1141,7 +1180,7 @@ impl LiveAnalyzer {
         let fs = self.fs;
         let win = ((self.cfg.window_s * fs).ceil() as usize).min(buf.len());
         // Wait for most of a window before the first pass.
-        if (win as f64) < 0.75 * self.cfg.window_s * fs {
+        if (win as f64) < PASS_SOUND_SHARE * self.cfg.window_s * fs {
             return;
         }
         let x = &buf[buf.len() - win..];
@@ -1222,9 +1261,7 @@ impl LiveAnalyzer {
             _ => {
                 let bph = bph_set.unwrap_or_else(|| beats::guess_bph(env, fs));
                 let (b, t) = beats::detect(env, fs, bph);
-                let heard =
-                    heard_over(snr(env, fs, &b), self.cfg.min_snr) || clipped_out(x, fs, &b);
-                if heard && b.len() >= crate::stream::LOCK_BEATS {
+                if locks_on(x, env, fs, &b, self.cfg.min_snr) {
                     self.template = Some(t);
                     self.bph = Some(bph);
                     self.found_bph = bph_set.is_none();
@@ -1623,7 +1660,7 @@ impl LiveAnalyzer {
         }
         peaks.extend_from_slice(beats);
         peaks.sort_by(|a, b| a.time.total_cmp(&b.time));
-        let beat = 3600.0 / self.bph.or(self.logged_bph).unwrap_or(1) as f64;
+        let beat = 3600.0 / self.numbered_bph().unwrap_or(1) as f64;
         for i in 1..peaks.len() {
             peaks[i].index =
                 peaks[i - 1].index + beats::beats_on(peaks[i].time - peaks[i - 1].time, beat);
@@ -1684,7 +1721,7 @@ impl LiveAnalyzer {
         let st = self.stretch_at(window_from, end_s);
         let (from, lo, hi, span_s) = (st.from, st.lo, st.hi, st.span_s);
         let holes = &st.holes;
-        let bph = self.bph.or(self.logged_bph);
+        let bph = self.numbered_bph();
         let (wins, amp_beats) = self.amplitude_stretch(&st, end_s, average_s);
         // Fitted as every reading of a stretch is (#512). The latest run
         // holds no cut (`stretch_at` starts it after the latest one), so
@@ -1743,7 +1780,11 @@ impl LiveAnalyzer {
         LiveReading {
             bph_set: self.cfg.analysis.bph,
             time_s: end_s,
-            bph,
+            // Never a guess: only a rate heard or set, or the rate of a
+            // watch this reading's verdict hears (Norm on #2548).
+            bph: self.bph.or(self.logged_bph).or(self
+                .guessed_bph
+                .filter(|_| watch_heard && listening.is_none())),
             rate_s_per_day: heard(fit.map(|f| f.rate_s_per_day)).map(|v| {
                 self.rate_clock.as_ref().map_or(v, |c| {
                     crate::clockstore::correct_rate(v, Self::clock_ppm(c, from, end_s))
@@ -2290,9 +2331,14 @@ fn snr(env: &[f32], fs: f64, beats: &[Beat]) -> Option<f32> {
     if peaks.is_empty() {
         return Some(0.0);
     }
-    let mut all: Vec<f32> = env.iter().step_by(7).copied().collect();
-    let floor = median_f32(&mut all);
+    let floor = snr_floor(env);
     (floor > 0.0).then(|| median_f32(&mut peaks) / floor)
+}
+
+/// The envelope's median that [`snr`] divides by.
+fn snr_floor(env: &[f32]) -> f32 {
+    let mut all: Vec<f32> = env.iter().step_by(7).copied().collect();
+    median_f32(&mut all)
 }
 
 /// Whether `snr` says a watch is heard: at least `min`. Digital silence,
@@ -2300,6 +2346,42 @@ fn snr(env: &[f32], fs: f64, beats: &[Beat]) -> Option<f32> {
 fn heard_over(snr: Option<f32>, min: f32) -> bool {
     snr.is_some_and(|s| s >= min)
 }
+
+/// Whether listening locks on to `beats`, found in a window's sound `x`
+/// with envelope `env`: they stand over the noise by `min_snr`, or are
+/// clipped, and there are [`crate::stream::LOCK_BEATS`] of them. The one
+/// test of a rate heard on Auto before a watch's beats are judged: live's
+/// lock, and a file's reading's on live's windows (#2548).
+pub(crate) fn locks_on(x: &[f32], env: &[f32], fs: f64, beats: &[Beat], min_snr: f32) -> bool {
+    (heard_over(snr(env, fs, beats), min_snr) || clipped_out(x, fs, beats))
+        && beats.len() >= crate::stream::LOCK_BEATS
+}
+
+/// The rate listening on Auto locks on to in one pass's window of sound
+/// `x`, as [`LiveAnalyzer`]'s pass reads it: its envelope, the rate it
+/// guesses there, the beats at that rate, and [`locks_on`]. None where it
+/// doesn't lock.
+pub(crate) fn lock_rate_in(x: &[f32], fs: f64, a: &AnalysisConfig, min_snr: f32) -> Option<u32> {
+    let env = envelope(x, fs, &a.envelope);
+    // No beat in it can stand `min_snr` over the floor where no sample
+    // does, and none clips where no sample clips: then it cannot lock,
+    // at whatever rate, so no rate is guessed (the same test, sooner).
+    let floor = snr_floor(&env);
+    let peak = env.iter().copied().fold(0.0_f32, f32::max);
+    let clips = !crate::diagnose::clipped_indices(x, crate::analysis::CLIP_LEVEL).is_empty();
+    if !clips && (floor <= 0.0 || peak / floor < min_snr) {
+        return None;
+    }
+    let bph = beats::guess_bph(&env, fs);
+    let (b, _) = beats::detect(&env, fs, bph);
+    locks_on(x, &env, fs, &b, min_snr).then_some(bph)
+}
+
+/// The share of a window ([`LiveConfig::window_s`]) of sound a pass
+/// waits for before it reads: listening's first pass, and so its first
+/// lock, comes once 3 of a 4 s window are heard. A file's reading follows
+/// listening's lock on the same passes (#2548).
+pub(crate) const PASS_SOUND_SHARE: f64 = 0.75;
 
 /// Averaging times offered for the readings, seconds: the app's Average
 /// Over, and what `analyze --trend-average` takes.
@@ -2500,3 +2582,6 @@ mod tests;
 
 #[cfg(test)]
 mod relock_tests;
+
+#[cfg(test)]
+pub(crate) mod guessed_rate_tests;

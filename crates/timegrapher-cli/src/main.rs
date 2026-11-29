@@ -79,6 +79,12 @@ fn parse_finite(text: &str) -> Result<f64, String> {
     timegrapher_core::input_domain::finite(number(text)?)
 }
 
+/// A `--wheel` NAME=SECONDS, checked by `long::wheel` so a bad period is
+/// a usage error before any recording is read (#2423).
+fn parse_wheel_flag(text: &str) -> Result<String, String> {
+    long::wheel(text).map(|_| text.to_string())
+}
+
 /// Where the developer commands, `regress` and `synth`, sit in the list
 /// of commands: after every command for measuring a watch (#2099).
 const DEVELOPER_ORDER: usize = 1000;
@@ -90,7 +96,8 @@ const DEVELOPER_ORDER: usize = 1000;
     about = "Analyse mechanical watch recordings beat by beat",
     after_help = "Every command with --json prints one JSON document with a `schema` field \
 (e.g. timegrapher.analyze/3), the software version and the input it read. \
-Exit codes: 0 success, 1 error, 3 a take moved beyond its margins (regress). \
+Exit codes: 0 success, 1 error, 2 a usage error, \
+3 a take moved beyond its margins (regress). \
 For live readings, use the desktop app; `record` saves one position of a test.
 
 Examples:
@@ -280,7 +287,7 @@ enum Command {
         escape_teeth: Option<u32>,
         /// Another wheel to name, as NAME=SECONDS per turn (repeatable),
         /// e.g. --wheel "third wheel=450".
-        #[arg(long)]
+        #[arg(long, value_parser = parse_wheel_flag)]
         wheel: Vec<String>,
         /// Folder for the report and data files (default: next to the
         /// recording, named after it).
@@ -329,7 +336,7 @@ enum Command {
         #[arg(long, value_parser = parse_escape_teeth)]
         escape_teeth: Option<u32>,
         /// Another wheel to name, as NAME=SECONDS per turn (repeatable).
-        #[arg(long)]
+        #[arg(long, value_parser = parse_wheel_flag)]
         wheel: Vec<String>,
         /// Length of each rate reading, seconds.
         #[arg(long, default_value_t = 10.0, value_parser = parse_positive)]
@@ -1859,6 +1866,11 @@ fn print_summary(
     // Off every standard rate, no standard rate is named (Hugh on #2316).
     if measure::off_standard(&s.caveats).is_some() {
         println!("Beat rate    Auto, {} beats found", s.beats_found);
+    } else if s.rate().is_none() {
+        // Only guessed: no rate was heard, and the peaks are no watch's
+        // beats (#2548, Norm on #2378).
+        let (found, _) = measure::watch_beats(false, s.beats_found, s.bph, s.bph_set);
+        println!("Beat rate    Auto, {found} beats found");
     } else {
         println!(
             "Beat rate    {} bph, {} beats found ({}% of those expected)",

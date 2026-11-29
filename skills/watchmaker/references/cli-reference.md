@@ -38,7 +38,10 @@ the even beats. Machine fields keep their own names: `even`/`odd` in
 `analyze` and `shape`, `a`/`b` in `profile`, where `a` is the Tick and `b`
 the Tock.
 
-Exit codes: **0** success, **1** error (message on stderr), **3**
+Exit codes: **0** success, **1** error (message on stderr), **2** a
+usage error: an unknown flag, a missing argument, or a value its flag
+can't parse, before anything is read (a few range checks, such as
+`doctor --seconds 0`, exit **1**), **3**
 `regress` found the engine moved away from tg.
 
 Input files: WAV or FLAC, any sample rate (44.1 or 48 kHz recommended),
@@ -190,7 +193,10 @@ one (`audio-001.flac`, `clock.csv`, `session.json`, `session.toml`),
 checks it, and adds every take to `FOLDER/session.toml` (written on the
 first take with the watch, calibre, bph and lift) with
 its position and `--wind-h`, and a comment line for no regular beat or
-clipping. `timegrapher session FOLDER` then reads them all.
+clipping. `timegrapher session FOLDER` then reads them all. If the session
+file changed while a take recorded (another `record` into the same folder, or
+an edit) and now gives another beat rate or lift, that take is not added: it
+is kept on its own, and `record` exits 1, naming the take's folder.
 
 Without a FOLDER, `--watch NAME` names a watch in the desktop app's
 library (see `watches`): the session folder is made among that watch's
@@ -207,9 +213,11 @@ server's `record_position` always takes a folder.
 Reserve Test: it records in the one position until the watch stops (the
 last beat heard before 10 minutes with none) or 80 hours pass, and
 writes the run, hour by hour, to the session folder's
-`power-reserve.json` (`ending`: `stopped`, `by_hand` or `limit`; the
-app's tests can also end `recording_failed` or `input_failed` (an
-unplugged or silent sound input), each a run at least that long;
+`power-reserve.json` (`ending`: `stopped`, `by_hand`, `limit`, or
+`stop_not_confirmed` when the live check found a stop that the saved
+sound doesn't show (a beat heard less than 10 minutes before the end); the app's tests can also end `recording_failed` or `input_failed`
+(an unplugged or silent sound input); each of the last three a run at
+least that long;
 `run_s` in true seconds; the silences of 30 s or more; `hours[]`, each
 measured as `session` measures a stretch). Without a FOLDER the test
 is one take in the watch's `takes/`, as the app files one: the

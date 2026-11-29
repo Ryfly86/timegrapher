@@ -108,6 +108,26 @@ fn a_kept_lock_on_template_reads_back_from_the_copy() {
     assert!(decode(&bytes).is_none());
 }
 
+/// A rate only guessed reads back so from the copy (#2548): opened from
+/// it, the log gives no beat rate, as read from its sound.
+#[test]
+fn a_guessed_rate_reads_back_from_the_copy() {
+    let log = crate::stream::analyze_samples(
+        &crate::live::guessed_rate_tests::hiss(5.0),
+        48_000,
+        &StreamConfig::default(),
+    );
+    assert!(log.rate_guessed);
+    let bytes = encode(&log, 0.5);
+    let (back, _) = decode(&bytes).expect("the copy reads");
+    assert!(back.rate_guessed);
+    assert_eq!(encode(&back, 0.5), bytes);
+    let mut bad = bytes;
+    // The flag's byte, after the lock-on template's.
+    bad[16 + 4 + 4 + 16 + 4 + 8 + 1] = 2;
+    assert!(decode(&bad).is_none());
+}
+
 /// A copy is only read back for the same sound, engine settings and
 /// layout: a changed file, a changed setting or a damaged copy reads as
 /// no copy, never as other beats.
@@ -378,5 +398,201 @@ fn a_copy_keeps_the_sides_judged_to_disagree() {
     for (b, w) in back.amplitude_windows.iter().zip(&log.amplitude_windows) {
         assert_eq!(b.extra(), w.extra());
     }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A recording of 90 s of a ticking watch under `parent`, still being
+/// written (no pause, no finish), with its sound flushed to disk as the
+/// app does to read it.
+fn recording(parent: &Path) -> crate::recorder::Recorder {
+    let audio = generate(
+        &SynthConfig {
+            duration_s: 90.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let info = crate::recorder::SessionInfo {
+        watch: String::new(),
+        position: "DU".into(),
+        lift_deg: 52.0,
+        bph: None,
+        device: "test".into(),
+        sample_rate: audio.sample_rate,
+        bits: 16,
+        software: "test".into(),
+        calibre: String::new(),
+        escapement: None,
+    };
+    let mut r = crate::recorder::Recorder::start(parent, info).unwrap();
+    let block = audio.sample_rate as usize / 50;
+    for (k, samples) in audio.samples.chunks(block).enumerate() {
+        let at = SystemTime::UNIX_EPOCH
+            + Duration::from_secs(1_800_000_000)
+            + Duration::from_millis(20 * k as u64);
+        r.write(&crate::capture::Block {
+            samples: samples.to_vec(),
+            at,
+        })
+        .unwrap();
+    }
+    r.flush().unwrap();
+    r
+}
+
+/// The sound files of the take in `dir`, in order.
+fn sound_in(dir: &Path) -> Vec<PathBuf> {
+    crate::take::sound_files(&[dir.to_path_buf()]).unwrap()
+}
+
+/// The beats of a recording still being written (the take just stopped,
+/// read before it is saved) are held rather than kept, and kept as its
+/// saved copy's once that is written: the copy's open then reads them
+/// back to the bit as its own sound gives them (#2167).
+#[test]
+fn beats_read_while_recorded_are_kept_as_the_saved_copys() {
+    let dir = folder("held");
+    let mut r = recording(&dir.join("live"));
+    let files = sound_in(r.dir());
+    let paths: Vec<&Path> = files.iter().map(|f| f.as_path()).collect();
+    assert!(being_recorded(&paths));
+    let cfg = StreamConfig::default();
+    let before = frames(&paths).expect("its length");
+    let (log, peak) = crate::stream::analyze_files_peak(&paths, &cfg, |_| {}).unwrap();
+    assert!(!log.beats.is_empty());
+    let held = Unkept::of(&paths, &cfg, (&log, peak), before).expect("held");
+    let saved = r.save_copy(&dir.join("saved"), "", None).unwrap();
+    let saved = sound_in(&saved);
+    let to: Vec<&Path> = saved.iter().map(|f| f.as_path()).collect();
+    assert!(!being_recorded(&to), "the saved copy is not recorded into");
+    let cache = dir.join("cache");
+    assert!(held.keep_as(&cache, &to).unwrap(), "not kept");
+    let (back, back_peak) = read(&cache, &to, &cfg).expect("the saved copy's beats");
+    let (own, own_peak) = crate::stream::analyze_files_peak(&to, &cfg, |_| {}).unwrap();
+    assert_eq!(encode(&back, back_peak), encode(&own, own_peak));
+    drop(r);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The same, for a saved copy that holds the recording as FLAC, as a
+/// save does once the take is stopped: the FLAC reads to the bit as the
+/// WAV it was kept from.
+#[test]
+fn beats_held_are_kept_for_a_copy_kept_as_flac() {
+    let dir = folder("held-flac");
+    let r = recording(&dir.join("live"));
+    let files = sound_in(r.dir());
+    let paths: Vec<&Path> = files.iter().map(|f| f.as_path()).collect();
+    let cfg = StreamConfig::default();
+    let before = frames(&paths).expect("its length");
+    let (log, peak) = crate::stream::analyze_files_peak(&paths, &cfg, |_| {}).unwrap();
+    let held = Unkept::of(&paths, &cfg, (&log, peak), before).expect("held");
+    let saved = dir.join("saved");
+    fs::create_dir_all(&saved).unwrap();
+    let flac: Vec<PathBuf> = files
+        .iter()
+        .map(|f| {
+            let to = crate::flac::flac_path(&saved.join(f.file_name().unwrap()));
+            crate::flac::encode_wav(f, &to).unwrap();
+            to
+        })
+        .collect();
+    let to: Vec<&Path> = flac.iter().map(|f| f.as_path()).collect();
+    let cache = dir.join("cache");
+    assert!(held.keep_as(&cache, &to).unwrap(), "not kept");
+    let (back, back_peak) = read(&cache, &to, &cfg).expect("the saved copy's beats");
+    let (own, own_peak) = crate::stream::analyze_files_peak(&to, &cfg, |_| {}).unwrap();
+    assert_eq!(encode(&back, back_peak), encode(&own, own_peak));
+    drop(r);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Nothing is held of a recording that grew while it was read, and
+/// nothing kept for a copy that holds other sound than was read: less of
+/// it, the same sound split between other files, or as much sound with
+/// one sample changed (#2167).
+#[test]
+fn beats_held_are_kept_only_for_the_same_sound() {
+    let dir = folder("held-other");
+    let files = take(&dir);
+    let paths: Vec<&Path> = files.iter().map(|f| f.as_path()).collect();
+    let cfg = StreamConfig::default();
+    let before = frames(&paths).expect("its length");
+    let (log, peak) = crate::stream::analyze_files_peak(&paths, &cfg, |_| {}).unwrap();
+    // Read with a second more sound than its headers said beforehand.
+    let mut grown = log.clone();
+    grown.duration_s += 1.0;
+    assert!(
+        Unkept::of(&paths, &cfg, (&grown, peak), before.clone()).is_none(),
+        "held what grew"
+    );
+    let held = Unkept::of(&paths, &cfg, (&log, peak), before).expect("held");
+    // The copy saved before the last of the sound: its last file shorter.
+    let short = dir.join("short");
+    fs::create_dir_all(&short).unwrap();
+    let mut last = crate::audio::load(&files[1]).unwrap();
+    last.samples.truncate(last.samples.len() - 4800);
+    let cut = short.join("take-002.wav");
+    crate::audio::write_wav(&cut, &last).unwrap();
+    fs::copy(&files[0], short.join("take-001.wav")).unwrap();
+    let shorter = [short.join("take-001.wav"), cut];
+    let to: Vec<&Path> = shorter.iter().map(|f| f.as_path()).collect();
+    // Read while it was shorter, its files longer once read: the beats
+    // aren't of the sound the files hold now (Vernon 106 on #2570).
+    let short_before = frames(&to).expect("its length");
+    let (short_log, short_peak) = crate::stream::analyze_files_peak(&to, &cfg, |_| {}).unwrap();
+    assert!(
+        Unkept::of(&paths, &cfg, (&short_log, short_peak), short_before).is_none(),
+        "held what grew after it was read"
+    );
+    let cache = dir.join("cache");
+    assert!(!held.keep_as(&cache, &to).unwrap(), "kept for less sound");
+    // The same sound as one file.
+    let all = crate::audio::Audio {
+        samples: [&files[0], &files[1]]
+            .iter()
+            .flat_map(|f| crate::audio::load(f).unwrap().samples)
+            .collect(),
+        sample_rate: last.sample_rate,
+    };
+    let one = short.join("one.wav");
+    crate::audio::write_wav(&one, &all).unwrap();
+    assert!(
+        !held.keep_as(&cache, &[one.as_path()]).unwrap(),
+        "kept for another split"
+    );
+    // The same files and lengths, one sample changed (Norm 45 on #2570).
+    let other = dir.join("other");
+    fs::create_dir_all(&other).unwrap();
+    let mut changed = crate::audio::load(&files[1]).unwrap();
+    changed.samples[1000] += 0.03;
+    let changed_file = other.join("take-002.wav");
+    crate::audio::write_wav(&changed_file, &changed).unwrap();
+    fs::copy(&files[0], other.join("take-001.wav")).unwrap();
+    let changed = [other.join("take-001.wav"), changed_file];
+    let to: Vec<&Path> = changed.iter().map(|f| f.as_path()).collect();
+    assert_eq!(frames(&to), frames(&paths), "not the same lengths");
+    assert!(!held.keep_as(&cache, &to).unwrap(), "kept for other sound");
+    assert!(!cache.exists() || fs::read_dir(&cache).unwrap().next().is_none());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A take no recorder holds is not being recorded, so its beats are kept
+/// as before, not held.
+#[test]
+fn a_take_no_recorder_holds_is_not_being_recorded() {
+    let dir = folder("closed");
+    let files = take(&dir);
+    let paths: Vec<&Path> = files.iter().map(|f| f.as_path()).collect();
+    assert!(!being_recorded(&paths));
+    let r = recording(&dir.join("live"));
+    let live = sound_in(r.dir());
+    let live: Vec<&Path> = live.iter().map(|f| f.as_path()).collect();
+    assert!(being_recorded(&live));
+    let done = r.finish(None).unwrap();
+    let done = sound_in(&done);
+    let done: Vec<&Path> = done.iter().map(|f| f.as_path()).collect();
+    assert!(!being_recorded(&done), "a finished recording");
     let _ = fs::remove_dir_all(&dir);
 }

@@ -161,6 +161,10 @@ pub struct TakeContext {
     /// For a take kept as its analysis alone, the Tick Tock profiles it
     /// kept; `None` for a take read from its sound.
     pub profiles: Option<Vec<crate::analysis_take::StretchProfiles>>,
+    /// The beats as the sound gave them, when the take's sound was still
+    /// being written so no copy was kept: for the copy a save of the same
+    /// sound keeps ([`crate::beat_cache::Unkept::keep_as`], #2167).
+    pub unkept: Option<crate::beat_cache::Unkept>,
 }
 
 /// The recording entry `e` names, as a run of `parts`: which they are,
@@ -334,12 +338,20 @@ impl TakeContext {
             masked: crate::session::masked_spans(&masked),
             entries,
             profiles: opened.kept.map(|k| k.profiles),
+            unkept: opened.unkept,
         };
         Ok((ctx, opened.log))
     }
 }
 
 impl TakeContext {
+    /// The sound files [`TakeContext::open`] reads of the take at `base`
+    /// with session file `m`, in order: none for a take kept as its
+    /// analysis alone.
+    pub fn sound_read(base: &Path, m: &Manifest) -> Result<Vec<PathBuf>, String> {
+        take::entry_sound(base, &whole_recording(m)?)
+    }
+
     /// Each entry of `m` (the session file the context was opened from)
     /// that names a position, as [`take::listed_positions`] gives them but
     /// in take seconds: the stretch's start, the start of what is read once
