@@ -442,6 +442,104 @@ fn the_listen_card_shows_the_wind_beside_average_over() {
     }
 }
 
+/// The frame of the box whose words are drawn at `words` in `out`: the
+/// smallest rect painted round them.
+fn box_frame(out: &egui::FullOutput, words: egui::Rect) -> Option<egui::Rect> {
+    out.shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Rect(r) if r.rect.contains_rect(words) => Some(r.rect),
+            _ => None,
+        })
+        .min_by(|a, b| a.area().total_cmp(&b.area()))
+}
+
+/// In windows 800 to 1000 wide, at every average, before a take and from
+/// its start, Average Over's and the Wind box's frames keep inside the
+/// Listen card's padding: at 800 wide the Wind box ran 12 pt into the
+/// right padding (Walter on #2565).
+#[test]
+fn the_listen_cards_boxes_keep_inside_its_padding() {
+    // egui snaps the boxes' edges to its pixels: a box measured to fit
+    // can end a few hundredths of a point past.
+    const SNAP: f32 = 0.1;
+    let pad = f32::from(theme::CARD_PADDING);
+    let theme_pad = super::super::tests::themed()
+        .style()
+        .spacing
+        .button_padding
+        .x;
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.pick_wind(WindPick::HoursAgo(24.2));
+    for begun in [false, true] {
+        app.bench.recording.live = begun.then(|| {
+            timegrapher_core::live::LiveAnalyzer::new(
+                48_000,
+                timegrapher_core::live::LiveConfig::default(),
+            )
+        });
+        for w in [800.0, 900.0, 1000.0] {
+            for a in AVERAGES {
+                app.set_average(a);
+                let (out, form) = window_out(&mut app, w);
+                let avg_now = fields::duration(a);
+                let words = app.wind_field().words;
+                let frame = |t: &str| {
+                    let at = drawn(&out, t).unwrap();
+                    box_frame(&out, at).unwrap_or_else(|| panic!("{w} {a}: no frame round {t}"))
+                };
+                let avg = frame(&form.average(&avg_now));
+                let wind = frame(&form.wind(&words));
+                let card = box_frame(&out, avg.union(wind).expand(1.0)).unwrap();
+                let inner = card.shrink(pad);
+                for r in [avg, wind] {
+                    assert!(
+                        r.left() >= inner.left() - SNAP && r.right() <= inner.right() + SNAP,
+                        "{w} {a} {begun}: {r:?} past {inner:?}"
+                    );
+                }
+                assert!(wind.left() > avg.right(), "{w} {a}: boxes overlap");
+                // Where the row fits whole (1000 wide, up to 30 s; "1 min"
+                // needs a little of it), the boxes keep the theme's
+                // padding, as before (Vernon on #2653).
+                if w == 1000.0 && a <= 30.0 {
+                    let words_w = drawn(&out, &form.average(&avg_now)).unwrap().width();
+                    assert!(
+                        (avg.width() - words_w - 2.0 * theme_pad).abs() < SNAP,
+                        "{a} {begun}: {avg:?} round {words_w} words"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The window at `w` x 1080 after three frames, and a form whose words
+/// its Listen card's foot row says (the last two say the same).
+fn window_out(app: &mut TimegrapherApp, w: f32) -> (egui::FullOutput, listen_card::FieldForm) {
+    let ctx = super::super::tests::themed();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(w, 1080.0));
+    let mut out = None;
+    for _ in 0..3 {
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        out = Some(ctx.run(input, |ctx| app.panels(ctx)));
+    }
+    let out = out.unwrap();
+    let words = app.wind_field().words;
+    let avg_now = fields::duration(app.bench.take.average_s);
+    let form = listen_card::FIELD_FORMS
+        .iter()
+        .copied()
+        .find(|f| {
+            drawn(&out, &f.wind(&words)).is_some() && drawn(&out, &f.average(&avg_now)).is_some()
+        })
+        .unwrap_or_else(|| panic!("{w}: no boxes in {}", painted_text(&out)));
+    (out, form)
+}
+
 /// The window at `w` x `h`: the Wind box's form as drawn, and where.
 fn window_wind(app: &mut TimegrapherApp, w: f32, h: f32) -> (listen_card::FieldForm, egui::Rect) {
     let ctx = super::super::tests::themed();
