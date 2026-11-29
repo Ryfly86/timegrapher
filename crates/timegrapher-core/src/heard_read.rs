@@ -61,8 +61,9 @@ pub struct Heard<'a> {
 
 impl Heard<'_> {
     /// The stretches of the take no reading hears a watch in, in time
-    /// order ([`crate::live::unheard_spans`]): none before the first
-    /// reading, while nothing is known either way.
+    /// order ([`crate::live::unheard_spans`]), the opening stretch before
+    /// the first reading that hears one included; none with no reading at
+    /// all, while nothing is known either way.
     pub fn unheard(&self) -> Vec<(f64, f64)> {
         crate::live::unheard_spans(self.trend, self.average_s, self.end_s)
     }
@@ -82,6 +83,20 @@ impl Heard<'_> {
     pub fn within(&self, spans: &[(f64, f64)]) -> Vec<(f64, f64)> {
         crate::live::heard_spans(self.trend, self.average_s, spans, self.end_s)
     }
+
+    /// Each of the runs `runs` from its first heard instant to its last
+    /// ([`Self::within`]), a run with none heard dropped: what a take in
+    /// positions joins (Norm on #2480). An unheard stretch inside a run
+    /// stays in it, left out as a mask is, so the run keeps its time and
+    /// each break in it the gap it held; only position changes are joined.
+    pub fn trimmed(&self, runs: &[(f64, f64)]) -> Vec<(f64, f64)> {
+        runs.iter()
+            .filter_map(|&run| {
+                let heard = self.within(&[run]);
+                Some((heard.first()?.0, heard.last()?.1))
+            })
+            .collect()
+    }
 }
 
 /// A take as its steadiness tests and distributions read it
@@ -89,7 +104,7 @@ impl Heard<'_> {
 #[derive(Debug, Clone)]
 pub struct HeardRead {
     /// The beats read: a take read whole on its own time, or in
-    /// positions the heard parts of the runs joined end to end on the
+    /// positions the runs, each trimmed to its heard instants, joined on the
     /// take's clock.
     pub log: BeatLog,
     /// The cuts the readings stop at.
@@ -102,8 +117,8 @@ pub struct HeardRead {
     pub masked: Vec<(f64, f64)>,
     /// The stretches no reading hears a watch in, which `masked` holds.
     pub unheard: Vec<(f64, f64)>,
-    /// The runs read, their heard parts, when the take is read in
-    /// positions.
+    /// The runs read, each from its first heard instant to its last
+    /// ([`Heard::trimmed`]), when the take is read in positions.
     pub runs: Option<Vec<(f64, f64)>>,
 }
 
@@ -112,8 +127,9 @@ pub struct HeardRead {
 /// every stretch `heard` hears no watch in left out with the holes of
 /// its runs (`stretches`, when it is read in positions), each cut at both
 /// ends on the take's own time as a mask is ([`crate::session::leave_out`]);
-/// then, read in positions, the heard parts of the runs joined end to end
-/// on `clock` ([`crate::joined::join`]). A take with every reading heard
+/// then, read in positions, the runs, each trimmed to its first and last
+/// heard instant, joined end to end on `clock` ([`crate::joined::join`]):
+/// an unheard stretch inside a run keeps its time and its breaks' gaps. A take with every reading heard
 /// reads exactly as with no cut, and as with no `heard` at all, which is
 /// how `long` and `bundle` read a take: its holes alone left out.
 pub fn heard_read<P>(
@@ -142,7 +158,7 @@ pub fn heard_read<P>(
             runs: None,
         };
     };
-    let runs = heard.map_or_else(|| s.read.clone(), |h| h.within(&s.read));
+    let runs = heard.map_or_else(|| s.read.clone(), |h| h.trimmed(&s.read));
     let (joined, joined_breaks) = crate::joined::join(&log, &runs, &breaks, clock);
     HeardRead {
         log: joined,

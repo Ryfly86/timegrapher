@@ -231,7 +231,7 @@ impl TimegrapherApp {
         // now: none starts on readings not yet read again (Vernon on #2477).
         let fresh = self.trend_current();
         if self.bench.results.steady_job.is_none() && fresh && due && heard >= steady::MIN_S {
-            if let Some((log, breaks)) = self.steady_read(&runs, clock.as_ref()) {
+            if let Some((log, breaks)) = self.steady_read(&self.current_runs(), clock.as_ref()) {
                 let wheels = self.calibre_wheels();
                 let meshes = self.calibre_meshes();
                 let clock = clock.filter(|_| !joined); // A joined log is on it.
@@ -292,7 +292,9 @@ impl TimegrapherApp {
     /// reads it (core `heard_read`, Norm on #2480): [`Self::steady_log`],
     /// with each stretch no reading hears a watch in left out and cut at
     /// both ends on the take's own time, as a mask is, so nothing bridges
-    /// it, and only the heard parts of the position's `runs` joined (#2451).
+    /// it, and the position's `runs` each trimmed to its first and last
+    /// heard instant before they are joined, an unheard stretch inside one
+    /// keeping its time (Norm on #2480).
     pub(super) fn steady_read(
         &self,
         runs: &timegrapher_core::take_context::Stretches<Position>,

@@ -17,7 +17,10 @@ watch is heard comes from the take's readings over `--reading` seconds
 (10 s by default, the app's Average Over), the same readings and `heard`
 flags as `analyze --trend` writes. `input.settings.masked` lists each
 stretch left out, these included, and a take in positions'
-`input.settings.stretches` gives the heard parts of its runs.
+`input.settings.stretches` gives its runs, each from its first heard
+instant to its last: an unheard stretch inside a run is left out as a
+mask is, so the run keeps its time, and only changes of position are
+joined.
 
 Each series' headline leads with the first of these that the tests
 detect, and adds a sentence for the others:

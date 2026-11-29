@@ -2850,6 +2850,18 @@ fn too_few_readings_says_only_what_is_missing() {
         "20 2 s beat error readings over 40 s: too few to search for structure, which needs \
          at least 30 readings, covering at least 2 min."
     );
+    // With no reading, no span: the reading rule, and the span rule only
+    // where 30 readings at the step fall short of it (Hugh on #2624).
+    assert_eq!(
+        headline(SeriesKind::Rate, 0, 10.0),
+        "No 10 s rate readings: too few to search for structure, which needs at least 30 \
+         readings."
+    );
+    assert_eq!(
+        headline(SeriesKind::Rate, 0, 2.0),
+        "No 2 s rate readings: too few to search for structure, which needs at least 30 \
+         readings, covering at least 2 min."
+    );
     // At each rule's edge, the rule met is not named.
     assert_eq!(
         headline(SeriesKind::Rate, 12, 10.0),

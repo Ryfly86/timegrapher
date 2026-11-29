@@ -186,7 +186,10 @@ fn a_runs_unheard_stretch_is_cut_before_the_join() {
         Some(heard),
         None,
     );
-    assert_eq!(read.runs, Some(vec![(0.0, u), (v, 700.0)]));
+    // The run keeps its time over the stretch: only changes of position
+    // are joined (Norm on #2480).
+    assert_eq!(read.runs, Some(vec![(0.0, 700.0)]));
+    assert!((read.log.duration_s - log.duration_s).abs() < 1e-6);
     let heard_beats = log
         .beats
         .iter()
@@ -207,4 +210,50 @@ fn with_no_reading_nothing_is_read() {
     };
     let read = heard_read::<()>(log, Vec::new(), Vec::new(), None, Some(heard), None);
     assert!(read.log.beats.is_empty() && read.log.amplitude_windows.is_empty());
+}
+
+/// A break with a gap inside an unheard stretch of a run keeps the time
+/// its gap held: the run is left as it is, the stretch cut out as a mask
+/// is, and its joined length is the run's (Norm on #2480).
+#[test]
+fn a_gap_inside_an_unheard_stretch_keeps_its_time() {
+    let log = watch(700.0);
+    let mut t = heard_throughout(&log);
+    unheard_over(&mut t, GAP);
+    let heard = Heard {
+        trend: &t,
+        average_s: AVERAGE_S,
+        end_s: log.duration_s,
+    };
+    let gap = Break {
+        audio_s: 350.0,
+        gap_s: 1283.0,
+    };
+    let runs = Stretches {
+        read: vec![(0.0, 700.0)],
+        holes: Vec::new(),
+        at: vec![()],
+    };
+    let read = heard_read(
+        log.clone(),
+        vec![gap],
+        Vec::new(),
+        Some(&runs),
+        Some(heard),
+        None,
+    );
+    let (whole, _) = crate::joined::join(&log, &runs.read, &[gap], None);
+    assert!(
+        (read.log.duration_s - whole.duration_s).abs() < 1e-6,
+        "{} against the run's {}",
+        read.log.duration_s,
+        whole.duration_s
+    );
+    assert!(
+        read.breaks
+            .iter()
+            .any(|b| (b.audio_s - gap.audio_s).abs() < 1e-6 && b.gap_s == gap.gap_s),
+        "the gap's time is lost: {:?}",
+        read.breaks
+    );
 }

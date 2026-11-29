@@ -381,7 +381,7 @@ pub(crate) struct Read {
     /// The take's stretches read, audio seconds, when it is read in
     /// stretches ([`TakeContext::spans`]): `log` and `breaks` are then
     /// the stretches joined end to end, already on `clock`. Read heard
-    /// only ([`read_heard`]), their heard parts.
+    /// only ([`read_heard`]), each from its first heard instant to its last.
     pub stretches: Option<Vec<(f64, f64)>>,
 }
 

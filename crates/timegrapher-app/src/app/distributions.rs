@@ -158,8 +158,7 @@ impl TimegrapherApp {
 
     /// The runs in the position the watch is in now, joined
     /// ([`Session::current_runs`]); the readings, the 2 s values and the
-    /// steadiness tests read only their heard parts ([`Self::heard_runs`];
-    /// the 2 s values leave out each stretch heard no watch in).
+    /// steadiness tests leave out each stretch in them heard no watch in.
     pub(super) fn current_runs(&self) -> timegrapher_core::take_context::Stretches<Position> {
         self.session.current_runs(self.bench.take.position)
     }
@@ -386,7 +385,7 @@ impl TimegrapherApp {
     /// Keeps core's readings for the pane ([`DistReadings`]) up to date
     /// with the take, the position on show and Average Over: read over what
     /// the steadiness tests read ([`Self::steady_read`] of the position's
-    /// [`Self::heard_runs`]), each stretch no reading hears a watch in left
+    /// runs), each stretch no reading hears a watch in left
     /// out and cut at both ends, in the background with `ctx`, the last
     /// ones showing until the next are ready, or here and now without.
     /// While listening they are read again once a new reading can have
@@ -450,7 +449,7 @@ impl TimegrapherApp {
         if self.bench.results.dist_job.is_some() || !due || !self.trend_current() {
             return;
         }
-        let Some((log, breaks)) = self.steady_read(&runs, clock.as_ref()) else {
+        let Some((log, breaks)) = self.steady_read(&self.current_runs(), clock.as_ref()) else {
             return;
         };
         let clock = clock.filter(|_| !joined); // A joined log is on it.

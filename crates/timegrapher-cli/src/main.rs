@@ -338,7 +338,8 @@ enum Command {
         /// Another wheel to name, as NAME=SECONDS per turn (repeatable).
         #[arg(long, value_parser = parse_wheel_flag)]
         wheel: Vec<String>,
-        /// Length of each rate reading, seconds.
+        /// Length of each rate reading, seconds; also the Average Over of
+        /// the readings that say where a watch is heard.
         #[arg(long, default_value_t = 10.0, value_parser = parse_positive)]
         reading: f64,
         /// Hours since the watch was last fully wound when the take
