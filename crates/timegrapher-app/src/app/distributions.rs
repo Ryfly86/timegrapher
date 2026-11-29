@@ -1166,6 +1166,47 @@ mod plot_cache_tests {
         assert_eq!(was.n, first + 40_001);
     }
 
+    /// The 2 s values, the amplitude and beat error windows and the 2 s
+    /// rates, leave out every one reaching into a stretch no reading hears
+    /// a watch in, as `series` reads them (Norm on #2480).
+    #[test]
+    fn the_2_s_values_leave_out_what_no_reading_hears() {
+        let mut app = super::super::tests::synthetic(400.0, 5.0);
+        app.bench.take.average_s = 10.0;
+        app.bench.panes_view.hist_readings = false;
+        for p in &mut app.bench.results.trend {
+            if (150.0..=250.0).contains(&p.t) {
+                p.heard = false;
+            }
+        }
+        let end = app.bench.recording.live.as_ref().unwrap().duration_s();
+        let unheard = timegrapher_core::live::unheard_spans(&app.bench.results.trend, 10.0, end);
+        assert_eq!(unheard.len(), 1, "{unheard:?}");
+        let (u, v) = unheard[0];
+        let outside = |a: f64, b: f64| b <= u + 1e-9 || a >= v - 1e-9;
+        let windows = app.position_windows();
+        assert!(windows.len() >= 100, "{} windows", windows.len());
+        for w in &windows {
+            assert!(
+                outside(w.start_s, w.end_s),
+                "a 2 s window over {}..{} reaches into {u}..{v}",
+                w.start_s,
+                w.end_s
+            );
+        }
+        let ctx = super::super::tests::themed();
+        let _ = circles(&mut app, &ctx, SeriesKind::Rate);
+        let rates = &app.bench.panes_view.dist.rate_2s.values;
+        assert!(rates.len() >= 100, "{} 2 s rates", rates.len());
+        for &(from, _) in rates {
+            let to = from + RateTwoS::STEP_S;
+            assert!(
+                outside(from, to),
+                "a 2 s rate over {from}..{to} reaches into {u}..{v}"
+            );
+        }
+    }
+
     /// The Amplitude plot is worked out again when listening brings a
     /// new 2 s window, and for a break listening adds, a move or a
     /// settling, none of which moves the take's [`Revision`] (#2171).

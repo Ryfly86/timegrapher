@@ -257,3 +257,75 @@ fn a_gap_inside_an_unheard_stretch_keeps_its_time() {
         read.breaks
     );
 }
+
+/// A run that ends, or begins, in a stretch no reading hears a watch in
+/// is read from its first heard instant to its last: what is joined is
+/// trimmed at both ends (Norm's amendment on #2480).
+#[test]
+fn a_run_is_trimmed_to_its_first_and_last_heard_instant() {
+    let log = watch(700.0);
+    let mut t = heard_throughout(&log);
+    unheard_over(&mut t, (250.0, 350.0));
+    unheard_over(&mut t, (400.0, 500.0));
+    let heard = Heard {
+        trend: &t,
+        average_s: AVERAGE_S,
+        end_s: log.duration_s,
+    };
+    let unheard = heard.unheard();
+    assert_eq!(unheard.len(), 2, "{unheard:?}");
+    let (ends, begins) = (unheard[0].0, unheard[1].1);
+    assert!(ends < 300.0 && begins > 450.0, "{unheard:?}");
+    let runs = Stretches {
+        read: vec![(0.0, 300.0), (450.0, 700.0)],
+        holes: Vec::new(),
+        at: vec![(), ()],
+    };
+    let read = heard_read(log, Vec::new(), Vec::new(), Some(&runs), Some(heard), None);
+    assert_eq!(read.runs, Some(vec![(0.0, ends), (begins, 700.0)]));
+}
+
+/// A hole in a run and a stretch no reading hears a watch in are both
+/// left out: neither one's beats is read (#2480).
+#[test]
+fn a_runs_hole_and_an_unheard_stretch_are_both_left_out() {
+    let log = watch(700.0);
+    let mut t = heard_throughout(&log);
+    unheard_over(&mut t, GAP);
+    let heard = Heard {
+        trend: &t,
+        average_s: AVERAGE_S,
+        end_s: log.duration_s,
+    };
+    let (u, v) = heard.unheard()[0];
+    let hole = (150.0, 160.0);
+    let runs = Stretches {
+        read: vec![(0.0, 700.0)],
+        holes: vec![hole],
+        at: vec![()],
+    };
+    let read = heard_read(
+        log.clone(),
+        Vec::new(),
+        Vec::new(),
+        Some(&runs),
+        Some(heard),
+        None,
+    );
+    for (a, b) in [hole, (u, v)] {
+        assert!(
+            read.masked
+                .iter()
+                .any(|m| m.0 <= a + 1e-9 && m.1 >= b - 1e-9),
+            "{a}..{b} is not left out: {:?}",
+            read.masked
+        );
+    }
+    let outside = |x: f64, (a, b): (f64, f64)| x < a || x >= b;
+    let kept = log
+        .beats
+        .iter()
+        .filter(|b| outside(b.time, hole) && outside(b.time, (u, v)))
+        .count();
+    assert_eq!(read.log.beats.len(), kept);
+}

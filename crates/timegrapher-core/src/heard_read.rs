@@ -129,9 +129,10 @@ pub struct HeardRead {
 /// ends on the take's own time as a mask is ([`crate::session::leave_out`]);
 /// then, read in positions, the runs, each trimmed to its first and last
 /// heard instant, joined end to end on `clock` ([`crate::joined::join`]):
-/// an unheard stretch inside a run keeps its time and its breaks' gaps. A take with every reading heard
-/// reads exactly as with no cut, and as with no `heard` at all, which is
-/// how `long` and `bundle` read a take: its holes alone left out.
+/// an unheard stretch inside a run keeps its time and its breaks' gaps.
+/// A take with every reading heard reads exactly as with no cut, and as
+/// with no `heard` at all, which is how `long` and `bundle` read a take:
+/// its holes alone left out.
 pub fn heard_read<P>(
     mut log: BeatLog,
     mut breaks: Vec<Break>,
