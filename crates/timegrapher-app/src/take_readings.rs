@@ -126,10 +126,12 @@ impl Queue {
         w.drops = drops;
     }
 
-    /// How many jobs wait for the reading thread, clocks included.
-    fn waiting(&self) -> usize {
+    /// The takes whose jobs wait for the reading thread, clocks
+    /// included, each once.
+    fn waiting(&self) -> HashSet<PathBuf> {
         let w = self.jobs.lock().unwrap();
-        w.readings.len() + w.clocks.len()
+        let readings = w.readings.iter().map(|(d, _)| d);
+        readings.chain(&w.clocks).cloned().collect()
     }
 
     /// Close it: nothing more goes in, and the reading thread ends.
@@ -308,14 +310,19 @@ impl TakeReadings {
             .is_some_and(|p| p.starts_with(dir))
     }
 
-    /// How many takes are left to read from their sound, clocks
-    /// included, the one being read now with them; none once the reading
+    /// How many takes are left to read from their sound, the one being
+    /// read now with them, each once however many jobs it has (a reading
+    /// and a clock, or a reading asked again); none once the reading
     /// thread has nothing to do. A reading kept from before comes back at
     /// once, so it is never counted, and the status bar doesn't flash
     /// for it (#2637).
     pub fn left(&self) -> usize {
-        let queued = self.work.as_ref().map_or(0, |w| w.queue.waiting());
-        queued + usize::from(self.now.lock().unwrap().is_some())
+        let mut takes = self
+            .work
+            .as_ref()
+            .map_or_else(HashSet::new, |w| w.queue.waiting());
+        takes.extend(self.now.lock().unwrap().clone());
+        takes.len()
     }
 
     /// Say the take in `dir` is being read now, or none.
@@ -726,24 +733,33 @@ mod tests {
         assert_eq!(order, [first, r, a, b]);
     }
 
-    /// What is left to read counts every job waiting for the reading
-    /// thread, clocks included, and the take being read now; with
-    /// nothing to do there is none, and every take asked for once read
-    /// leaves none (#2637).
+    /// What is left to read counts the takes whose jobs wait for the
+    /// reading thread, clocks included, and the take being read now,
+    /// each take once however many jobs it has; with nothing to do there
+    /// is none, and every take asked for once read leaves none (#2637,
+    /// Hugh 74).
     #[test]
-    fn left_counts_the_jobs_waiting_and_the_take_being_read() {
+    fn left_counts_the_takes_waiting_and_the_take_being_read() {
         let mut x = TakeReadings::default();
         assert_eq!(x.left(), 0, "never asked");
         let (tx, _jobs) = mpsc::channel();
         let (_done, rx) = mpsc::channel();
         let queue = Arc::new(Queue::default());
         let at = ReadingsRevision::default();
-        assert!(queue.push(Job::Reading(PathBuf::from("r"), at)));
-        assert!(queue.push(Job::Clock(PathBuf::from("c"), 0)));
+        let (t, c) = (PathBuf::from("t"), PathBuf::from("c"));
+        assert!(queue.push(Job::Reading(t.clone(), at.clone())));
         x.work = Some(Work { tx, rx, queue });
-        assert_eq!(x.left(), 2);
+        let queue = &x.work.as_ref().unwrap().queue;
+        assert!(queue.push(Job::Reading(t.clone(), at.clone())));
+        assert_eq!(x.left(), 1, "the same take asked twice");
+        assert!(queue.push(Job::Clock(t.clone(), 0)));
+        assert_eq!(x.left(), 1, "a reading and a clock of one take");
         x.set_now(Some(PathBuf::from("now")));
+        assert_eq!(x.left(), 2, "and another take being read");
+        assert!(queue.push(Job::Clock(c, 0)));
         assert_eq!(x.left(), 3);
+        x.set_now(Some(t));
+        assert_eq!(x.left(), 2, "the take being read has jobs waiting too");
         x.work = None;
         assert_eq!(x.left(), 1, "the take being read");
         x.set_now(None);

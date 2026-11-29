@@ -384,7 +384,12 @@ fn the_status_bar_says_while_watches_takes_are_read() {
         .join("t");
     app.watches_view.take_readings.set_now(Some(take));
     let text = facts(&app);
-    assert!(text.contains(&format!("{fact}: 1 left")), "{text}");
+    let line = text.lines().find(|l| l.starts_with(fact));
+    assert_eq!(
+        line,
+        Some("Reading takes for the Watches list: 1 left"),
+        "{text}"
+    );
     app.watches_view.take_readings.set_now(None);
     let text = facts(&app);
     assert!(!text.contains(fact), "{text}");

@@ -571,8 +571,9 @@ fn big_stretch(average_s: f64, floored: bool) -> String {
 
 /// The hover of the status bar's fact while the Watches list's takes are
 /// read from their sound (#2637).
-const TAKES_READING_HINT: &str = "Each take's Rate, Amplitude and Beat Error are read from its \
-     sound, one take at a time. Move Watches… waits until this has gone.";
+const TAKES_READING_HINT: &str = "Each take's Rate, Amplitude and Beat Error, and its USB \
+     microphone's clock if it has one, are read from its sound, one take at a time. Move \
+     Watches… waits until the status bar no longer says so.";
 
 impl TimegrapherApp {
     /// Under 10 s of sound since Listen started or the latest break, no
