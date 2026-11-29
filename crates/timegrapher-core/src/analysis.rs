@@ -59,6 +59,11 @@ pub struct Summary {
     /// from it: every reading is then measured against the set rate.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bph_heard: Option<u32>,
+    /// On Auto, whether `bph` was only guessed: listening locks on at it
+    /// nowhere in the sound ([`crate::stream::lock_heard_in`]), so no rate
+    /// was heard (Norm on #2548). [`Self::rate`] then gives none.
+    #[serde(skip)]
+    pub rate_guessed: bool,
     pub beats_found: usize,
     /// `beats_found` over the beats the recording's length holds at `bph`.
     pub beats_found_fraction: f64,
@@ -170,6 +175,14 @@ impl Summary {
         self.rate_corrected_s_per_day = None;
         self.confidence = None;
         self.shape = None;
+    }
+
+    /// The beat rate heard or set: none where it was only guessed
+    /// ([`Self::rate_guessed`]) and the verdict hears no watch
+    /// ([`Self::heard_as_watch`]), as a reading opened from the log gives
+    /// none (Norm on #2548).
+    pub fn rate(&self) -> Option<u32> {
+        (!self.rate_guessed || self.heard_as_watch()).then_some(self.bph)
     }
 
     /// Whether a watch is heard: its verdict says so and is not still
@@ -359,7 +372,13 @@ pub fn analyze(audio: &Audio, cfg: &AnalysisConfig) -> Analysis {
     let fs = audio.sample_rate as f64;
     let env = envelope(&audio.samples, fs, &cfg.envelope);
     let read = analyze_guessed(audio, cfg, &env);
-    judge_lock(audio, cfg, &env, read)
+    // Heard only where listening would lock on at the rate read at; a
+    // rate guessed from sound it never locks on is none (Norm on #2548).
+    let guessed = cfg.bph.is_none()
+        && !crate::stream::lock_heard_in(&audio.samples, fs, read.summary.bph, cfg);
+    let mut read = judge_lock(audio, cfg, &env, read);
+    read.summary.rate_guessed = guessed;
+    read
 }
 
 /// The lock [`analyze`] read on Auto, judged once on its first
@@ -543,6 +562,7 @@ fn analyze_read(
         sample_rate: audio.sample_rate,
         bph,
         bph_heard: (bph != guessed).then_some(guessed),
+        rate_guessed: false,
         beats_found: beats.len(),
         beats_found_fraction: if heard.expected > 0.0 {
             beats.len() as f64 / heard.expected

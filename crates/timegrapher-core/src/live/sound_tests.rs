@@ -116,7 +116,8 @@ fn the_verdict_judges_the_whole_stretch_not_the_profiles_span() {
     let scatter = r.timing_scatter_fraction.expect("a scatter");
     assert!((0.008..0.02).contains(&scatter), "{scatter}");
     live.set_profile_span(MAX_PROFILE_S);
-    let beat = 3600.0 / live.bph.expect("a rate") as f64;
+    // The rate its peaks are numbered at: noise has no rate heard (#2548).
+    let beat = 3600.0 / live.numbered_bph().expect("a rate") as f64;
     live.update_profiles(300.0, beat);
     let profiles_from = live.snippets.front().expect("a beat kept").0;
     assert!(

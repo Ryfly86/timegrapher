@@ -47,6 +47,7 @@ fn take() -> BeatLog {
         .collect();
     BeatLog {
         lock_template_kept: false,
+        rate_guessed: false,
         sample_rate: 48_000,
         duration_s: TAKE_S,
         bph: 18_000,

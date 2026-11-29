@@ -828,8 +828,9 @@ pub static HISTOGRAMS: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
 pub static SIGNAL: LazyLock<&'static str> = LazyLock::new(|| {
     format!(
         "How far the beats stand above the background noise: the \
-     typical beat's peak over the typical level between beats. Pure noise reads about \
-     2×; below {MIN_SNR:.0}× no beats are logged.\n\
+     typical beat's peak over the typical level between beats. Noise alone reads under \
+     {MIN_SNR:.0}×. Listening counts beats only from sound at {MIN_SNR:.0}× or more, \
+     unless they clip.\n\
      It measures loudness, not the shape of the tick: hum, knocks or a holder that \
      smears the sound are not caught by it."
     )
@@ -937,8 +938,17 @@ mod tests {
         assert!(HISTOGRAMS.concat().contains(&trim));
         let window = format!("2 s counts each {STRETCH_S:.0} seconds of beats");
         assert!(HISTOGRAMS.concat().contains(&window));
-        let floor = format!("below {MIN_SNR:.0}× no beats are logged");
-        assert!(SIGNAL.contains(&floor), "{}", *SIGNAL);
+        // The live floor, from core; the status and corpus tests check
+        // both halves against live listening (#2545).
+        let noise = format!("Noise alone reads under {MIN_SNR:.0}×.");
+        let floor = format!(
+            "Listening counts beats only from sound at {MIN_SNR:.0}× or more, unless they clip."
+        );
+        assert!(
+            SIGNAL.contains(&noise) && SIGNAL.contains(&floor),
+            "{}",
+            *SIGNAL
+        );
         let scatter = format!("is {:.0}% of a beat", percent(NO_WATCH_JITTER_FRACTION));
         assert!(NO_REGULAR_BEAT.contains(&scatter), "{}", *NO_REGULAR_BEAT);
     }

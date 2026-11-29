@@ -41,6 +41,7 @@ fn paused_take() -> (BeatLog, Vec<Break>) {
     renumber(&mut beats, &mut Vec::new(), &breaks, &[], 28800);
     let log = BeatLog {
         lock_template_kept: false,
+        rate_guessed: false,
         sample_rate: 48000,
         duration_s: 240.0,
         bph: 28800,
