@@ -12,7 +12,9 @@ use crate::analysis::AnalysisConfig;
 use crate::audio::{self, AudioError};
 use crate::beats::{self, Beat};
 use crate::dsp::envelope;
+use crate::escapement::Escapement;
 use crate::profile;
+use crate::templates::Template;
 use serde::Serialize;
 use std::path::Path;
 
@@ -175,10 +177,10 @@ impl BeatLog {
 struct State {
     fs: f64,
     cfg: StreamConfig,
-    template: Option<Vec<f32>>,
+    template: Option<Template>,
     /// The template a short window gave, to read the chunk the watch is
     /// first heard in with in place of that chunk's own ([`State::chunk`]).
-    lock_try: Option<Vec<f32>>,
+    lock_try: Option<Template>,
     /// Whether the chunk the watch was first heard in is read with the
     /// template a short window gave ([`BeatLog::lock_template_kept`]).
     lock_template_kept: bool,
@@ -246,7 +248,12 @@ impl State {
         // template a short window gives, as live locks on with, which is
         // kept when the chunk's own reads both sides in fewer amplitude
         // windows by more than 2 SE, as live keeps its lock's (#1503).
-        let Some(lock) = lock_template(&c.env, self.fs, self.bph) else {
+        let Some(lock) = lock_template(
+            &c.env,
+            self.fs,
+            self.bph,
+            self.cfg.analysis.amplitude.escapement,
+        ) else {
             return job;
         };
         let mut alt = before;
@@ -281,7 +288,7 @@ impl State {
         let (local, heard_first) = match &self.template {
             Some(t) => {
                 let at = x0 as f64 / fs;
-                let (b, level) = beats::detect_after_at(env, fs, self.bph, t, self.level, at);
+                let (b, level) = t.detect_after_at(env, fs, self.bph, self.level, at);
                 self.level = level;
                 self.listen_for_lock(x, x0, core_b);
                 (b, false)
@@ -384,7 +391,7 @@ impl State {
         if let Some(t) = f.template {
             // A short window's template, tried in its place ([`State::chunk`]).
             if let Some(lock) = self.lock_try.take() {
-                let (b, level) = beats::detect_after(env, self.fs, f.bph, &lock, None);
+                let (b, level) = lock.detect_after_at(env, self.fs, f.bph, None, 0.0);
                 (found, self.template, self.level) = (b, Some(lock), level);
             } else {
                 self.template = Some(t);
@@ -1147,12 +1154,12 @@ fn watch_heard_in(
 /// a watch is first heard in at `bph`: the beats of its first
 /// [`crate::live::LiveConfig`] window from where its sound starts, when
 /// that holds enough of them ([`LOCK_BEATS`]). None where it doesn't.
-fn lock_template(env: &[f32], fs: f64, bph: u32) -> Option<Vec<f32>> {
+fn lock_template(env: &[f32], fs: f64, bph: u32, escapement: Escapement) -> Option<Template> {
     let from = beats::sound_onset(env, fs)?;
     let window = crate::live::LiveConfig::default().window_s;
     let to = (from + (window * fs).ceil() as usize).min(env.len());
-    let (b, t) = beats::detect(&env[from..to], fs, bph);
-    (b.len() >= LOCK_BEATS).then_some(t)
+    let d = crate::templates::detect_for(&env[from..to], fs, bph, escapement);
+    (d.beats.len() >= LOCK_BEATS).then_some(d.template)
 }
 
 /// The fewest beats a short window holds for live to lock on with them.
@@ -1261,8 +1268,8 @@ pub struct FirstBeats {
     pub bph: u32,
     /// The beats found, times from the start of `env`.
     pub beats: Vec<Beat>,
-    /// The beat template, kept only when the beats are a watch's.
-    pub template: Option<Vec<f32>>,
+    /// The beat templates, kept only when the beats are a watch's.
+    pub template: Option<Template>,
     /// The level to carry on to the sound after ([`beats::detect_after`]).
     pub level: Option<f32>,
 }
@@ -1289,7 +1296,8 @@ pub fn first_beats_in(
 ) -> Option<FirstBeats> {
     let from = beats::sound_onset(env, fs)?;
     let bph = bph.unwrap_or_else(|| beats::guess_bph(env, fs));
-    let (b, t, level) = beats::detect_levelled(&env[from..], fs, bph);
+    let d = crate::templates::detect_for(&env[from..], fs, bph, a.amplitude.escapement);
+    let (b, t, level) = (d.beats, d.template, d.level);
     let shift = from as f64 / fs;
     let beats: Vec<Beat> = b
         .into_iter()
@@ -1391,6 +1399,51 @@ mod tests {
         assert!(!m
             .caveats
             .contains(&crate::measure::Caveat::LockTemplateKept));
+    }
+
+    /// A co-axial's kept lock-on template carries its sides' own templates
+    /// too (#2616): read with it, a co-axial whose sides differ is timed as
+    /// with its first chunk's own, not with the shared template alone.
+    #[test]
+    fn a_kept_lock_on_template_reads_a_co_axial_on_its_own_sides() {
+        let mut synth = SynthConfig {
+            duration_s: 60.0,
+            bph: 21_600,
+            lift_deg: 36.0,
+            seed: 3,
+            impulse_at: 0.66,
+            odd_impulse_at: Some(0.3),
+            odd_gains: Some([0.3, 0.5, 1.0]),
+            gain_jitter: 0.15,
+            ..Default::default()
+        };
+        synth.sounds[1].gain = 0.95;
+        let audio = generate(&synth, |_| 300.0, |_| 0.0);
+        let mut cfg = StreamConfig::default();
+        cfg.analysis.bph = Some(21_600);
+        cfg.analysis.amplitude.lift_deg = 36.0;
+        cfg.analysis.amplitude.escapement = crate::escapement::Escapement::CoAxial;
+        let read = |spoil: bool| {
+            SPOIL_OWN.with(|s| s.set(spoil));
+            let log = analyze_samples(&audio.samples, synth.sample_rate, &cfg);
+            SPOIL_OWN.with(|s| s.set(false));
+            log
+        };
+        let (own, kept) = (read(false), read(true));
+        assert!(kept.lock_template_kept);
+        let off: Vec<f64> = (kept.beats.iter())
+            .map(|b| {
+                (own.beats.iter())
+                    .map(|x| (x.time - b.time).abs())
+                    .fold(f64::INFINITY, f64::min)
+            })
+            .collect();
+        let far = off.iter().filter(|&&d| d > 0.001).count();
+        assert!(
+            far * 100 <= kept.beats.len(),
+            "{far} of {}",
+            kept.beats.len()
+        );
     }
 
     /// The chunks' envelopes and clipping found on several threads give

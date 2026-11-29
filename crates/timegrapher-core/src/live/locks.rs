@@ -18,7 +18,7 @@ use super::*;
 struct Lock {
     from_s: f64,
     bph: u32,
-    template: Vec<f32>,
+    template: crate::templates::Template,
     /// The Tick and Tock check, profiles and the snippets they are cut
     /// from, as they stood when the lock was found: put back when the
     /// lock is let go with every lock after it.
@@ -110,9 +110,9 @@ impl LiveAnalyzer {
 
     /// The template of the latest lock built again from the first chunk
     /// (#1327): the lock goes on with it.
-    pub(super) fn relock_template(&mut self, template: &[f32]) {
+    pub(super) fn relock_template(&mut self, template: &crate::templates::Template) {
         if let Some(l) = self.locks.0.last_mut() {
-            l.template = template.to_vec();
+            l.template = template.clone();
         }
     }
 
@@ -260,10 +260,10 @@ mod tests {
             l.locks.0.push(Lock {
                 from_s: from,
                 bph,
-                template: vec![bph as f32],
+                template: vec![bph as f32].into(),
                 before: l.sided_now(),
             });
-            (l.bph, l.template) = (Some(bph), Some(vec![bph as f32]));
+            (l.bph, l.template) = (Some(bph), Some(vec![bph as f32].into()));
         }
         l.found_bph = true;
         l
@@ -300,7 +300,7 @@ mod tests {
         let mut l = locked(&[(0.0, 20.0, 28_800), (30.0, 50.0, 14_400)]);
         l.back_to_watchs_lock();
         assert_eq!(l.bph, Some(28_800));
-        assert_eq!(l.template, Some(vec![28_800.0]));
+        assert_eq!(l.template, Some(vec![28_800.0].into()));
         assert_eq!(rates(&l), [28_800]);
         assert!(l.beats.iter().all(|b| b.time <= 20.0));
     }
@@ -370,9 +370,9 @@ mod tests {
     #[test]
     fn the_watchs_lock_held_stays_as_it_is() {
         let mut l = locked(&[(0.0, 40.0, 28_800)]);
-        l.template = Some(vec![7.0]);
+        l.template = Some(vec![7.0].into());
         l.back_to_watchs_lock();
-        assert_eq!(l.template, Some(vec![7.0]));
+        assert_eq!(l.template, Some(vec![7.0].into()));
     }
 
     /// A template built again from the first chunk (#1327) is the lock's
