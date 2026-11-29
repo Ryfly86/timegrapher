@@ -213,7 +213,8 @@ listening.
 
 - **What it is:** how far a typical tick's peak stands above the typical
   level between ticks.
-- **Noise alone** reads about 2×. Below 4×, no beats are logged.
+- **Noise alone** reads under 4×. Listening counts beats only from
+  sound at 4× or more, unless they clip.
 - **What it doesn't tell you:** it measures loudness, not the shape of
   the tick. Hum, knocks, or a holder that smears the sound can still
   give a high figure. Check the Tick Tock Profile as well.
