@@ -53,6 +53,12 @@ const COPYING_INSIDE: &str = "The Watches folder can't move while a take is stil
      copied in or having its sound removed. Wait for that to finish, then choose Move Watches… \
      again.";
 
+/// Move Watches… while a take's sound is open to be read for the Watches
+/// list: on Windows its folder can't be renamed, so a move on the same
+/// disk would turn into a full copy (#2576).
+pub(super) const READING_INSIDE: &str = "The Watches folder can't move while a take is being \
+     read for the Watches list. Wait for its figures, then choose Move Watches… again.";
+
 /// Move Library… while saved takes are being kept as FLAC.
 pub(super) const WAV_KEEP_WAIT: &str =
     "The library moves once its saved takes are kept as FLAC: try again when the status bar \
@@ -354,7 +360,8 @@ impl TimegrapherApp {
     /// Why the library at `root` can't be moved now, if it can't: a take
     /// still growing inside it, or a save being written, would be copied
     /// half written, and the save would note the old place after the
-    /// move (Vernon on #1667).
+    /// move (Vernon on #1667); nor while a take in it is being read for
+    /// the Watches list (#2576).
     fn move_refused(&self, root: &Path) -> Option<&'static str> {
         let recording =
             self.running() && self.session.saved_to().is_some_and(|p| p.starts_with(root));
@@ -363,7 +370,13 @@ impl TimegrapherApp {
         if self.bench.keeping.take_add.is_some() || self.bench.keeping.take_keep.is_some() {
             return Some(COPYING_INSIDE);
         }
-        (recording || saving).then_some(RECORDING_INSIDE)
+        if recording || saving {
+            return Some(RECORDING_INSIDE);
+        }
+        self.watches_view
+            .take_readings
+            .being_read(root)
+            .then_some(READING_INSIDE)
     }
 
     /// The move's outcome, once it is done.

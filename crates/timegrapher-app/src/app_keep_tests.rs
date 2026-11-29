@@ -166,6 +166,45 @@ fn a_take_being_read_for_the_list_waits_to_be_moved() {
     assert_eq!(app.take_busy(&take, false), None);
 }
 
+/// The Watches folder doesn't move while a take in it is being read for
+/// the list: on Windows a folder with its sound open can't be renamed,
+/// so the move would turn into a full copy. It is refused where it is
+/// asked for and again where it starts; a take read elsewhere doesn't
+/// hold it (#2576).
+#[test]
+fn the_watches_folder_waits_while_a_take_in_it_is_read() {
+    let base = std::env::temp_dir().join(format!("tg-app-move-reading-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    drop(library::Library::create(&root).unwrap());
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(root.clone()));
+    let take = root
+        .join(library::UNSORTED)
+        .join(library::TAKES)
+        .join("2026-10-20 14.32");
+    app.watches_view.take_readings.set_now(Some(take));
+    let waits = Some((library_folder::READING_INSIDE.to_string(), false));
+    app.library_action(settings_window::LibraryAction::Move);
+    assert!(!app.picking(), "no folder asked for");
+    assert_eq!(app.message, waits);
+    app.message = None;
+    let to = base.join("Elsewhere");
+    app.move_library(root.clone(), to.clone());
+    assert!(app.bench.keeping.library_moving.is_none());
+    assert_eq!(app.message, waits);
+    assert!(root.is_dir() && !to.exists());
+    // A take read outside the Watches folder doesn't hold it.
+    app.message = None;
+    app.watches_view
+        .take_readings
+        .set_now(Some(base.join("Opened").join("2026-10-20 14.32")));
+    app.library_action(settings_window::LibraryAction::Move);
+    assert!(app.picking(), "{:?}", app.message);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A take's row in the Watches list shows the figures core's
 /// `library::reading` gives for that take, worked out from its sound:
 /// the app's path to them, not only a reading handed to the table.
