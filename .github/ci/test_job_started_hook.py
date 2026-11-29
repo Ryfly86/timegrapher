@@ -12,7 +12,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 HOOK = ROOT / ".github/self-hosted/job-started.sh"
-INSTALL = (ROOT / ".github/self-hosted/tg-runner.sh").read_text(encoding="utf-8")
+INSTALL = (ROOT / ".github/self-hosted/otg-runner.sh").read_text(encoding="utf-8")
 REPO = "peterhudson/timegrapher"
 
 # The hook runs on Linux only (the workstation); /usr/bin/python3 and bash.
@@ -24,14 +24,15 @@ def pr(head_repo):
 
 
 class Hook(unittest.TestCase):
-    def run_hook(self, event_name, event, repo=REPO, ref="refs/heads/main", event_file=True):
+    def run_hook(self, event_name, event, repo=REPO, ref="refs/heads/main", event_file=True,
+                 **extra_env):
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "event.json"
             if event_file:
                 path.write_text(event if isinstance(event, str) else json.dumps(event))
             env = {"PATH": os.environ["PATH"], "GITHUB_REPOSITORY": repo,
                    "GITHUB_EVENT_NAME": event_name, "GITHUB_REF": ref,
-                   "GITHUB_EVENT_PATH": str(path)}
+                   "GITHUB_EVENT_PATH": str(path), **extra_env}
             return subprocess.run(["bash", str(HOOK)], env=env, capture_output=True).returncode
 
     @NEEDS_BASH
@@ -58,9 +59,18 @@ class Hook(unittest.TestCase):
             with self.subTest(what):
                 self.assertNotEqual(self.run_hook(name, event, **extra), 0)
 
+    @NEEDS_BASH
+    def test_the_repository_setting_is_read_under_its_otg_name_then_its_tg_name(self):
+        other = "someone/else"
+        self.assertEqual(self.run_hook("push", {}, repo=other, OTG_RUNNER_REPO=other,
+                                       TG_RUNNER_REPO=REPO), 0)
+        self.assertNotEqual(self.run_hook("push", {}, OTG_RUNNER_REPO=other,
+                                          TG_RUNNER_REPO=REPO), 0)
+        self.assertEqual(self.run_hook("push", {}, repo=other, TG_RUNNER_REPO=other), 0)
+
     def test_install_sets_the_hook_where_the_runner_account_cannot_change_it(self):
         self.assertIn("install -o root -g root -m 755", INSTALL)
-        self.assertIn("\nHOOK=/usr/local/lib/tg-runner/job-started.sh\n", INSTALL)
+        self.assertIn("\nHOOK=/usr/local/lib/$CMD/job-started.sh\n", INSTALL)
         # In the root-owned service drop-in, not the runner's own .env.
         self.assertIn("\nEnvironment=ACTIONS_RUNNER_HOOK_JOB_STARTED=$HOOK\n", INSTALL)
         self.assertNotIn(">> \"$dir/.env\"", INSTALL)
@@ -102,8 +112,8 @@ class Hook(unittest.TestCase):
         registered, rest = loop.split('if [ -f "$dir/.runner" ]; then', 1)
         branch, after = rest.split("\n    fi\n", 1)
         self.assertNotIn("continue", branch)
-        self.assertIn('cat > "/etc/systemd/system/$(unit "$i").d/tg-runner.conf"', after)
-        self.assertIn("`tg-runner pause`, then `sudo bash tg-runner.sh install - COUNT`", INSTALL)
+        self.assertIn('cat > "/etc/systemd/system/$(unit "$i").d/$CMD.conf"', after)
+        self.assertIn("`otg-runner pause`, then `sudo bash otg-runner.sh install - COUNT`", INSTALL)
 
     def test_install_leaves_disk_for_every_runner_building_at_once(self):
         self.assertIn("local floor=$(( base + 40 * n ))", INSTALL)
@@ -115,7 +125,7 @@ class Hook(unittest.TestCase):
         body = INSTALL.split("cmd_install() {", 1)[1].split("\n}\n", 1)[0]
         self.assertLess(body.index('  mkdir -p "$HOME_DIR"\n'), body.index("  local base=100 own home\n"))
         self.assertLess(body.index("  local floor=$(( base + 40 * n ))\n"),
-                        body.index("\nEnvironment=TG_MIN_FREE_GB=$floor\n"))
+                        body.index("\nEnvironment=OTG_MIN_FREE_GB=$floor\n"))
 
     @NEEDS_BASH
     def test_a_floor_base_df_cannot_name_keeps_100_gb(self):
@@ -126,7 +136,42 @@ class Hook(unittest.TestCase):
         got = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
                              check=True).stdout.strip()
         self.assertEqual(got, "100")
-        self.assertIn("\nEnvironment=TG_MIN_FREE_GB=$floor\n", INSTALL)
+        self.assertIn("\nEnvironment=OTG_MIN_FREE_GB=$floor\n", INSTALL)
+
+    @NEEDS_BASH
+    def test_a_machine_installed_before_the_move_keeps_its_tg_names(self):
+        # #2606: new installs use otg names; the live tg runners must keep
+        # working (pause, resume, re-install) until they are moved.
+        start = INSTALL.index("\nif [ ! -e /etc/otg-runner.conf ]")
+        names = INSTALL[start:INSTALL.index("\n# Packages", start)]
+        show = 'echo "$CMD $USER_NAME $HOME_DIR $CONF $HOOK $LABEL"'
+        want = {
+            (): "otg-runner otgrunner /home/otgrunner /etc/otg-runner.conf "
+                "/usr/local/lib/otg-runner/job-started.sh otg-linux",
+            ("tg",): "tg-runner tgrunner /home/tgrunner /etc/tg-runner.conf "
+                     "/usr/local/lib/tg-runner/job-started.sh tg-linux",
+            ("tg", "otg"): "otg-runner otgrunner /home/otgrunner /etc/otg-runner.conf "
+                           "/usr/local/lib/otg-runner/job-started.sh otg-linux",
+            ("otg",): "otg-runner otgrunner /home/otgrunner /etc/otg-runner.conf "
+                      "/usr/local/lib/otg-runner/job-started.sh otg-linux",
+        }
+        for confs, expected in want.items():
+            with self.subTest(confs=confs), tempfile.TemporaryDirectory() as tmp:
+                for p in confs:
+                    (pathlib.Path(tmp) / f"{p}-runner.conf").write_text("COUNT=5\n")
+                script = names.replace("/etc/otg-runner.conf ]", f"{tmp}/otg-runner.conf ]")
+                script = script.replace("/etc/tg-runner.conf ]", f"{tmp}/tg-runner.conf ]")
+                got = subprocess.run(["bash", "-c", script + "\n" + show], capture_output=True,
+                                     text=True, check=True).stdout.strip()
+                self.assertEqual(got, expected)
+
+    def test_the_service_sets_each_setting_under_both_names(self):
+        # Copies of .github/ci from before #2606 read only the TG_ names.
+        for name, value in (("RUNNER_REPO", "$REPO"), ("CACHE", "$HOME_DIR/cache/$i"),
+                            ("MIN_FREE_GB", "$floor")):
+            for prefix in ("OTG_", "TG_"):
+                self.assertIn(f"\nEnvironment={prefix}{name}={value}\n", INSTALL)
+        self.assertIn('install -m 755 "$0" "/usr/local/bin/$CMD"', INSTALL)
 
 
 if __name__ == "__main__":

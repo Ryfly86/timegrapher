@@ -7,13 +7,15 @@
 # change it. It lets a job through only from this repository, and only for
 # a push to main, a run started by hand, or a pull request from one of the
 # repository's own branches.
-# tg-runner.sh install copies it to /usr/local/lib/tg-runner/ and sets
+# otg-runner.sh install copies it to /usr/local/lib/otg-runner/ (tg-runner
+# on a machine installed before #2606) and sets
 # ACTIONS_RUNNER_HOOK_JOB_STARTED in each runner's service (not in the
 # runner's own folder, which its account can write).
 # Offline tests: .github/ci/test_job_started_hook.py.
 set -u
-REPO="${TG_RUNNER_REPO:-peterhudson/timegrapher}"
-refuse() { echo "tg-runner: refusing this job: $*" >&2; exit 1; }
+# OTG_RUNNER_REPO first, then TG_RUNNER_REPO (the name before #2606).
+REPO="${OTG_RUNNER_REPO:-${TG_RUNNER_REPO:-peterhudson/timegrapher}}"
+refuse() { echo "otg-runner: refusing this job: $*" >&2; exit 1; }
 
 [ "${GITHUB_REPOSITORY:-}" = "$REPO" ] || refuse "repository ${GITHUB_REPOSITORY:-unset} is not $REPO"
 [ -n "${GITHUB_EVENT_PATH:-}" ] && [ -r "$GITHUB_EVENT_PATH" ] || refuse "no event file"
@@ -33,4 +35,4 @@ print(repo.get("full_name") or "-", (pr.get("user") or {}).get("login") or "-")
     [ "${author:-}" != "dependabot[bot]" ] || refuse "a Dependabot pull request" ;;
   *) refuse "event ${GITHUB_EVENT_NAME:-unset}" ;;
 esac
-echo "tg-runner: ${GITHUB_EVENT_NAME} on $REPO, allowed"
+echo "otg-runner: ${GITHUB_EVENT_NAME} on $REPO, allowed"

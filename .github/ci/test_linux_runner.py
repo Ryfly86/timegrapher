@@ -1,7 +1,10 @@
 """Offline tests of the workstation runner rule (agents#48): linux_runner.sh
-picks the self-hosted tg-linux runners only for our own code, with the
-switch on and a runner online, and ci.yml sends only the heavy Linux jobs
-there. A fake `gh` stands in for the API; no network."""
+picks the self-hosted otg-linux runners (or tg-linux, their name before
+#2606) only for our own code, with the switch on and a runner online, and
+ci.yml sends only the heavy Linux jobs there. A fake `gh` stands in for the
+API; no network."""
+
+import json
 
 import os
 import pathlib
@@ -14,9 +17,11 @@ import unittest
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SCRIPT = HERE / "linux_runner.sh"
+PREP = HERE / "self_hosted_prep.sh"
 WORKFLOW = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
 HOSTED = '"ubuntu-24.04"'
-SELF = '["self-hosted","tg-linux"]'
+SELF = '["self-hosted","otg-linux"]'
+OLD = '["self-hosted","tg-linux"]'
 PICKS = {"test-linux": "linux_test", "quick": "linux_quick", "regress": "linux_regress"}
 
 
@@ -28,7 +33,7 @@ def jobs():
 
 @unittest.skipIf(os.name == "nt" or not shutil.which("bash"), "needs bash")
 class Script(unittest.TestCase):
-    def run_script(self, gh_output="5", gh_status=0, **env):
+    def run_script(self, gh_output="5 0", gh_status=0, **env):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = pathlib.Path(tmp)
             calls = tmp / "calls"
@@ -59,9 +64,38 @@ class Script(unittest.TestCase):
         }
         for idle, want in cases.items():
             with self.subTest(idle=idle):
-                got, called = self.run_script(gh_output=idle)
+                got, called = self.run_script(gh_output=f"{idle} 0")
                 self.assertEqual(got, want)
                 self.assertIn("repos/peterhudson/timegrapher/actions/runners", called)
+
+    def test_runners_still_named_tg_linux_take_the_jobs_until_moved(self):
+        # The fake gh prints "<idle otg-linux> <idle tg-linux>".
+        cases = {
+            "0 5": self.picks(OLD, OLD, OLD),
+            "0 3": self.picks(HOSTED, OLD, OLD),
+            "2 3": self.picks(HOSTED, OLD, OLD),
+            "3 3": self.picks(HOSTED, SELF, SELF),
+            "1 0": self.picks(HOSTED, HOSTED, SELF),
+            "0 0": self.picks(HOSTED, HOSTED, HOSTED),
+        }
+        for counts, want in cases.items():
+            with self.subTest(counts=counts):
+                got, _ = self.run_script(gh_output=counts)
+                self.assertEqual(got, want)
+
+    @unittest.skipIf(not shutil.which("jq"), "needs jq")
+    def test_the_api_query_counts_idle_runners_of_each_label(self):
+        script = SCRIPT.read_text(encoding="utf-8")
+        query = script.split("--jq '", 1)[1].split("')\"", 1)[0]
+        def runner(label, status="online", busy=False):
+            return {"status": status, "busy": busy,
+                    "labels": [{"name": "self-hosted"}, {"name": label}]}
+        api = {"runners": [runner("otg-linux"), runner("otg-linux", busy=True),
+                           runner("tg-linux"), runner("tg-linux"),
+                           runner("tg-linux", status="offline"), runner("linux-other")]}
+        got = subprocess.run(["jq", "-r", query], input=json.dumps(api), text=True,
+                             capture_output=True, check=True).stdout.strip()
+        self.assertEqual(got, "1 2")
 
     def test_busy_runners_do_not_count(self):
         script = SCRIPT.read_text(encoding="utf-8")
@@ -74,10 +108,49 @@ class Script(unittest.TestCase):
 
     def test_the_switch_off_no_token_or_no_api_mean_github(self):
         for env in ({"SWITCH": "off"}, {"GH_TOKEN": ""},
-                    {"gh_status": 1, "gh_output": ""}, {"gh_output": "garbage"}):
+                    {"gh_status": 1, "gh_output": ""}, {"gh_output": "garbage"},
+                    {"gh_output": "5"}, {"gh_output": "5 x"}, {"gh_output": "5 5 5"}):
             with self.subTest(env=env):
                 got, _ = self.run_script(**env)
                 self.assertEqual(got, self.picks(HOSTED, HOSTED, HOSTED))
+
+
+@unittest.skipIf(os.name == "nt" or not shutil.which("bash"), "needs bash")
+class Prep(unittest.TestCase):
+    def run_prep(self, **env):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            (tmp / "work").mkdir()
+            out = tmp / "env"
+            full = {"PATH": os.environ["PATH"], "HOME": str(tmp / "home"),
+                    "RUNNER_NAME": "r1", "GITHUB_ENV": str(out), "OTG_MIN_FREE_GB": "0"}
+            full.update({k: v.format(tmp=tmp) for k, v in env.items()})
+            subprocess.run(["bash", str(PREP)], env=full, cwd=tmp / "work", check=True,
+                           capture_output=True)
+            target = os.readlink(tmp / "work" / "target")
+            return (out.read_text().strip().replace(str(tmp), "{tmp}"),
+                    target.replace(str(tmp), "{tmp}"))
+
+    def test_the_cache_setting_is_read_under_its_otg_name_then_its_tg_name(self):
+        cases = [
+            ({"OTG_CACHE": "{tmp}/new", "TG_CACHE": "{tmp}/old"}, "{tmp}/new"),
+            ({"TG_CACHE": "{tmp}/old"}, "{tmp}/old"),
+            ({}, "{tmp}/home/otg-cache/r1"),
+        ]
+        for env, cache in cases:
+            with self.subTest(env=env):
+                written, target = self.run_prep(**env)
+                self.assertEqual(target, f"{cache}/target")
+                self.assertEqual(written, f"OTG_CACHE={cache}")
+
+    def test_the_settings_fall_back_to_their_tg_names(self):
+        script = PREP.read_text(encoding="utf-8")
+        self.assertIn('max="${OTG_TARGET_MAX_GB:-${TG_TARGET_MAX_GB:-60}}"', script)
+        self.assertIn('floor="${OTG_MIN_FREE_GB:-${TG_MIN_FREE_GB:-100}}"', script)
+
+    def test_the_workflow_reads_the_cache_under_the_name_prep_writes(self):
+        self.assertEqual(WORKFLOW.count('"$OTG_CACHE/corpus-audio"'), 2)
+        self.assertNotIn("TG_CACHE", WORKFLOW.replace("OTG_CACHE", ""))
 
 
 class Workflow(unittest.TestCase):

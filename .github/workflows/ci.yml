@@ -583,7 +583,7 @@ jobs:
           restore-keys: corpus-audio-
       - name: Corpus audio kept on the workstation
         if: steps.changes.outputs.full != 'false' && runner.environment == 'self-hosted'
-        run: python3 .github/ci/self_hosted_audio.py restore "$TG_CACHE/corpus-audio" corpus/takes
+        run: python3 .github/ci/self_hosted_audio.py restore "$OTG_CACHE/corpus-audio" corpus/takes
       # A cache from an older corpus.json can hold files the corpus has
       # since renamed; a take read as a whole folder would read them too.
       - name: Drop cached audio the corpus no longer lists
@@ -709,7 +709,7 @@ jobs:
       # after a passing job, so a cut-off fetch is never kept.
       - name: Keep the corpus audio on the workstation
         if: success() && steps.changes.outputs.full != 'false' && runner.environment == 'self-hosted'
-        run: python3 .github/ci/self_hosted_audio.py keep "$TG_CACHE/corpus-audio" corpus/takes
+        run: python3 .github/ci/self_hosted_audio.py keep "$OTG_CACHE/corpus-audio" corpus/takes
       - name: Summary
         if: always()
         run: |
