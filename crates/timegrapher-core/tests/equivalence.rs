@@ -2250,7 +2250,7 @@ fn usb_hub_settings() -> AnalysisConfig {
 /// Runs where `TIMEGRAPHER_CORPUS` is set.
 #[test]
 fn usb_lines_through_a_hub_are_kept_and_not_applied() {
-    use timegrapher_core::{analyze_doc, clock, take, usbclock};
+    use timegrapher_core::{analyze_doc, clock, usbclock};
     let Some(path) = corpus_takes(&[USB_HUB_TAKE]).pop() else {
         return;
     };
@@ -2282,7 +2282,24 @@ fn usb_lines_through_a_hub_are_kept_and_not_applied() {
     // Saved and opened: the lines read the same, and set no clock.
     let files = [path.clone()];
     assert_eq!(clock::usb_lines(&files).unwrap(), Some(usb));
-    assert_eq!(take::usb(&files).unwrap(), None);
+    let read = set_by(&files, 95.0);
+    assert!(read.fit.is_none() && read.ppm.is_none());
+    assert_eq!(read.usb_not_used, Some(usb));
+}
+
+/// The clock a take of the sound `files`, `duration_s` long with no clock
+/// log or correction, is read on ([`take::read_clock`]).
+fn set_by(files: &[std::path::PathBuf], duration_s: f64) -> timegrapher_core::take::ReadClock {
+    use timegrapher_core::take;
+    let info = timegrapher_core::audio::info(&files[0]).unwrap();
+    take::read_clock(
+        (None, None),
+        (info.sample_rate, info.bytes_per_frame),
+        duration_s,
+        || take::usb(files),
+        || Ok(None),
+    )
+    .unwrap()
 }
 
 /// Norm's acceptance 4 on #2283: on #2291's take, each live read of the
@@ -2323,7 +2340,9 @@ fn a_live_read_withholds_the_lines_a_saved_take_withholds() {
         excerpt::write_flac(&saved, &part).unwrap();
         let files = [saved];
         assert_eq!(clock::usb_lines(&files).unwrap(), Some(live), "{t} s");
-        assert_eq!(take::usb(&files).unwrap(), None, "{t} s");
+        let read = set_by(&files, t);
+        assert!(read.fit.is_none(), "{t} s");
+        assert_eq!(read.usb_not_used, Some(live), "{t} s");
         assert_eq!(
             heard.read_note(None),
             live.not_used_text(),

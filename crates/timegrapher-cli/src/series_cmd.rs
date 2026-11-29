@@ -600,7 +600,7 @@ mod tests {
         log: Option<&Path>,
         info: &audio::AudioInfo,
         total_s: f64,
-        usb: impl FnOnce() -> Result<Option<(f64, String)>, String>,
+        usb: impl FnOnce() -> Result<Option<timegrapher_core::usbclock::UsbClock>, String>,
         correction: impl FnOnce() -> Result<Option<(f64, String)>, String>,
     ) -> Result<Option<AppliedClock>, String> {
         let text = log.map(fs::read_to_string).transpose().unwrap();
@@ -942,10 +942,11 @@ mod tests {
             &info(),
             600.0,
             || {
-                Ok(Some((
-                    19.5,
-                    "from 12 USB lines in the recording, 0.1 ppm apart".into(),
-                )))
+                Ok(Some(timegrapher_core::usbclock::UsbClock {
+                    ppm: 19.5,
+                    lines: 12,
+                    spread_ppm: 0.1,
+                }))
             },
             || panic!("fallback"),
         )
