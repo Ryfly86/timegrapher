@@ -40,8 +40,8 @@ the Tock.
 
 Exit codes: **0** success, **1** error (message on stderr), **2** a
 usage error: an unknown flag, a missing argument, or a value its flag
-can't parse, before anything is read (a few range checks, such as
-`doctor --seconds 0`, exit **1**), **3**
+can't parse, before anything is read (a few range checks still
+exit **1**), **3**
 `regress` found the engine moved away from tg.
 
 Input files: WAV or FLAC, any sample rate (44.1 or 48 kHz recommended),
@@ -213,7 +213,8 @@ server's `record_position` always takes a folder.
 Reserve Test: it records in the one position until the watch stops (the
 last beat heard before 10 minutes with none) or 80 hours pass, and
 writes the run, hour by hour, to the session folder's
-`power-reserve.json` (`ending`: `stopped`, `by_hand`, `limit`, or
+`power-reserve.json` (the take's own folder when the session file
+doesn't list the take; `ending`: `stopped`, `by_hand`, `limit`, or
 `stop_not_confirmed` when the live check found a stop that the saved
 sound doesn't show (a beat heard less than 10 minutes before the end); the app's tests can also end `recording_failed` or `input_failed`
 (an unplugged or silent sound input); each of the last three a run at

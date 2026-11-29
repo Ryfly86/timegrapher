@@ -727,6 +727,9 @@ pub(crate) struct Seen<'a> {
     pub sided: &'a [f64],
     /// [`BeatLog::lock_template_kept`] so far.
     pub lock_template_kept: bool,
+    /// [`BeatLog::rate_guessed`] so far: on Auto, no window has locked on
+    /// at `bph` yet. It turns false once one does.
+    pub rate_guessed: bool,
 }
 
 /// [`analyze_fed`], with `seen` shown each chunk once it is analysed, in
@@ -923,6 +926,7 @@ fn in_order(
                 jumps: &st.jumps,
                 sided: st.sides.sided(),
                 lock_template_kept: st.lock_template_kept,
+                rate_guessed: st.rate_guessed(),
             });
             // The last chunk's end is reported once, by the caller.
             if c.core_b.is_finite() {
@@ -1066,8 +1070,14 @@ impl State {
         }
     }
 
+    /// [`BeatLog::rate_guessed`] as far as the chunks analysed reach.
+    fn rate_guessed(&self) -> bool {
+        self.cfg.analysis.bph.is_none() && !self.locks.heard(self.bph)
+    }
+
     /// The log of a recording of `total` samples, every chunk analysed.
     fn finish(self, sample_rate: u32, total: usize) -> BeatLog {
+        let rate_guessed = self.rate_guessed();
         BeatLog {
             sample_rate,
             duration_s: total as f64 / self.fs,
@@ -1093,7 +1103,7 @@ impl State {
             sided: self.sides.sided().to_vec(),
             snippets: self.snippets.into_items(),
             lock_template_kept: self.lock_template_kept,
-            rate_guessed: self.cfg.analysis.bph.is_none() && !self.locks.heard(self.bph),
+            rate_guessed,
         }
     }
 }
@@ -1797,6 +1807,45 @@ mod tests {
                 .count();
             eprintln!("S {r}: {near} of {}", q.len());
             assert!(near * 100 >= q.len() * 99, "{r}: {near} of {}", q.len());
+        }
+    }
+
+    /// Each chunk shows whether the rate is only guessed so far, as the
+    /// finished log says it (#2583): on Auto, hiss is still a guess at its
+    /// last chunk, and a watch is heard by then. The take's parts keep it
+    /// from there ([`crate::checkpoint`]).
+    #[test]
+    fn each_chunk_shows_whether_the_rate_is_guessed() {
+        let watch = generate(
+            &SynthConfig {
+                duration_s: 15.0,
+                ..Default::default()
+            },
+            |_| 280.0,
+            |_| 0.0,
+        );
+        for (what, x, guessed) in [
+            ("hiss", crate::live::guessed_rate_tests::hiss(15.0), true),
+            ("a watch", watch.samples, false),
+        ] {
+            let fed = |push: &mut dyn FnMut(&[f32]) -> bool| {
+                x.chunks(1 << 16).all(push);
+                Ok(())
+            };
+            let mut last = None;
+            let cfg = StreamConfig::default();
+            let log = analyze_fed_seen(
+                48_000,
+                &cfg,
+                1,
+                fed,
+                |_| {},
+                |s| last = Some(s.rate_guessed),
+                false,
+            )
+            .unwrap();
+            assert_eq!(log.rate_guessed, guessed, "{what}");
+            assert_eq!(last, Some(guessed), "{what}: the last chunk");
         }
     }
 }

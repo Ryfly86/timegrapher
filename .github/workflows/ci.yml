@@ -71,6 +71,9 @@ jobs:
       linux_regress: ${{ steps.runner.outputs.regress }}
       linux_regress_heavy: ${{ steps.runner.outputs.heavy }}
       linux_quick: ${{ steps.runner.outputs.quick }}
+      # Whether the code is ours (TRUSTED below), for the test halves'
+      # summary-runner step.
+      trusted: ${{ steps.runner.outputs.trusted }}
     steps:
       # Only the scripts: release.yml's mode job runs pr_mode.sh too.
       - uses: actions/checkout@v7
@@ -106,7 +109,9 @@ jobs:
           SWITCH: ${{ vars.SELF_HOSTED_LINUX }}
           REGRESS: ${{ vars.SELF_HOSTED_REGRESS }}
           REPO: ${{ github.repository }}
-        run: bash .github/ci/linux_runner.sh
+        run: |
+          bash .github/ci/linux_runner.sh
+          echo "trusted=$TRUSTED" >> "$GITHUB_OUTPUT"
 
   test:
     name: test (${{ matrix.os }}${{ matrix.part && format(' {0}', matrix.part) || '' }})
@@ -277,6 +282,28 @@ jobs:
       - name: Licences and bans
         if: runner.os == 'Linux' && matrix.part != '2/2' && steps.changes.outputs.full != 'false'
         run: cargo deny --all-features check licenses bans
+      # Where this half's summary check (test-linux-result,
+      # test-macos-result) runs, read live as the half ends: the
+      # workstation if one of its runners is idle now, else ubuntu-24.04
+      # (linux_runner.sh's quick rule: idle >= 1, our own code, switch not
+      # off). The summary only reads its halves' results, in seconds, but
+      # on GitHub's runners it queued behind the account's ~20-job cap for
+      # 20 to 30 minutes after both halves were green (#2636, 29 Nov).
+      # Read here, not in mode, so the answer is minutes old, not half an
+      # hour. Both halves write it and the one that ends last wins, which
+      # is the summary's moment. Windows has no summary: skipped there.
+      # A failed half still writes it (its summary must run, and fail).
+      - name: Summary runner
+        id: summary
+        if: ${{ !cancelled() && github.job != 'test' }}
+        # A question about runners never fails a half's tests.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ needs.mode.outputs.trusted == 'true' && secrets.RUNNER_STATUS_TOKEN || '' }}
+          TRUSTED: ${{ needs.mode.outputs.trusted }}
+          SWITCH: ${{ vars.SELF_HOSTED_LINUX }}
+          REPO: ${{ github.repository }}
+        run: bash .github/ci/linux_runner.sh
 
   # Linux's tests as two halves on two runners, like Windows's, as
   # `test (ubuntu-24.04 1/2)` and `2/2`. The whole set had grown to about
@@ -299,6 +326,9 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 45
+    # Where test-linux-result runs (the Summary runner step).
+    outputs:
+      summary_runner: ${{ steps.summary.outputs.quick }}
     env: *test-env
     steps: *test-steps
 
@@ -325,7 +355,11 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-24.04]
-    runs-on: ubuntu-24.04
+    # The workstation when its halves found a runner idle there as they
+    # ended, else ubuntu-24.04 (the Summary runner step). No output (a half
+    # timed out before that step, or an old run) means ubuntu-24.04. Its
+    # one step needs no checkout. The check's name is the same on either.
+    runs-on: ${{ fromJSON(needs.test-linux.outputs.summary_runner || '"ubuntu-24.04"') }}
     timeout-minutes: 5
     steps:
       - name: Both halves passed
@@ -352,6 +386,9 @@ jobs:
     if: *full-suite
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    # Where test-macos-result runs (the Summary runner step).
+    outputs:
+      summary_runner: ${{ steps.summary.outputs.quick }}
     env: *test-env
     steps: *test-steps
 
@@ -365,7 +402,11 @@ jobs:
     strategy:
       matrix:
         os: [macos-latest]
-    runs-on: ubuntu-24.04
+    # The workstation when its halves found a runner idle there as they
+    # ended, else ubuntu-24.04 (the Summary runner step). No output (a half
+    # timed out before that step, or an old run) means ubuntu-24.04. Its
+    # one step needs no checkout. The check's name is the same on either.
+    runs-on: ${{ fromJSON(needs.test-macos.outputs.summary_runner || '"ubuntu-24.04"') }}
     timeout-minutes: 5
     steps:
       - name: Both halves passed
