@@ -132,6 +132,17 @@ pub fn lost_text(gap_s: f64) -> String {
 pub const GLITCH_TEXT: &str = "The computer fell behind reading this input for a moment, and \
      some sound may be lost. That moment is left out as a break, and listening carries on.";
 
+/// A live block's offset, seconds: its arrival `at` (on the host clock,
+/// as Unix seconds) less `end_s`, the audio seconds up to its end. The one
+/// definition for the gap rule ([`GapWatch`]) and a glitch's measured gap
+/// ([`crate::recorder::GLITCH_SPAN_S`]).
+pub fn offset_s(at: SystemTime, end_s: f64) -> f64 {
+    let arrived = at
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64());
+    arrived - end_s
+}
+
 /// Audio seconds after a rise in a live input's offset that are held back
 /// before judging it, or the rise itself when it is shorter: longer than
 /// an input's own buffer, so when the input was only late, its backlog has
@@ -218,11 +229,9 @@ impl GapWatch {
         self.glitched = false;
         self.frames += b.samples.len() as u64;
         let end_s = self.frames as f64 / self.rate;
-        let at =
-            b.at.duration_since(SystemTime::UNIX_EPOCH)
-                .map_or(0.0, |d| d.as_secs_f64());
+        let off = offset_s(b.at, end_s);
         let mut out = Vec::new();
-        self.take(b, at - end_s, end_s, &mut out);
+        self.take(b, off, end_s, &mut out);
         out
     }
 
