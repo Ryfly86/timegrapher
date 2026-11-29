@@ -5,6 +5,14 @@
 
 use std::f64::consts::PI;
 
+/// A filter's output below this is set to zero: it is 10^155 times under
+/// the least f32 (about 1.4e-45), and f64 subnormals start at 2.2e-308.
+const RING_FLOOR: f64 = 1e-200;
+
+/// How often, in samples, a filter's state is held to `RING_FLOOR`: a
+/// ring takes far longer than this to fall from it to a subnormal.
+const RING_CHECK: usize = 256;
+
 #[derive(Debug, Clone, Copy)]
 pub struct Biquad {
     b0: f64,
@@ -43,15 +51,27 @@ impl Biquad {
     }
 
     fn run<'a>(&self, x: impl Iterator<Item = &'a mut f32>) {
-        let (mut x1, mut x2, mut y1, mut y2) = (0.0f64, 0.0, 0.0, 0.0);
-        for v in x {
-            let x0 = *v as f64;
-            let y0 = self.b0 * x0 + self.b1 * x1 + self.b2 * x2 - self.a1 * y1 - self.a2 * y2;
-            x2 = x1;
-            x1 = x0;
-            y2 = y1;
-            y1 = y0;
-            *v = y0 as f32;
+        let (mut x1, mut x2, mut y1, mut y2) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+        let mut x = x.peekable();
+        while x.peek().is_some() {
+            // On digital silence the tail rings down into f64 subnormals and
+            // can ring there for ever, each sample many times slower (#2594
+            // lane 46). Below `RING_FLOOR` it can only ever be a zero as f32,
+            // and is far under half an ulp of any sum a sample makes, so it
+            // is set to zero: the same samples, only a zero's sign moves.
+            // Looked at once in `RING_CHECK` samples, off the sum's path.
+            if y1.abs() < RING_FLOOR && y2.abs() < RING_FLOOR {
+                (y1, y2) = (0.0, 0.0);
+            }
+            for v in x.by_ref().take(RING_CHECK) {
+                let x0 = *v as f64;
+                let y0 = self.b0 * x0 + self.b1 * x1 + self.b2 * x2 - self.a1 * y1 - self.a2 * y2;
+                x2 = x1;
+                x1 = x0;
+                y2 = y1;
+                y1 = y0;
+                *v = y0 as f32;
+            }
         }
     }
 
@@ -136,5 +156,57 @@ mod tests {
         assert!(gain(50.0) < 1e-3, "{}", gain(50.0));
         assert!((gain(5000.0) - 1.0).abs() < 1e-3, "{}", gain(5000.0));
         assert!((gain(25.0) - 1.0).abs() < 0.01, "{}", gain(25.0));
+    }
+
+    /// The filter as it ran before the ring floor: every sample summed in
+    /// full, subnormals and all.
+    fn run_in_full(f: &Biquad, x: &mut [f32]) {
+        for pass in 0..2 {
+            let (mut x1, mut x2, mut y1, mut y2) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+            let mut step = |v: &mut f32| {
+                let x0 = *v as f64;
+                let y0 = f.b0 * x0 + f.b1 * x1 + f.b2 * x2 - f.a1 * y1 - f.a2 * y2;
+                (x2, x1, y2, y1) = (x1, x0, y1, y0);
+                *v = y0 as f32;
+            };
+            if pass == 0 {
+                x.iter_mut().for_each(&mut step);
+            } else {
+                x.iter_mut().rev().for_each(&mut step);
+            }
+        }
+    }
+
+    /// Ticks, then 20 s of digital silence, then ticks again: the filters
+    /// give every sample they gave summed in full, but for the sign of a
+    /// zero, and the silence comes out as true zeros, not a ring of
+    /// subnormals that made a long digital silence ten times slower
+    /// (#2594 lane 46).
+    #[test]
+    fn digital_silence_reads_as_summed_in_full_without_a_subnormal_ring() {
+        let tick = sine(3000.0, 4800);
+        let mut x = Vec::new();
+        x.extend(tick.iter().map(|v| v * 0.3));
+        x.extend(std::iter::repeat_n(0.0f32, 20 * 48_000));
+        x.extend(tick.iter().map(|v| v * 0.001));
+        let quiet = 4800 + 48_000..4800 + 19 * 48_000;
+        // The narrow notch rings for some 50 s before it falls that low.
+        for (f, still) in [
+            (Biquad::highpass(FS, 1500.0, BUTTERWORTH4_Q[0]), true),
+            (Biquad::highpass(FS, 1500.0, BUTTERWORTH4_Q[1]), true),
+            (Biquad::notch(FS, 50.0, 30.0), false),
+        ] {
+            let mut full = x.clone();
+            run_in_full(&f, &mut full);
+            let mut y = x.clone();
+            f.filtfilt(&mut y);
+            for (i, (a, b)) in y.iter().zip(&full).enumerate() {
+                assert_eq!(a.abs().to_bits(), b.abs().to_bits(), "{f:?} sample {i}");
+            }
+            // The full sum rings below f32 there; the floored one is still.
+            if still {
+                assert!(y[quiet.clone()].iter().all(|v| v.to_bits() == 0), "{f:?}");
+            }
+        }
     }
 }
