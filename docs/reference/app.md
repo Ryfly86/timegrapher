@@ -1873,7 +1873,8 @@ the signal, "signal 12.4×" ("signal —" before there is one; it stays
 through a settle, as it is the sound's own, #2007; rounded down to 0.1×,
 as `doctor` shows it, #2358), how far the typical
 beat's peak stands above the typical level between beats (noise alone
-reads about 2×, and below 4× no beats are logged). It measures
+reads under 4×, and listening counts beats only from sound at 4× or
+more, unless they clip, #2545). It measures
 loudness, not the shape of the tick, so hum, knocks or a holder that
 smears the sound aren't caught by it. Then how much sound the session
 holds and whether it is saved, and the latest message. It repeats
