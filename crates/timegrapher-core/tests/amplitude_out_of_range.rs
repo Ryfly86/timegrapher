@@ -11,7 +11,7 @@ use timegrapher_core::amplitude::{AmplitudeWindow, MAX_AMPLITUDE_DEG};
 use timegrapher_core::analysis::analyze;
 use timegrapher_core::escapement::Escapement;
 use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
-use timegrapher_core::measure::{self, Caveat};
+use timegrapher_core::measure::{self, Caveat, OutOfRange};
 use timegrapher_core::session;
 use timegrapher_core::stream::{analyze_samples, BeatLog, StreamConfig};
 use timegrapher_core::synth::{generate, SynthConfig};
@@ -64,10 +64,11 @@ fn every_reader_says_why_an_out_of_range_amplitude_is_missing() {
             assert_eq!(m.amplitude_deg.is_none(), missing, "session {at}");
             let said = out_of_range(&m.caveats);
             assert_eq!(said.len(), usize::from(missing), "session {at}: {said:?}");
-            if let [Caveat::AmplitudeOutOfRange { sides, windows }] = said[..] {
+            if let [Caveat::AmplitudeOutOfRange(c)] = said[..] {
                 // Both sides in every window, so twice as many sides.
-                assert!(windows > 10, "{windows}");
-                assert_eq!(sides, 2 * windows, "session {at}");
+                assert!(c.windows > 10, "{c:?}");
+                assert_eq!(c.sides, 2 * c.windows, "session {at}");
+                assert_eq!(c.two_sided, 0, "session {at}");
             }
 
             let (_, audio) = audio();
@@ -98,13 +99,16 @@ fn every_reader_says_why_an_out_of_range_amplitude_is_missing() {
 /// angle used, named in core once for the app, the CLI and MCP.
 #[test]
 fn the_caveat_names_the_range_and_the_lift() {
-    let c = Caveat::AmplitudeOutOfRange {
+    let c = Caveat::AmplitudeOutOfRange(OutOfRange {
         sides: 2,
         windows: 1,
-    };
+        two_sided: 0,
+        windows_in_span: 1,
+    });
     assert_eq!(
         serde_json::to_value(c).unwrap(),
-        serde_json::json!({"code": "amplitude_out_of_range", "sides": 2, "windows": 1})
+        serde_json::json!({"code": "amplitude_out_of_range", "sides": 2, "windows": 1,
+            "two_sided": 0, "windows_in_span": 1})
     );
     assert_eq!(
         c.short(52.0, 0).as_deref(),
@@ -114,25 +118,45 @@ fn the_caveat_names_the_range_and_the_lift() {
         c.long(Some(52.0)).as_deref(),
         Some(
             "No amplitude: at a lift angle of 52°, 2 sides in 1 window read outside 100° to \
-             380°, the range an amplitude is read in, and no window read both sides inside \
-             it. Every amplitude is worked out from the lift angle."
+             380°, and no window read both sides inside it. Every amplitude is worked out \
+             from the lift angle."
         )
     );
     assert!(c
         .long(None)
         .unwrap()
         .starts_with("No amplitude: at the lift angle used, 2 sides"));
+    // A few windows read both sides, under the floor (Norm 60, Hugh 67 on
+    // #2625).
+    let few = Caveat::AmplitudeOutOfRange(OutOfRange {
+        sides: 406,
+        windows: 300,
+        two_sided: 15,
+        windows_in_span: 319,
+    });
+    assert_eq!(
+        few.long(Some(48.0)).as_deref(),
+        Some(
+            "No amplitude: at a lift angle of 48°, 406 sides in 300 windows read outside \
+             100° to 380°, and only 15 of 319 windows read both sides inside it, under the \
+             10% an amplitude needs. Every amplitude is worked out from the lift angle."
+        )
+    );
+    assert_eq!(
+        measure::Wait::OutOfRange.text(),
+        "Amplitude needs both sides read inside 100° to 380° in enough windows: too few \
+         were at the lift angle used."
+    );
     assert_eq!(c.reading_scope(), Some(measure::Scope::Amplitude));
     assert_eq!(MAX_AMPLITUDE_DEG, 380.0, "the words name the gate");
 }
 
-/// The rule: only where no window gives an amplitude, and only with a
-/// side read out of range. One window reading both sides keeps the
-/// amplitude, so nothing is said; a window with one side out and one in
-/// counts its one side (#2578: one take showed a Tick and a Tock, each
-/// from other windows, and no headline).
+/// The rule: only where the reading gives no amplitude, and only with a
+/// side read out of range; a window with one side out and one in counts
+/// its one side (#2578: one take showed a Tick and a Tock, each from other
+/// windows, and no headline).
 #[test]
-fn the_rule_counts_out_of_range_sides_only_where_no_window_reads_both() {
+fn the_rule_counts_out_of_range_sides_where_no_amplitude_is_given() {
     let window = |even: Option<f64>, odd: Option<f64>| {
         let mut w = AmplitudeWindow {
             start_s: 0.0,
@@ -155,14 +179,78 @@ fn the_rule_counts_out_of_range_sides_only_where_no_window_reads_both() {
     let tick_only = window(Some(344.0), None);
     let tock_only = window(None, Some(369.0));
     let neither = window(None, None);
-    assert_eq!(
-        measure::out_of_range(&[&tick_only, &tock_only, &neither]),
-        Some(Caveat::AmplitudeOutOfRange {
-            sides: 4,
-            windows: 3
-        })
-    );
     let both = window(Some(300.0), Some(310.0));
-    assert_eq!(measure::out_of_range(&[&both, &neither]), None);
-    assert_eq!(measure::out_of_range(&[]), None);
+    // No edges found at all: nothing culled and no mean, so not counted
+    // (Vernon 123 on #2625).
+    let mut bare = window(None, None);
+    bare.set_culled([None, None]);
+    let all = [&tick_only, &tock_only, &neither, &both, &bare];
+    assert_eq!(
+        measure::out_of_range(&all, false, 5),
+        Some(Caveat::AmplitudeOutOfRange(OutOfRange {
+            sides: 4,
+            windows: 3,
+            two_sided: 1,
+            windows_in_span: 5
+        }))
+    );
+    assert_eq!(measure::out_of_range(&[&both, &neither], true, 2), None);
+    assert_eq!(measure::out_of_range(&[&bare], false, 1), None);
+    assert_eq!(measure::out_of_range(&[], false, 0), None);
+    // The assessment says it only where a watch is heard: with no regular
+    // beat, no readings are given and no reason for one (Vernon 123).
+    let refs = [&neither, &bare];
+    let heard = |watch_heard| measure::Context {
+        watch_heard,
+        ..Default::default()
+    };
+    let says = |watch_heard| {
+        let a = measure::assess(&[], &refs, &heard(watch_heard));
+        a.caveats
+            .iter()
+            .any(|c| matches!(c, Caveat::AmplitudeOutOfRange(_)))
+    };
+    assert!(says(true));
+    assert!(!says(false));
+}
+
+/// At the window-share floor (Norm 60 on #2625): a saved take's reading
+/// whose two-sided windows sit under the floor gives no amplitude and
+/// says why, counting them; from the first count that gives an
+/// amplitude, nothing is said. The take read at 52°, with its first `k`
+/// windows read on both sides at 300°.
+#[test]
+fn a_few_two_sided_windows_under_the_floor_still_say_why() {
+    let log = log_at(52.0, Escapement::SwissLever);
+    let n = log.amplitude_windows.len();
+    let mut floor = None;
+    for k in 0..=n / 4 {
+        let mut log = log.clone();
+        for w in log.amplitude_windows.iter_mut().take(k) {
+            (w.even_deg, w.odd_deg) = (Some(300.0), Some(300.0));
+            w.set_culled([None, None]);
+        }
+        let m = session::measure(&log, None, 0.0, log.duration_s);
+        let said = out_of_range(&m.caveats);
+        match m.amplitude_deg {
+            None => match said[..] {
+                [Caveat::AmplitudeOutOfRange(c)] => {
+                    // Counted against the floor's own denominator.
+                    let cov = m.coverage.amplitude;
+                    assert_eq!(c.two_sided, k, "{c:?}");
+                    assert_eq!(c.windows_in_span, cov.windows_in_span, "{c:?}");
+                    assert!(cov.windows_in_span > 0, "{cov:?}");
+                }
+                _ => panic!("{k} two-sided windows of {n}: no amplitude, but {said:?}"),
+            },
+            Some(_) => {
+                assert!(said.is_empty(), "{k}: {said:?}");
+                floor.get_or_insert(k);
+            }
+        }
+    }
+    // The floor is one window or more past none, so a reading under it
+    // with some two-sided windows was tried.
+    let floor = floor.expect("an amplitude from some count");
+    assert!(floor >= 2, "{floor} of {n}");
 }

@@ -1157,10 +1157,13 @@ impl TimegrapherApp {
             let big = big_stretch(self.bench.take.average_s, true);
             behind += &whole_text(&c.whole_breaks, text, spread, (w.span, &big));
         }
-        behind += &format!(
-            " Worked out with a lift angle of {}°, on the Calibre card.",
-            fields::plain(lift_now)
-        );
+        // Out of Range's own sentence names the lift (Walter 86, Hugh 67).
+        if out.is_none() {
+            behind += &format!(
+                " Worked out with a lift angle of {}°, on the Calibre card.",
+                fields::plain(lift_now)
+            );
+        }
         if let Some(t) = r
             .filter(|_| c.heard)
             .and_then(|r| amplitude_pm_words(r, self.bench.take.average_s))

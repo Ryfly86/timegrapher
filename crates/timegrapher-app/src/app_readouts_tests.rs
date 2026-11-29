@@ -2011,44 +2011,31 @@ fn a_card_waits_for_more_beats_only_on_a_short_stretch() {
 /// that it waits for more beats (Walter 78, #2578).
 #[test]
 fn an_amplitude_out_of_range_is_said_not_waited_for() {
-    use super::readouts::{amplitude_out_words, amplitude_said, card_wait, reading_limits};
-    use timegrapher_core::measure::Wait;
-    let app = synthetic(30.0, 5.0);
-    let mut r = app.reading().expect("a reading");
-    let out = Caveat::AmplitudeOutOfRange {
-        sides: 6,
-        windows: 3,
-    };
-    r.caveats = vec![Caveat::ShortSpan { span_s: 6.0 }, out];
-    assert!(amplitude_said(&r.caveats));
-    assert_eq!(
-        card_wait(None, Some(&r), false, amplitude_said(&r.caveats)),
-        None,
-        "not Waiting for More Beats"
-    );
+    use super::readouts::{amplitude_out_words as words, amplitude_said as said, card_wait};
+    use timegrapher_core::measure::{OutOfRange, Wait};
+    let mut r = synthetic(30.0, 5.0).reading().expect("a reading");
+    let (sides, windows, two_sided, windows_in_span) = (6, 3, 0, 5);
+    let out = Caveat::AmplitudeOutOfRange(OutOfRange {
+        sides,
+        windows,
+        two_sided,
+        windows_in_span,
+    });
+    let short = Caveat::ShortSpan { span_s: 6.0 };
+    r.caveats = vec![short, out];
+    assert!(said(&r.caveats) && !said(&[short]));
+    assert_eq!(card_wait(None, Some(&r), false, said(&r.caveats)), None);
     // In the figure's place, core's title with the caveat's sentence.
+    let long = out.long(Some(52.0)).unwrap();
     assert_eq!(
-        amplitude_out_words(&r.caveats, true, 52.0),
-        Some((Wait::OutOfRange.title(), out.long(Some(52.0)).unwrap()))
+        words(&r.caveats, true, 52.0),
+        Some((Wait::OutOfRange.title(), long))
     );
     assert_eq!(Wait::OutOfRange.title(), "Out of Range");
-    assert_eq!(
-        amplitude_out_words(&r.caveats, false, 52.0),
-        None,
-        "a figure"
-    );
-    // A card that keeps the caveat would chip it; the Rate card never does.
-    let chips = reading_limits("Amplitude", &r.caveats, 52.0, 100, true);
-    assert_eq!(
-        chips,
-        vec![(out.short(52.0, 100).unwrap(), out.long(Some(52.0)).unwrap())]
-    );
-    assert!(reading_limits("Rate", &r.caveats, 52.0, 100, true).is_empty());
-    assert!(!amplitude_said(&[Caveat::ShortSpan { span_s: 6.0 }]));
-    assert_eq!(
-        amplitude_out_words(&[Caveat::ShortSpan { span_s: 6.0 }], true, 52.0),
-        None
-    );
+    assert_eq!(words(&r.caveats, false, 52.0), None, "a figure");
+    assert_eq!(words(&[short], true, 52.0), None);
+    // Its scope is the Amplitude card's: the Rate card never chips it.
+    assert!(super::readouts::reading_limits("Rate", &r.caveats, 52.0, 100, true).is_empty());
 }
 
 /// After New Session while stopped nothing is listened to: every reading

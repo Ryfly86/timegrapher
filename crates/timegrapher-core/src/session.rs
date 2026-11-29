@@ -1376,6 +1376,12 @@ pub fn measure_reading(
     if let Some(caveat) = log.escapement.amplitude_caveat(m.amplitude_deg.is_some()) {
         crate::measure::add(&mut m.caveats, caveat);
     }
+    // Why its amplitude is withheld, where the sides read out of range:
+    // by its own figure, after the window-share floor (Norm 60 on #2625).
+    let in_span = m.coverage.amplitude.windows_in_span;
+    let out = crate::measure::out_of_range(&amp, m.amplitude_deg.is_some(), in_span);
+    let out = out.filter(|_| m.watch_heard && !awaiting);
+    crate::measure::say_out_of_range(&mut m.caveats, out);
     m
 }
 
