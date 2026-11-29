@@ -462,6 +462,15 @@ The file holds one `timegrapher.live/1` document:
 The file stays bounded: at most 300 trend points, and 30 s of beats
 (300 at 36,000 bph).
 
+A take read for a co-axial escapement (beta: by its session file's
+`escapement`, else its calibre's row, as `session` reads it) is read as
+one while it records, in its `check` and in a Power Reserve Test's hours
+(#2345): the live `reading` gives no drop beat error (`beat_error_ms`
+null, `beat_error_source` `unlock` or null), carries `coaxial_beat_error`
+as `analyze`'s does, and its `trend`'s beat error and the check's
+`beat_error_ms` are the unlock's alone, null where the unlock is not
+found.
+
 ## `doctor`
 
 ```sh
