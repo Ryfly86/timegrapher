@@ -247,10 +247,7 @@ pub fn check(audio: &Audio, cfg: &DiagnoseConfig) -> SignalCheck {
     // The readings' own signal figure (`live::signal_figure`), none with
     // no beat found or where the envelope's median is zero, as over
     // digital silence, which has no figure (#784).
-    let signal_x = (!found.is_empty())
-        .then(|| crate::live::signal_figure(&env, fs, &found))
-        .flatten()
-        .map(f64::from);
+    let signal_x = crate::live::signal_figure(&env, fs, &found).map(f64::from);
 
     let mut issues = Vec::new();
     let (silent, clipping) = level_issues(&mut issues, peak, clipped, gap_rise);
