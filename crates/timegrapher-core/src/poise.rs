@@ -602,21 +602,9 @@ fn heavy_fit(
         return (None, Some(why));
     }
     let mut rates: Vec<f64> = pts.iter().map(|p| p.rate_s_per_day).collect();
-    let mean = amps.iter().sum::<f64>() / amps.len() as f64;
-    let lever: Vec<f64> = amps.iter().map(|a| a - mean).collect();
-    if let Some(s) = slope {
-        for (r, d) in rates.iter_mut().zip(&lever) {
-            *r -= s.s_per_day_per_deg * d;
-        }
-    }
-    // Taking s·(θ_i − mean θ) off puts each amplitude's own noise into its
-    // rate: s·SE_θi, separate at each position, so it widens that rate's ±.
-    let carried: Option<Vec<f64>> = match (slope, rate_ses) {
-        (Some(s), Some(r)) => pts
-            .iter()
-            .zip(r)
-            .map(|(p, se)| p.amplitude_se.map(|a| se.hypot(s.s_per_day_per_deg * a)))
-            .collect(),
+    let lever = slope_off(amps, &mut rates, slope);
+    let carried = match (slope, rate_ses) {
+        (Some(s), Some(r)) => slope_carried(pts, r, s),
         _ => None,
     };
     if let Some(s) = slope {
@@ -629,20 +617,14 @@ fn heavy_fit(
     let f: Vec<f64> = amps.iter().map(|&a| amplitude_factor(a)).collect();
     let common = slope.map(|s| (lever.as_slice(), s.se));
     let first = wave_fit(pts, &f, &rates, ses, common);
-    // f(θ̂) carries the amplitude's noise into the regressor: Û·f′(θ_i)·
-    // SE_θi·cos(α_i − ψ̂) at each position, separately. Plugged in from
-    // the first fit, then fitted once more.
-    let widened: Option<Vec<f64>> = match (&first, ses) {
-        (Some(w), Some(r)) => pts
-            .iter()
-            .zip(amps)
-            .zip(r)
-            .map(|((p, &a), se)| {
-                let off = (p.angle_deg - w.peak_deg.value).to_radians().cos();
-                let e = w.size.value * amplitude_factor_slope(a) * off;
-                p.amplitude_se.map(|sa| se.hypot(e * sa))
-            })
-            .collect(),
+    // Plugged in from the first fit, then fitted once more.
+    let widened = match (&first, ses) {
+        (Some(w), Some(r)) => factor_widened(pts, amps, r, |p| {
+            (
+                w.size.value,
+                (p.angle_deg - w.peak_deg.value).to_radians().cos(),
+            )
+        }),
         _ => None,
     };
     let fitted = match widened.as_deref() {
@@ -655,6 +637,59 @@ fn heavy_fit(
         Some(w) => (Some(w), None),
         None => (None, Some(Withheld::NoFit)),
     }
+}
+
+/// The mean of the amplitudes, degrees: the centre each lever is taken
+/// from.
+pub(crate) fn mean_amplitude(amps: &[f64]) -> f64 {
+    amps.iter().sum::<f64>() / amps.len() as f64
+}
+
+/// Takes a known isochronism off `rates`, s·(θ_i − mean θ), and returns
+/// the lever θ_i − mean θ, the one rule [`heavy_fit`] and the two-test
+/// comparison ([`crate::poise_compare`], each test about its own mean)
+/// both use. Without a slope the rates are left as they are.
+pub(crate) fn slope_off(amps: &[f64], rates: &mut [f64], slope: Option<Slope>) -> Vec<f64> {
+    let mean = mean_amplitude(amps);
+    let lever: Vec<f64> = amps.iter().map(|a| a - mean).collect();
+    if let Some(s) = slope {
+        for (r, d) in rates.iter_mut().zip(&lever) {
+            *r -= s.s_per_day_per_deg * d;
+        }
+    }
+    lever
+}
+
+/// Taking s·(θ_i − mean θ) off puts each amplitude's own noise into its
+/// rate: s·SE_θi, separate at each position, so it widens that rate's ±
+/// `ses`. None where a position's amplitude has no ±.
+pub(crate) fn slope_carried(pts: &[Point], ses: &[f64], s: Slope) -> Option<Vec<f64>> {
+    pts.iter()
+        .zip(ses)
+        .map(|(p, se)| p.amplitude_se.map(|a| se.hypot(s.s_per_day_per_deg * a)))
+        .collect()
+}
+
+/// f(θ̂) carries the amplitude's noise into the regressor: the heavy
+/// spot's wave at the position from a first fit, Û·cos(α_i − ψ̂) given
+/// by `wave(p)` as (Û, cos(α_i − ψ̂)), times f′(θ_i)·SE_θi, separate at
+/// each position, widens that rate's ± `ses`. None where a position's
+/// amplitude has no ±.
+pub(crate) fn factor_widened(
+    pts: &[Point],
+    amps: &[f64],
+    ses: &[f64],
+    wave: impl Fn(&Point) -> (f64, f64),
+) -> Option<Vec<f64>> {
+    pts.iter()
+        .zip(amps)
+        .zip(ses)
+        .map(|((p, &a), se)| {
+            let (size, off) = wave(p);
+            let e = size * amplitude_factor_slope(a) * off;
+            p.amplitude_se.map(|sa| se.hypot(e * sa))
+        })
+        .collect()
 }
 
 /// Every standard error, or none if any is missing or not positive.

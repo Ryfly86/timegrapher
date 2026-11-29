@@ -84,10 +84,14 @@ fn share(k: usize) -> f64 {
     k as f64 / TRIALS as f64
 }
 
-fn run(seed: u64, c: Case, mut each: impl FnMut(&Comparison)) -> Tally {
+fn run(seed: u64, c: Case, each: impl FnMut(&Comparison)) -> Tally {
+    run_n(seed, TRIALS, c, each)
+}
+
+fn run_n(seed: u64, trials: usize, c: Case, mut each: impl FnMut(&Comparison)) -> Tally {
     let mut rng = Rng::new(seed);
     let mut t = Tally::default();
-    for _ in 0..TRIALS {
+    for _ in 0..trials {
         let (full, low) = states(&mut rng, &c);
         let cmp = compare(&full, &low, None);
         each(&cmp);
@@ -122,17 +126,34 @@ fn the_bar_is_the_chi2_quantile_at_clear_se() {
     assert!((tail - clear_tail()).abs() < 1e-6, "{tail}");
 }
 
-/// T1: a balance's heavy spot alone, 8 and 5 positions, seed 4201.
+/// T1: a balance's heavy spot alone, 8 and 5 positions. Norm 78's bar on
+/// #2675, set before its run: 2,000 tests a case on seed 4211, disagree
+/// ≤ 6%, the size's and angle's ± holding the truth in 92–98.5% (the
+/// first run, 100 tests on seed 4201, could not be read: a right ± fails
+/// a figure of it 25% of the time).
 #[test]
 fn t1_a_heavy_spot_alone_agrees_and_its_pm_holds_the_truth() {
-    for n in [8, 5] {
-        let t = run(4201, Case { n, ..BASE }, |_| {});
-        assert!(share(t.disagree) <= 0.06, "{n}: {t:?}");
+    const T1_TRIALS: usize = 2_000;
+    // Both cases run before any bar is checked, so a miss in one never
+    // hides the other (Trevor 148 on #2675).
+    // Each case on its own core, each from its own seed as on one thread.
+    let runs: Vec<(usize, Tally)> = crate::cores::on_every_core(&[8, 5], |&n| {
+        (n, run_n(4211, T1_TRIALS, Case { n, ..BASE }, |_| {}))
+    });
+    let mut missed = Vec::new();
+    for (n, t) in &runs {
         let held = |k: usize| k as f64 / t.agree as f64;
-        for h in [held(t.size_held), held(t.angle_held)] {
-            assert!((0.92..=0.975).contains(&h), "{n}: {h} {t:?}");
+        let disagree = t.disagree as f64 / T1_TRIALS as f64;
+        if disagree > 0.06 {
+            missed.push(format!("{n}: disagree {disagree}"));
+        }
+        for (what, h) in [("size", held(t.size_held)), ("angle", held(t.angle_held))] {
+            if !(0.92..=0.985).contains(&h) {
+                missed.push(format!("{n}: {what} held {h}"));
+            }
         }
     }
+    assert!(missed.is_empty(), "{missed:?} {runs:?}");
 }
 
 /// T2: the lift 8% out either way, and 8% high with the full test at
@@ -442,4 +463,450 @@ fn a_sessions_fullest_and_lowest_states_are_compared() {
     let c = compare_states(&readings, None).unwrap();
     assert_eq!((c.full.wind_h, c.low.wind_h), (Some(0.0), Some(24.0)));
     assert_eq!(c, compare(&full, &low, None));
+}
+
+/// A verdict follows its bar: every agreeing or disagreeing test is
+/// "disagree" exactly when Δχ² is past 6.18, and some fall between the
+/// bar and twice it (seed 4310).
+#[test]
+fn the_verdict_follows_the_bar() {
+    let mut rng = Rng::new(4310);
+    let c = Case {
+        v: 1.5,
+        chi_deg: 45.0,
+        ..BASE
+    };
+    let mut between = 0;
+    for _ in 0..TRIALS {
+        let (full, low) = states(&mut rng, &c);
+        let cmp = compare(&full, &low, None);
+        let Some(d) = cmp.delta_chi2 else { continue };
+        match cmp.outcome {
+            Outcome::Agree { .. } => assert!(d <= agree_chi2(), "{d}"),
+            Outcome::Disagree { .. } => assert!(d > agree_chi2(), "{d}"),
+            _ => continue,
+        }
+        between += usize::from(d > agree_chi2() && d <= 2.0 * agree_chi2());
+    }
+    assert!(between > 0);
+}
+
+/// The alike check is 2 SE of the part not following the amplitude
+/// against the larger measured wave: swept from far apart to alike, each
+/// test is "alike" exactly when `CLEAR_SE`·σ_V ≥ the wave, and the sweep
+/// holds waves between 1 and 2 σ_V and between 2 and 3 (seed 4311).
+#[test]
+fn the_alike_edge_is_two_se() {
+    let mut rng = Rng::new(4311);
+    let (mut one_two, mut two_three) = (0, 0);
+    for step in 0..60 {
+        let low = 245.0 + (step % 20) as f64 * 2.0;
+        let (full, low) = states(
+            &mut rng,
+            &Case {
+                amps: (290.0, low),
+                ..BASE
+            },
+        );
+        let cmp = compare(&full, &low, None);
+        let d = data(&full, &low, None);
+        let ses = widened(&d, None);
+        let sigma_v = largest_axis(&fit_at(&d, &ses, 1.0, true, None).unwrap().cov, 4);
+        let wave = [&full, &low]
+            .iter()
+            .map(|s| poise::fit(&s.points, None).unwrap().wave.size.value)
+            .fold(0.0, f64::max);
+        let alike = matches!(
+            cmp.outcome,
+            Outcome::CantTell {
+                why: CantTell::Alike { .. }
+            }
+        );
+        assert_eq!(
+            alike,
+            CLEAR_SE * sigma_v >= wave,
+            "{} {sigma_v} {wave}",
+            cmp.text
+        );
+        let r = wave / sigma_v;
+        one_two += usize::from(r > 1.0 && r < 2.0);
+        two_three += usize::from(r > 2.0 && r < 3.0);
+    }
+    assert!(one_two > 0 && two_three > 0, "{one_two} {two_three}");
+}
+
+#[test]
+fn the_larger_axis_is_taken() {
+    let cov = vec![vec![4.0, 0.0], vec![0.0, 1.0]];
+    assert!((largest_axis(&cov, 0) - 2.0).abs() < 1e-12);
+    let cov = vec![vec![1.0, 0.0], vec![0.0, 9.0]];
+    assert!((largest_axis(&cov, 0) - 3.0).abs() < 1e-12);
+    // Rotated by 45°: axes 3 and 1 give a = d = 5, b = 4.
+    let cov = vec![vec![5.0, 4.0], vec![4.0, 5.0]];
+    assert!((largest_axis(&cov, 0) - 3.0).abs() < 1e-12);
+}
+
+/// The scatter check is on N − 6 degrees of freedom (seed 4312).
+#[test]
+fn the_scatter_check_counts_six_unknowns() {
+    for n in [8, 5] {
+        let mut seen = 0;
+        run(
+            4312,
+            Case {
+                n,
+                se_true: 2.0,
+                ..BASE
+            },
+            |c| {
+                if let Outcome::CantTell {
+                    why: CantTell::Scatter { chi2, dof },
+                } = c.outcome
+                {
+                    assert_eq!(dof, 2 * n - 6);
+                    assert!(crate::steadiness::chi2_tail(chi2, dof) < clear_tail());
+                    seen += 1;
+                }
+            },
+        );
+        assert!(seen > 0);
+    }
+}
+
+fn slope() -> Slope {
+    Slope {
+        s_per_day_per_deg: -0.1,
+        se: 0.02,
+    }
+}
+
+/// Wide amplitude ±s and a slope, so every widening term counts.
+fn wide(rng: &mut Rng, c: &Case) -> (State, State) {
+    let (mut full, mut low) = states(rng, c);
+    for p in full.points.iter_mut().chain(low.points.iter_mut()) {
+        p.amplitude_se = Some(5.0);
+    }
+    (full, low)
+}
+
+/// The rates' ±s widen by poise's two rules, s·SE_θ then f′·SE_θ from
+/// the joint fit at k = 1 (seed 4313).
+#[test]
+fn the_pms_widen_as_the_heavy_spots_do() {
+    let mut rng = Rng::new(4313);
+    let (full, low) = wide(
+        &mut rng,
+        &Case {
+            amp_wave: 10.0,
+            iso: -0.1,
+            ..BASE
+        },
+    );
+    let s = slope();
+    let d = data(&full, &low, Some(s));
+    let carried: Vec<f64> =
+        d.se.iter()
+            .map(|se| se.hypot(s.s_per_day_per_deg * 5.0))
+            .collect();
+    let first = fit_at(&d, &carried, 1.0, false, Some(s)).unwrap();
+    let got = widened(&d, Some(s));
+    for i in 0..d.rate.len() {
+        let wave = first.beta[2] * d.alpha[i].cos() + first.beta[3] * d.alpha[i].sin();
+        let e = wave * poise::amplitude_factor_slope(d.amp[i]) * 5.0;
+        let want = carried[i].hypot(e);
+        assert!((got[i] - want).abs() < 1e-9, "{i}: {} {want}", got[i]);
+        assert!(e.abs() > 0.05 || carried[i] > d.se[i], "{i}");
+    }
+    assert!(got.iter().zip(&carried).any(|(g, c)| g - c > 0.05));
+    assert!(carried.iter().zip(&d.se).all(|(c, se)| c - se > 0.05));
+}
+
+/// Each test's lever is about its own mean, and a slope's ± is carried
+/// into the fit's covariance (seed 4314).
+#[test]
+fn a_slopes_lever_and_common_error_are_kept() {
+    let mut rng = Rng::new(4314);
+    let (full, low) = wide(
+        &mut rng,
+        &Case {
+            amp_wave: 10.0,
+            iso: -0.1,
+            ..BASE
+        },
+    );
+    let d = data(&full, &low, Some(slope()));
+    for t in 0..2 {
+        let sum: f64 = (0..d.rate.len())
+            .filter(|&i| d.test[i] == t)
+            .map(|i| d.lever[i])
+            .sum();
+        assert!(sum.abs() < 1e-9, "{t}: {sum}");
+    }
+    let ses = widened(&d, Some(slope()));
+    let with = fit_at(&d, &ses, 1.0, false, Some(slope())).unwrap();
+    let without = fit_at(&d, &ses, 1.0, false, None).unwrap();
+    assert!(with.cov[2][2] - without.cov[2][2] > 1e-3, "{:?}", with.cov);
+}
+
+/// With the matching slope given, an amplitude wave through isochronism is
+/// taken off and the tests agree (seed 4315).
+#[test]
+fn the_matching_slope_takes_an_amplitude_wave_off() {
+    let mut rng = Rng::new(4315);
+    let c = Case {
+        amp_wave: 10.0,
+        iso: -0.1,
+        ..BASE
+    };
+    let mut disagree = 0;
+    for _ in 0..TRIALS {
+        let (full, low) = states(&mut rng, &c);
+        let s = Slope {
+            s_per_day_per_deg: -0.1,
+            se: 0.005,
+        };
+        disagree += usize::from(matches!(
+            compare(&full, &low, Some(s)).outcome,
+            Outcome::Disagree { .. }
+        ));
+    }
+    assert!(share(disagree) <= 0.10, "{disagree}");
+}
+
+/// The heavy spot's ± carries the lift: the covariance is the model's
+/// linearised in k too, its k column the derivative of f(k·θ)·wave
+/// (checked by a central difference), with a slope's common error
+/// (seed 4316).
+#[test]
+fn the_heavy_spots_pm_carries_the_lift() {
+    let mut rng = Rng::new(4316);
+    let (full, low) = wide(
+        &mut rng,
+        &Case {
+            amp_wave: 10.0,
+            iso: -0.1,
+            ..BASE
+        },
+    );
+    let s = Some(slope());
+    let d = data(&full, &low, s);
+    let ses = widened(&d, s);
+    let joint = best(profile(&d, &ses, false, s)).unwrap();
+    let got = with_lift(&d, &ses, &joint, s).unwrap();
+    let (a, b, k, h) = (joint.beta[2], joint.beta[3], joint.k, 1e-6);
+    let rows: Vec<Vec<f64>> = (0..d.rate.len())
+        .map(|i| {
+            let wave = a * d.alpha[i].cos() + b * d.alpha[i].sin();
+            let f = |k: f64| poise::amplitude_factor(k * d.amp[i]);
+            let mut r = row(&d, i, k, false);
+            r.push((f(k + h) - f(k - h)) / (2.0 * h) * wave);
+            r
+        })
+        .collect();
+    let (_, cov) = poise::wls(&rows, &d.rate, Some(&ses)).unwrap();
+    let mut cov = cov.unwrap();
+    poise::add_common(&rows, Some(&ses), &mut cov, &d.lever, slope().se).unwrap();
+    for (i, j) in [(2, 2), (2, 3), (3, 3)] {
+        assert!(
+            (got.cov[i][j] - cov[i][j]).abs() <= 1e-5 * cov[i][i].abs(),
+            "{i}{j}"
+        );
+    }
+    assert!(
+        got.cov[2][2] > 1.05 * joint.cov[2][2],
+        "{} {}",
+        got.cov[2][2],
+        joint.cov[2][2]
+    );
+}
+
+/// The bound is the largest |V̂(k)| + 2 SE along V̂(k) over the lift
+/// scales within 4 of the separate fit's least χ², and a heavy spot is
+/// named only when its size is clear (seed 4317).
+#[test]
+fn the_bound_and_the_name_follow_their_rules() {
+    let mut rng = Rng::new(4317);
+    let (mut agreed, mut unnamed) = (0, 0);
+    for _ in 0..TRIALS {
+        let (full, low) = states(&mut rng, &Case { u: 3.0, ..BASE });
+        let c = compare(&full, &low, None);
+        let Outcome::Agree {
+            size,
+            named,
+            other_under_s_per_day,
+            ..
+        } = c.outcome
+        else {
+            continue;
+        };
+        agreed += 1;
+        let d = data(&full, &low, None);
+        let seps = profile(&d, &widened(&d, None), true, None);
+        let least = seps.iter().map(|f| f.chi2).fold(f64::INFINITY, f64::min);
+        let mut want = 0.0f64;
+        let mut set = 0;
+        for f in seps.iter().filter(|f| f.chi2 <= least + 4.0) {
+            let cv = [[f.cov[4][4], f.cov[4][5]], [f.cov[5][4], f.cov[5][5]]];
+            let (v, _) = poise::turn_of(f.beta[4], f.beta[5], Some(cv));
+            want = want.max(v.value + CLEAR_SE * v.se.unwrap());
+            set += 1;
+        }
+        assert!(set > 1, "{set}");
+        assert!(
+            (other_under_s_per_day - want).abs() < 1e-9,
+            "{other_under_s_per_day} {want}"
+        );
+        assert_eq!(named, poise::clear(&size));
+        if !named {
+            unnamed += 1;
+            assert!(c
+                .text
+                .contains("Heavy spot not stated: its wave is not clear of the noise."));
+        }
+    }
+    assert!(agreed > 0 && unnamed > 0, "{agreed} {unnamed}");
+}
+
+/// A session with one test that has a fit and one that does not names the
+/// one that does not, whichever comes first.
+#[test]
+fn a_session_names_the_test_that_lacks_a_fit() {
+    use crate::session::Position as P;
+    let order = [
+        P::H12,
+        P::H1h30,
+        P::H3,
+        P::H4h30,
+        P::H6,
+        P::H7h30,
+        P::H9,
+        P::H10h30,
+    ];
+    let mut rng = Rng::new(21);
+    let (full, low) = states(&mut rng, &BASE);
+    for (short_wind, good_wind) in [(Some(24.0), Some(0.0)), (Some(0.0), Some(24.0))] {
+        let mut readings = Vec::new();
+        for (pos, p) in order.iter().zip(&full.points) {
+            readings.push(reading(*pos, good_wind, p));
+        }
+        for (pos, p) in order.iter().zip(&low.points).take(4) {
+            readings.push(reading(*pos, short_wind, p));
+        }
+        let c = compare_states(&readings, None).unwrap();
+        assert_eq!(
+            c.outcome,
+            Outcome::CantTell {
+                why: CantTell::NoFit {
+                    wind_h: short_wind,
+                    lacks: Lacks::Positions
+                }
+            }
+        );
+    }
+}
+
+/// A rate ± of zero, or a rate that is not a number, is no fit.
+#[test]
+fn a_zero_pm_or_a_nan_rate_is_no_fit() {
+    let mut rng = Rng::new(22);
+    let (full, low) = states(&mut rng, &BASE);
+    let mut l = low.clone();
+    l.points[1].rate_se = Some(0.0);
+    assert_eq!(lacks(&l), Some(Lacks::RateSe));
+    let mut l = low.clone();
+    l.points[1].rate_s_per_day = f64::NAN;
+    assert_eq!(lacks(&l), Some(Lacks::Fit));
+    assert!(lacks(&full).is_none());
+}
+
+/// Only an answer carries the line on nothing adjusted.
+#[test]
+fn cant_tell_has_no_line_on_nothing_adjusted() {
+    let mut rng = Rng::new(24);
+    let (full, low) = states(
+        &mut rng,
+        &Case {
+            amps: (290.0, 270.0),
+            ..BASE
+        },
+    );
+    let c = compare(&full, &low, None);
+    assert!(matches!(c.outcome, Outcome::CantTell { .. }));
+    assert!(!c.text.contains("nothing adjusted"), "{}", c.text);
+    let mut short = low.clone();
+    short.points.truncate(4);
+    let c = compare(&full, &short, None);
+    assert!(!c.text.contains("nothing adjusted"), "{}", c.text);
+}
+
+/// With a slope and an amplitude with no ±, the disagreeing words say its
+/// share of the correction's ± is not carried (seed 25).
+#[test]
+fn a_slope_with_an_amplitude_lacking_its_pm_says_so() {
+    let mut rng = Rng::new(25);
+    let (full, mut low) = states(
+        &mut rng,
+        &Case {
+            v: 4.0,
+            chi_deg: 45.0,
+            ..BASE
+        },
+    );
+    low.points[2].amplitude_se = None;
+    let c = compare(&full, &low, Some(slope()));
+    assert!(
+        matches!(
+            c.outcome,
+            Outcome::Disagree {
+                amplitude_se: false,
+                ..
+            }
+        ),
+        "{}",
+        c.text
+    );
+    assert!(c.text.contains("an amplitude has no ±"), "{}", c.text);
+}
+
+/// T10 (Norm 78 on #2675, set before its run): a 1.5 s/d part that does
+/// not follow the amplitude, along the heavy spot (135°) and against it
+/// (315°) at 8 positions and along it at 5, 2,000 tests a case on seed
+/// 4210: the bound holds the true part in ≥ 97.7% of agreeing tests.
+#[test]
+fn t10_the_bound_holds_a_part_along_the_heavy_spot() {
+    const T10_TRIALS: usize = 2_000;
+    // Each case on its own core, each from its own seed as on one thread.
+    let cases = [(8, 135.0), (8, 315.0), (5, 135.0)];
+    let missed: Vec<String> = crate::cores::on_every_core(&cases, |&(n, chi_deg)| {
+        let c = Case {
+            n,
+            v: 1.5,
+            chi_deg,
+            ..BASE
+        };
+        let mut bounds = Vec::new();
+        let mut held = 0;
+        run_n(4210, T10_TRIALS, c, |cmp| {
+            if let Outcome::Agree {
+                other_under_s_per_day: x,
+                ..
+            } = cmp.outcome
+            {
+                bounds.push(x);
+                held += usize::from(x >= c.v);
+            }
+        });
+        bounds.sort_by(f64::total_cmp);
+        let share = held as f64 / bounds.len() as f64;
+        eprintln!(
+            "T10 {n} {chi_deg}: agree {}, held {share}, median bound {}",
+            bounds.len(),
+            bounds[bounds.len() / 2]
+        );
+        (share < 0.977).then(|| format!("{n} {chi_deg}: held {share}"))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(missed.is_empty(), "{missed:?}");
 }

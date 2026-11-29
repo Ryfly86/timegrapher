@@ -112,7 +112,9 @@ pub enum Outcome {
     /// swing) and the hour at the top when it hangs lowest, from the joint
     /// fit at its best k, named only when `named` (its size [`poise::clear`]
     /// of zero), and the bound on any part that does not follow the
-    /// amplitude: |V̂| + [`CLEAR_SE`]·SE along V̂, s/d.
+    /// amplitude: the largest |V̂(k)| + [`CLEAR_SE`]·SE along V̂(k) over
+    /// the lift scales within [`CLEAR_SE`]² of the separate fit's least χ²,
+    /// s/d.
     Agree {
         size: Term,
         peak_deg: Term,
@@ -226,7 +228,7 @@ fn side(s: &State) -> Side {
     Side {
         wind_h: s.wind_h,
         positions: s.points.len(),
-        amplitude_deg: (!amps.is_empty()).then(|| amps.iter().sum::<f64>() / amps.len() as f64),
+        amplitude_deg: (!amps.is_empty()).then(|| poise::mean_amplitude(&amps)),
     }
 }
 
@@ -261,13 +263,14 @@ struct Judged {
 }
 
 /// Both tests' positions in one fit's terms: each position's test (0 the
-/// fuller), angle, amplitude and its ±, rate with any slope taken off and
-/// its ±, and its lever (amplitude less its own test's mean).
+/// fuller), the point itself, its angle and amplitude, its rate with any
+/// slope taken off and its ±, and its lever (amplitude less its own
+/// test's mean, [`poise::slope_off`]).
 struct Data {
     test: Vec<usize>,
+    pts: Vec<Point>,
     alpha: Vec<f64>,
     amp: Vec<f64>,
-    amp_se: Option<Vec<f64>>,
     rate: Vec<f64>,
     se: Vec<f64>,
     lever: Vec<f64>,
@@ -322,8 +325,9 @@ fn judge(full: &State, low: &State, slope: Option<Slope>) -> Result<Judged, Cant
             wave_s_per_day: wave,
         });
     }
-    let joint = profile(&d, &ses, false, slope).ok_or(fail)?;
-    let separate = profile(&d, &ses, true, slope).ok_or(fail)?;
+    let joint = best(profile(&d, &ses, false, slope)).ok_or(fail)?;
+    let separates = profile(&d, &ses, true, slope);
+    let separate = best(separates.clone()).ok_or(fail)?;
     let dof = d.rate.len() - 6;
     if crate::steadiness::chi2_tail(separate.chi2, dof) < clear_tail() {
         return Err(CantTell::Scatter {
@@ -341,10 +345,10 @@ fn judge(full: &State, low: &State, slope: Option<Slope>) -> Result<Judged, Cant
         Outcome::Disagree {
             amplitude_wave: own.iter().any(wave),
             slope,
-            amplitude_se: d.amp_se.is_some(),
+            amplitude_se: d.pts.iter().all(|p| p.amplitude_se.is_some()),
         }
     } else {
-        agree(&with_lift(&d, &ses, &joint, slope).ok_or(fail)?, &separate)
+        agree(&with_lift(&d, &ses, &joint, slope).ok_or(fail)?, &separates)
     };
     Ok(Judged {
         outcome,
@@ -356,9 +360,12 @@ fn judge(full: &State, low: &State, slope: Option<Slope>) -> Result<Judged, Cant
 /// The joint fit at its best k with k's own uncertainty in its
 /// covariance: the 4-column fit's figures, and the covariance of the
 /// model linearised in k too (one more column, θ_i·f′(k·θ_i)·(â·cos α_i +
-/// b̂·sin α_i)), so the heavy spot's ± carries the lift it rests on. At a
-/// fixed k its size's ± held the truth in 95% of seeded tests, and in
-/// 80% with k profiled and not carried.
+/// b̂·sin α_i)), so the heavy spot's ± carries the lift it rests on: the
+/// delta method over the profiled k (Norm 78 on #2675). With k profiled
+/// and not carried, the size's ± held the truth in 78–84% of seeded tests;
+/// carried, in 96.0% at 8 positions and 97.3% at 5 (Norm 78's 7,500 tests
+/// each), the 5-position ± about 8% wider than nominal: the price of a
+/// lift known only within ±8%.
 fn with_lift(d: &Data, ses: &[f64], joint: &Fitted, slope: Option<Slope>) -> Option<Fitted> {
     let (a, b) = (joint.beta[2], joint.beta[3]);
     let rows: Vec<Vec<f64>> = (0..d.rate.len())
@@ -383,8 +390,12 @@ fn with_lift(d: &Data, ses: &[f64], joint: &Fitted, slope: Option<Slope>) -> Opt
 }
 
 /// The agreeing answer: the joint fit's heavy spot, and the bound on the
-/// separate fit's amplitude-independent part.
-fn agree(joint: &Fitted, separate: &Fitted) -> Outcome {
+/// amplitude-independent part, the largest |V̂(k)| + [`CLEAR_SE`]·SE(k)
+/// over the separate fits whose χ² is within [`CLEAR_SE`]² of the least,
+/// the 2 SE set for k on 1 degree of freedom. Along the heavy spot's line
+/// a part V trades against k, so the best k's bound alone overstates
+/// (Norm 78 on #2675: at V 1.5 s/d along U it held the truth in 71%).
+fn agree(joint: &Fitted, separates: &[Fitted]) -> Outcome {
     let pair = |f: &Fitted, at: usize| {
         let c = &f.cov;
         let cov = [
@@ -394,72 +405,72 @@ fn agree(joint: &Fitted, separate: &Fitted) -> Outcome {
         poise::turn_of(f.beta[at], f.beta[at + 1], Some(cov))
     };
     let (size, peak_deg) = pair(joint, 2);
-    let (v, _) = pair(separate, 4);
+    let least = separates
+        .iter()
+        .map(|f| f.chi2)
+        .fold(f64::INFINITY, f64::min);
+    let other_under_s_per_day = separates
+        .iter()
+        .filter(|f| f.chi2 - least <= CLEAR_SE * CLEAR_SE)
+        .map(|f| {
+            let (v, _) = pair(f, 4);
+            v.value + CLEAR_SE * v.se.unwrap_or(0.0)
+        })
+        .fold(0.0, f64::max);
     Outcome::Agree {
         named: poise::clear(&size),
         size,
         peak_deg,
-        other_under_s_per_day: v.value + CLEAR_SE * v.se.unwrap_or(0.0),
+        other_under_s_per_day,
     }
 }
 
 fn data(full: &State, low: &State, slope: Option<Slope>) -> Data {
     let mut d = Data {
         test: Vec::new(),
+        pts: Vec::new(),
         alpha: Vec::new(),
         amp: Vec::new(),
-        amp_se: Some(Vec::new()),
         rate: Vec::new(),
         se: Vec::new(),
         lever: Vec::new(),
     };
     for (t, s) in [full, low].into_iter().enumerate() {
         let amps: Vec<f64> = s.points.iter().filter_map(|p| p.amplitude_deg).collect();
-        let mean = amps.iter().sum::<f64>() / amps.len() as f64;
-        for (p, &a) in s.points.iter().zip(&amps) {
-            let lever = a - mean;
-            d.test.push(t);
-            d.alpha.push(p.angle_deg.to_radians());
-            d.amp.push(a);
-            d.lever.push(lever);
-            d.rate
-                .push(p.rate_s_per_day - slope.map_or(0.0, |s| s.s_per_day_per_deg * lever));
-            d.se.push(p.rate_se.unwrap_or(f64::NAN));
-            match (&mut d.amp_se, p.amplitude_se.filter(|s| s.is_finite())) {
-                (Some(v), Some(s)) => v.push(s),
-                (v, _) => *v = None,
-            }
-        }
+        let mut rates: Vec<f64> = s.points.iter().map(|p| p.rate_s_per_day).collect();
+        d.lever.extend(poise::slope_off(&amps, &mut rates, slope));
+        d.rate.extend(rates);
+        d.test.extend(std::iter::repeat_n(t, s.points.len()));
+        d.pts.extend(&s.points);
+        d.alpha
+            .extend(s.points.iter().map(|p| p.angle_deg.to_radians()));
+        d.amp.extend(amps);
+        d.se.extend(s.points.iter().map(|p| p.rate_se.unwrap_or(f64::NAN)));
     }
     d
 }
 
-/// Each rate's ±, widened as [`poise`]'s heavy-spot fit widens it: with
-/// a slope, by s·SE_θ; then by the amplitude's noise carried through f,
-/// Û·f′(θ_i)·SE_θi·cos(α_i − ψ̂), from the joint fit at k = 1. Where any
-/// amplitude has no ±, the rates' own ±s.
+/// Each rate's ±, widened as [`poise`]'s heavy-spot fit widens it, by its
+/// own two rules: with a slope, by s·SE_θ ([`poise::slope_carried`]); then
+/// by the amplitude's noise carried through f ([`poise::factor_widened`]),
+/// from the joint fit at k = 1. Where an amplitude has no ±, the ±s as
+/// far as they go.
 fn widened(d: &Data, slope: Option<Slope>) -> Vec<f64> {
-    let Some(amp_se) = &d.amp_se else {
-        return d.se.clone();
-    };
-    let carried: Vec<f64> =
-        d.se.iter()
-            .zip(amp_se)
-            .map(|(se, sa)| se.hypot(slope.map_or(0.0, |s| s.s_per_day_per_deg * sa)))
-            .collect();
+    let carried = slope
+        .and_then(|s| poise::slope_carried(&d.pts, &d.se, s))
+        .unwrap_or_else(|| d.se.clone());
     let Some(first) = fit_at(d, &carried, 1.0, false, slope) else {
         return carried;
     };
     let (a, b) = (first.beta[2], first.beta[3]);
-    (0..d.rate.len())
-        .map(|i| {
-            let wave = a * d.alpha[i].cos() + b * d.alpha[i].sin();
-            let e = wave * poise::amplitude_factor_slope(d.amp[i]) * amp_se[i];
-            carried[i].hypot(e)
-        })
-        .collect()
+    poise::factor_widened(&d.pts, &d.amp, &carried, |p| {
+        let t = p.angle_deg.to_radians();
+        (1.0, a * t.cos() + b * t.sin())
+    })
+    .unwrap_or(carried)
 }
 
+#[derive(Clone)]
 struct Fitted {
     k: f64,
     beta: Vec<f64>,
@@ -502,16 +513,21 @@ fn row(d: &Data, i: usize, k: f64, separate: bool) -> Vec<f64> {
     r
 }
 
-/// The fit at the lift scale, of [`LIFT_STEPS`] over 1 ±
-/// [`poise::NULL_BAND_SHARE`], whose χ² is least.
-fn profile(d: &Data, ses: &[f64], separate: bool, slope: Option<Slope>) -> Option<Fitted> {
+/// The fits at each lift scale, [`LIFT_STEPS`] over 1 ±
+/// [`poise::NULL_BAND_SHARE`].
+fn profile(d: &Data, ses: &[f64], separate: bool, slope: Option<Slope>) -> Vec<Fitted> {
     let share = poise::NULL_BAND_SHARE;
     (0..LIFT_STEPS)
         .filter_map(|i| {
             let k = 1.0 - share + 2.0 * share * i as f64 / (LIFT_STEPS - 1) as f64;
             fit_at(d, ses, k, separate, slope)
         })
-        .min_by(|x, y| x.chi2.total_cmp(&y.chi2))
+        .collect()
+}
+
+/// Of `fits`, the one whose χ² is least.
+fn best(fits: Vec<Fitted>) -> Option<Fitted> {
+    fits.into_iter().min_by(|x, y| x.chi2.total_cmp(&y.chi2))
 }
 
 /// The larger axis, as a ±, of the 2 × 2 block of `cov` at `at`.
