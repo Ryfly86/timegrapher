@@ -15,7 +15,7 @@ use crate::analysis::{AnalysisConfig, Clipping};
 use crate::beats::{self, Beat};
 use crate::breaks::Break;
 use crate::clean::Cuts;
-use crate::dsp::{envelope, median_f32};
+use crate::dsp::{envelope, envelope_reusing, median_f32};
 use crate::measure::{self, Caveat, NoWatchReason};
 use crate::profile::{self, Side, TickProfile};
 use crate::timing::WindowFit;
@@ -410,6 +410,9 @@ pub struct LiveAnalyzer {
     /// The most recent audio; `buf[0]` is sample `buf0` of the stream.
     buf: Vec<f32>,
     buf0: u64,
+    /// The last pass's high-pass runs, which the next pass's envelope
+    /// reuses where they are exactly what it would work out again.
+    envelope_reuse: crate::filter::Highpass4Reuse,
     total: u64,
     next_pass: u64,
     /// Beats before this time (seconds) are final.
@@ -545,6 +548,7 @@ impl LiveAnalyzer {
             cfg,
             buf: Vec::new(),
             buf0: 0,
+            envelope_reuse: Default::default(),
             total: 0,
             next_pass: 0,
             settled_to: 0.0,
@@ -1186,10 +1190,11 @@ impl LiveAnalyzer {
             return;
         }
         let x = &buf[buf.len() - win..];
-        let off = (self.buf0 + (buf.len() - win) as u64) as f64 / fs;
+        let start = self.buf0 + (buf.len() - win) as u64;
+        let off = start as f64 / fs;
         let end = self.total as f64 / fs;
         let a = &self.cfg.analysis.clone();
-        let env = envelope(x, fs, &a.envelope);
+        let env = envelope_reusing(x, start, fs, &a.envelope, &mut self.envelope_reuse);
 
         let (bph, local) = self.beats_in(&env, x, a.bph, off);
         let beat = 3600.0 / bph as f64;
