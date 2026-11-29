@@ -78,21 +78,39 @@ pub fn load(path: &Path) -> Result<Audio, AudioError> {
     })
 }
 
+/// The I/O error `e` holds, if any.
+fn io_error(e: &AudioError) -> Option<&std::io::Error> {
+    match e {
+        AudioError::Io(e) | AudioError::Wav(hound::Error::IoError(e)) => Some(e),
+        AudioError::Flac(claxon::Error::IoError(e)) => Some(e),
+        _ => None,
+    }
+}
+
 /// Whether `e` says a file wasn't there to open.
 fn not_found(e: &AudioError) -> bool {
-    match e {
-        AudioError::Io(e) | AudioError::Wav(hound::Error::IoError(e)) => {
-            e.kind() == std::io::ErrorKind::NotFound
-        }
-        AudioError::Flac(claxon::Error::IoError(e)) => e.kind() == std::io::ErrorKind::NotFound,
-        _ => false,
-    }
+    io_error(e).is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// Windows' ERROR_DELETE_PENDING: a file deleted while still held open.
+const DELETE_PENDING: i32 = 303;
+
+/// Whether `e` is what opening a file deleted while still held open
+/// says on Windows (#2652): access denied, or delete pending, rather
+/// than not found. Its name stays until the last handle on it closes.
+fn delete_pending(e: &AudioError) -> bool {
+    io_error(e).is_some_and(|e| {
+        e.kind() == std::io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(DELETE_PENDING)
+    })
 }
 
 /// Read `path` with `read`, or, when it names a WAV that is no longer
 /// there but its FLAC is, read that: the hour was kept as FLAC (#503)
 /// after the list naming it was made, for instance while a take was open.
 /// The FLAC holds the same samples, checked before the WAV went.
+/// On Windows a WAV deleted while another reader still holds it open
+/// isn't "not found" but refused until that reader lets go (#2652): it
+/// is read from its FLAC too, as one already gone is.
 /// A folder, such as a take folder, is read as its one recording
 /// ([`recording_of`]).
 pub(crate) fn kept<T>(
@@ -102,7 +120,7 @@ pub(crate) fn kept<T>(
     let path = recording(path)?;
     let path = path.as_path();
     match read(path) {
-        Err(e) if not_found(&e) => match kept_path(path) {
+        Err(e) if not_found(&e) || delete_pending(&e) => match kept_path(path) {
             Some(flac) => read(&flac),
             None => Err(e),
         },
@@ -697,6 +715,49 @@ mod tests {
         assert!(not_found(&load(&gone).unwrap_err()));
         assert!(not_found(&info(&gone).unwrap_err()));
         assert!(not_found(&head(&gone, 10).unwrap_err()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A WAV kept as FLAC while another reader still held it open is
+    /// read from its FLAC (#2652). Windows refuses to open such a file
+    /// until that reader lets go, saying access denied or delete pending
+    /// rather than not found; here the WAV's read says so as Windows
+    /// does. A WAV refused with no FLAC kept is refused, as before.
+    #[test]
+    fn a_wav_deleted_while_held_open_is_read_from_its_flac() {
+        let dir = std::env::temp_dir().join(format!("tg-audio-pending-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let wav = dir.join("audio-001.wav");
+        let sound = Audio {
+            sample_rate: 8000,
+            samples: (0..8000)
+                .map(|i| ((i % 50) as f32 - 25.0) / 100.0)
+                .collect(),
+        };
+        write_wav(&wav, &sound).unwrap();
+        let heard = load(&wav).unwrap().samples;
+        crate::flac::keep_as_flac(&wav).unwrap();
+        let refusals = [
+            std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+            std::io::Error::from_raw_os_error(DELETE_PENDING),
+        ];
+        for refused in refusals {
+            let kind = refused.kind();
+            let mut refused = Some(refused);
+            let read = kept(&wav, |p| match crate::flac::is_wav(p) {
+                true => Err(AudioError::Io(refused.take().unwrap())),
+                false => load(p),
+            });
+            assert_eq!(read.unwrap().samples, heard, "{kind:?}");
+        }
+        // With no FLAC kept, a refusal stays a refusal.
+        let alone = dir.join("audio-002.wav");
+        write_wav(&alone, &sound).unwrap();
+        let read = kept(&alone, |_| {
+            Err::<Audio, _>(AudioError::Io(std::io::ErrorKind::PermissionDenied.into()))
+        });
+        assert!(delete_pending(&read.unwrap_err()));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
