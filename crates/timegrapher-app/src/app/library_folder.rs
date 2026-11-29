@@ -56,8 +56,8 @@ const COPYING_INSIDE: &str = "The Watches folder can't move while a take is stil
 /// Move Watches… while a take's sound is open to be read for the Watches
 /// list: on Windows its folder can't be renamed, so a move on the same
 /// disk would turn into a full copy (#2576).
-pub(super) const READING_INSIDE: &str = "The Watches folder can't move while a take is being \
-     read for the Watches list. Wait for its figures, then choose Move Watches… again.";
+pub(super) const READING_INSIDE: &str = "The Watches folder can't move while takes in it are \
+     being read for the Watches list. Wait for that to finish, then choose Move Watches… again.";
 
 /// Move Library… while saved takes are being kept as FLAC.
 pub(super) const WAV_KEEP_WAIT: &str =
