@@ -20,7 +20,8 @@ const SIDE_AXIS_W: f32 = 44.0;
 /// is shown, the take's [`Revision`], the position counted, Average
 /// Over, core's readings and how far they reach, how many 2 s rates and
 /// amplitude windows and which breaks the take has, and its changes of
-/// position and settlings, which a reading's position is tested on. Any
+/// position and settlings, which a reading's position is tested on, and
+/// the stretches heard no watch in, which the 2 s values leave out. Any
 /// change works the plot out again; while listening, each new 2 s
 /// stretch does. The breaks and positions are kept whole: listening adds
 /// a break (a jump) with no [`Revision`] moved.
@@ -38,6 +39,9 @@ pub(super) struct PlotKey {
     breaks: Vec<f64>,
     stretches: Vec<(f64, Position)>,
     settles: Vec<(f64, f64)>,
+    /// The stretches no reading hears a watch in, which the 2 s values
+    /// leave out (#2480).
+    unheard: Vec<(f64, f64)>,
 }
 
 /// A distribution's plot as worked out for its [`PlotKey`]: core's
@@ -153,9 +157,9 @@ impl TimegrapherApp {
     }
 
     /// The runs in the position the watch is in now, joined
-    /// ([`Session::current_runs`]): the 2 s values read them; the readings
-    /// and the steadiness tests read only their heard parts
-    /// ([`Self::heard_runs`]).
+    /// ([`Session::current_runs`]); the readings, the 2 s values and the
+    /// steadiness tests read only their heard parts ([`Self::heard_runs`];
+    /// the 2 s values leave out each stretch heard no watch in).
     pub(super) fn current_runs(&self) -> timegrapher_core::take_context::Stretches<Position> {
         self.session.current_runs(self.bench.take.position)
     }
@@ -164,20 +168,23 @@ impl TimegrapherApp {
     /// the watch is in now, settled: core's one rule for which windows a
     /// stretch takes ([`core_session::stretch_windows`], #636), so none
     /// overlaps a masked stretch or reaches across a break, as the
-    /// readings do.
+    /// readings do. Only where a watch is heard, as `series` reads them:
+    /// none reaches into a stretch no reading hears one in (#2480).
     pub(super) fn position_windows(&self) -> Vec<&timegrapher_core::amplitude::AmplitudeWindow> {
         let Some(live) = self.bench.recording.live.as_ref() else {
             return Vec::new();
         };
         let cuts = live.cuts();
         let runs = self.current_runs();
-        // None reaching into a hole in a run, as a mask leaves none (#1156).
+        // None reaching into a hole in a run or a stretch heard no watch
+        // in, as a mask leaves none (#1156).
+        let left_out = core_session::with_holes(&runs.holes, &self.heard().unheard());
         runs.read
             .iter()
             .flat_map(|&(a, b)| {
                 core_session::stretch_windows(&cuts, live.amplitude_windows(), a, b)
             })
-            .filter(|w| !core_session::window_in_mask(&runs.holes, w))
+            .filter(|w| !core_session::window_in_mask(&left_out, w))
             .collect()
     }
 
@@ -213,13 +220,11 @@ impl TimegrapherApp {
         let pal = theme::pal(ui);
         let short = !self.bench.panes_view.hist_readings;
         if reading == SeriesKind::Rate && short {
+            // None reaching into a stretch heard no watch in (#2480).
+            let left_out =
+                core_session::with_holes(&self.bench.take.masked, &self.heard().unheard());
             match self.bench.recording.live.as_ref() {
-                Some(live) => self
-                    .bench
-                    .panes_view
-                    .dist
-                    .rate_2s
-                    .refresh(live, &self.bench.take.masked),
+                Some(live) => self.bench.panes_view.dist.rate_2s.refresh(live, &left_out),
                 None => self.bench.panes_view.dist.rate_2s = RateTwoS::default(),
             }
         }
@@ -315,6 +320,7 @@ impl TimegrapherApp {
             breaks: live.map_or_else(Vec::new, |l| l.breaks().to_vec()),
             stretches: self.session.stretches(),
             settles: self.session.settles(),
+            unheard: self.heard().unheard(),
         }
     }
 

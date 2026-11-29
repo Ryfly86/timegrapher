@@ -375,11 +375,13 @@ pub(crate) struct Read {
     /// the reading counts them itself.
     pub pauses_unseen: Option<timegrapher_core::measure::Caveat>,
     /// The stretches left out, start and end, take seconds: masked by
-    /// hand, or a hole inside one position's run ([`TakeContext::spans`]).
+    /// hand, a hole inside one position's run ([`TakeContext::spans`]),
+    /// or, read heard only ([`read_heard`]), heard no watch in.
     pub masked: Vec<(f64, f64)>,
     /// The take's stretches read, audio seconds, when it is read in
     /// stretches ([`TakeContext::spans`]): `log` and `breaks` are then
-    /// the stretches joined end to end, already on `clock`.
+    /// the stretches joined end to end, already on `clock`. Read heard
+    /// only ([`read_heard`]), their heard parts.
     pub stretches: Option<Vec<(f64, f64)>>,
 }
 
@@ -398,17 +400,72 @@ pub(crate) fn read(
     lift: Option<f64>,
     train: Train,
 ) -> Result<Read, String> {
+    read_with(files, clock_args, cfg, lift, train, None)
+}
+
+/// [`read`], then only the stretches a watch is heard in, as the app's
+/// steadiness and distributions panes read them
+/// ([`timegrapher_core::heard_read::heard_read`], Norm on #2480): the
+/// heard flags from the take's readings averaged over `average_s`, built
+/// as the app's opened take builds them ([`trend_of`]). What `series`
+/// reads.
+pub(crate) fn read_heard(
+    files: &[PathBuf],
+    clock_args: ClockArgs,
+    cfg: &StreamConfig,
+    lift: Option<f64>,
+    train: Train,
+    average_s: f64,
+) -> Result<Read, String> {
+    read_with(files, clock_args, cfg, lift, train, Some(average_s))
+}
+
+/// The readings over time of `log`, each averaged over `average_s`, as
+/// the app's opened take and `analyze --trend` read them: core's one
+/// set-up ([`timegrapher_core::heard_read::reading_engine`]) on every beat
+/// of the take, its rates on `clock` where it corrects.
+pub(crate) fn trend_of(
+    log: &BeatLog,
+    analysis: &timegrapher_core::analysis::AnalysisConfig,
+    cuts: timegrapher_core::heard_read::Cuts,
+    clock: Option<&ClockFit>,
+    average_s: f64,
+) -> Vec<timegrapher_core::live::TrendReading> {
+    let cfg = timegrapher_core::live::LiveConfig {
+        analysis: analysis.clone(),
+        max_beats: usize::MAX,
+        ..Default::default()
+    };
+    let clock = clock.filter(|c| c.corrects());
+    timegrapher_core::heard_read::reading_engine(log.clone(), cfg, cuts, clock).trend(average_s)
+}
+
+fn read_with(
+    files: &[PathBuf],
+    clock_args: ClockArgs,
+    cfg: &StreamConfig,
+    lift: Option<f64>,
+    train: Train,
+    heard_at: Option<f64>,
+) -> Result<Read, String> {
     if let [path] = files {
         let manifest = path.join(take::MANIFEST);
         if manifest.is_file() {
-            return read_take((&manifest, None), clock_args, cfg, lift, train);
+            return read_take((&manifest, None), clock_args, cfg, lift, train, heard_at);
         }
         // A sound file its folder's session file lists is read as that
         // take's entries for it, as the app opens it (#1573).
         if let (false, Some(dir)) = (path.is_dir(), take_path::folder(path)) {
             if let Some((_, entries)) = take_path::take_of(path)? {
                 let manifest = dir.join(take::MANIFEST);
-                return read_take((&manifest, Some(entries)), clock_args, cfg, lift, train);
+                return read_take(
+                    (&manifest, Some(entries)),
+                    clock_args,
+                    cfg,
+                    lift,
+                    train,
+                    heard_at,
+                );
             }
         }
     }
@@ -445,6 +502,33 @@ pub(crate) fn read(
     let clock =
         crate::clock_cmd::AppliedClock::of(opened.clock, opened.clock_ppm, opened.clock_source);
     let (log, breaks, unlisted) = (opened.log, opened.breaks, opened.unlisted);
+    // Read heard only, the heard flags come from the recording's readings
+    // as the app reads a recording it opens: cut at its breaks.
+    let fit = clock.as_ref().map(|c| &c.fit);
+    let trend = heard_at.map(|average_s| {
+        let cuts = timegrapher_core::heard_read::Cuts {
+            breaks: &breaks,
+            ..Default::default()
+        };
+        (
+            average_s,
+            trend_of(&log, &cfg.analysis, cuts, fit, average_s),
+        )
+    });
+    let (log, breaks, masked) = match heard_of(trend.as_ref(), log.duration_s) {
+        Some(heard) => {
+            let r = timegrapher_core::heard_read::heard_read::<()>(
+                log,
+                breaks,
+                Vec::new(),
+                None,
+                Some(heard),
+                fit,
+            );
+            (r.log, r.breaks, r.masked)
+        }
+        None => (log, breaks, Vec::new()),
+    };
     Ok(Read {
         files,
         take: None,
@@ -461,9 +545,55 @@ pub(crate) fn read(
         unlisted,
         positions: None,
         pauses_unseen: None,
-        masked: Vec::new(),
+        masked,
         stretches: None,
     })
+}
+
+/// What tells which stretches a watch is heard in, from `trend`, the
+/// readings and the Average Over they were read at, for a take ending at
+/// `end_s`.
+fn heard_of(
+    trend: Option<&(f64, Vec<timegrapher_core::live::TrendReading>)>,
+    end_s: f64,
+) -> Option<timegrapher_core::heard_read::Heard<'_>> {
+    trend.map(|(average_s, trend)| timegrapher_core::heard_read::Heard {
+        trend,
+        average_s: *average_s,
+        end_s,
+    })
+}
+
+/// The wheels the session file `m` names, to name components after.
+fn wheels_of(m: &timegrapher_core::session::Manifest) -> Vec<Wheel> {
+    m.wheels
+        .iter()
+        .map(|(name, &period_s)| Wheel {
+            name: name.clone(),
+            period_s,
+        })
+        .collect()
+}
+
+/// A take's readings over `average_s`, read heard only: as the app's
+/// opened take reads them, cut at its breaks, moves and settlings, with
+/// its masks ([`trend_of`]).
+fn take_trend(
+    ctx: &TakeContext,
+    m: &timegrapher_core::session::Manifest,
+    log: &BeatLog,
+    cfg: &StreamConfig,
+    average_s: f64,
+) -> Vec<timegrapher_core::live::TrendReading> {
+    let (moves, settles) = ctx.positions(m);
+    let changes: Vec<f64> = moves.iter().map(|s| s.0).collect();
+    let cuts = timegrapher_core::heard_read::Cuts {
+        breaks: &ctx.breaks,
+        changes: &changes,
+        settles: &settles,
+        masked: &ctx.masked,
+    };
+    trend_of(log, &cfg.analysis, cuts, ctx.clock.as_ref(), average_s)
 }
 
 /// [`read`] of the take described by the session file `manifest`.
@@ -476,6 +606,7 @@ fn read_take(
     cfg: &StreamConfig,
     lift: Option<f64>,
     train: Train,
+    heard_at: Option<f64>,
 ) -> Result<Read, String> {
     let (m, base, _) = crate::session_cmd::load_manifest_file(manifest)?;
     let resolved_train = train.resolve_for_take(&m)?;
@@ -540,29 +671,29 @@ fn read_take(
     let stretches = ctx.spans(&m);
     let files: Vec<PathBuf> = ctx.files.iter().map(|f| f.path.clone()).collect();
     note_join_order(&files);
+    let trend = heard_at.map(|average_s| (average_s, take_trend(&ctx, &m, &log, &cfg, average_s)));
     let clock = crate::clock_cmd::AppliedClock::of(ctx.clock, ctx.clock_ppm, ctx.clock_source);
-    let (mut log, mut breaks, mut masked) = (log, ctx.breaks, ctx.masked);
-    // Every stretch left out, masked by hand or a hole, is cut at both
-    // ends, as `session` cuts a mask (#1185): no reading spans one.
-    let holes = stretches.as_ref().map_or(&[][..], |s| &s.holes[..]);
-    timegrapher_core::session::leave_out(&mut log, &mut breaks, &mut masked, holes);
-    let stretches = stretches.map(|s| s.read);
-    let pauses_unseen = stretches
+    let fit = clock.as_ref().map(|c| &c.fit);
+    // Every stretch left out, masked by hand, a hole, or (read heard only)
+    // heard no watch in, is cut at both ends, as `session` cuts a mask
+    // (#1185): no reading spans one. Read in stretches, they are then
+    // joined end to end on the clock.
+    let heard = heard_of(trend.as_ref(), log.duration_s);
+    let read = timegrapher_core::heard_read::heard_read(
+        log,
+        ctx.breaks,
+        ctx.masked,
+        stretches.as_ref(),
+        heard,
+        fit,
+    );
+    let pauses_unseen = read
+        .runs
         .as_deref()
-        .and_then(|spans| joined::pauses_unseen(spans, &breaks, clock.as_ref().map(|c| &c.fit)));
-    let (log, breaks) = match &stretches {
-        Some(spans) => joined::join(&log, spans, &breaks, clock.as_ref().map(|c| &c.fit)),
-        None => (log, breaks),
-    };
+        .and_then(|spans| joined::pauses_unseen(spans, &read.on_take, fit));
+    let (log, breaks, masked, stretches) = (read.log, read.breaks, read.masked, read.runs);
     let name = files.first().cloned().unwrap_or_else(|| base.clone());
-    let wheels = m
-        .wheels
-        .iter()
-        .map(|(name, &period_s)| Wheel {
-            name: name.clone(),
-            period_s,
-        })
-        .collect();
+    let wheels = wheels_of(&m);
     Ok(Read {
         files,
         take: Some(manifest.to_path_buf()),

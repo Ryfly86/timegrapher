@@ -8,6 +8,17 @@ series, runs the tests below on each, and states what they find with
 the statistics behind it. It does not say whether a watch is good or
 bad; that is for the person or the agent reading the facts.
 
+It reads only the stretches a watch is heard in, as the app's
+Steadiness, Isochronism and Distributions panes do (#2480). A stretch no
+reading hears a watch in (the stand's noise, or silence) is left out and
+cut at both ends on the take's own time, as a mask is, before a take in
+positions is joined: no reading, 2 s window or test spans it. Whether a
+watch is heard comes from the take's readings over `--reading` seconds
+(10 s by default, the app's Average Over), the same readings and `heard`
+flags as `analyze --trend` writes. `input.settings.masked` lists each
+stretch left out, these included, and a take in positions'
+`input.settings.stretches` gives the heard parts of its runs.
+
 Each series' headline leads with the first of these that the tests
 detect, and adds a sentence for the others:
 

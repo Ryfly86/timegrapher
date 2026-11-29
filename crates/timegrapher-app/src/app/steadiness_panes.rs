@@ -267,66 +267,80 @@ impl TimegrapherApp {
     /// "5 minutes of beats" and "Tested over" count, with the wait.
     pub(super) fn heard_runs(&self) -> timegrapher_core::take_context::Stretches<Position> {
         let mut runs = self.current_runs();
-        let end = self
-            .bench
-            .recording
-            .live
-            .as_ref()
-            .map_or(0.0, |l| l.duration_s());
-        runs.read = timegrapher_core::live::heard_spans(
-            &self.bench.results.trend,
-            self.bench.take.average_s,
-            &runs.read,
-            end,
-        );
+        runs.read = self.heard().within(&runs.read);
         runs.at = vec![self.bench.take.position; runs.read.len()];
         runs
     }
 
-    /// What the steadiness tests read of the session, and the cuts they
-    /// stop at ([`Self::steady_log`] of the position's heard `runs`): each
-    /// stretch no reading hears a watch in left out and cut at both ends,
-    /// as a mask is, so nothing bridges it, on the take's own time or
-    /// joined (Norm on #2451).
+    /// What tells which stretches of the take a watch is heard in: its
+    /// readings at the Average Over ([`timegrapher_core::heard_read::Heard`]).
+    pub(super) fn heard(&self) -> timegrapher_core::heard_read::Heard<'_> {
+        timegrapher_core::heard_read::Heard {
+            trend: &self.bench.results.trend,
+            average_s: self.bench.take.average_s,
+            end_s: self
+                .bench
+                .recording
+                .live
+                .as_ref()
+                .map_or(0.0, |l| l.duration_s()),
+        }
+    }
+
+    /// What the steadiness tests and the Distributions readings read of
+    /// the session, and the cuts they stop at, as `timegrapher series`
+    /// reads it (core `heard_read`, Norm on #2480): [`Self::steady_log`],
+    /// with each stretch no reading hears a watch in left out and cut at
+    /// both ends on the take's own time, as a mask is, so nothing bridges
+    /// it, and only the heard parts of the position's `runs` joined (#2451).
     pub(super) fn steady_read(
         &self,
         runs: &timegrapher_core::take_context::Stretches<Position>,
         clock: Option<&timegrapher_core::clock::ClockFit>,
     ) -> Option<(BeatLog, Vec<timegrapher_core::breaks::Break>)> {
-        let live = self.bench.recording.live.as_ref()?;
-        let unheard = timegrapher_core::live::unheard_spans(
-            &self.bench.results.trend,
-            self.bench.take.average_s,
-            live.duration_s(),
-        );
-        let masked = timegrapher_core::session::with_holes(live.masked(), &unheard);
-        let log = steady::log_masked(live, &masked)?;
-        Some(self.steady_log(log, runs, clock))
+        let log = steady::log_of(self.bench.recording.live.as_ref()?)?;
+        Some(self.read_cut(log, runs, Some(self.heard()), clock))
     }
 
     /// What the steadiness tests read of `log`, and the cuts they stop at:
     /// a take with no position marked whole, at its own breaks with the time
     /// each gap held and every other jump, as `timegrapher series` reads it;
     /// else the position's `runs` joined end to end on the take's `clock`
-    /// ([`steady::join`]), each hole in a run left out and cut at both ends.
+    /// (core `joined::join`), each hole in a run left out and cut at both
+    /// ends.
+    #[cfg(test)]
     pub(super) fn steady_log(
         &self,
-        mut log: BeatLog,
+        log: BeatLog,
         runs: &timegrapher_core::take_context::Stretches<Position>,
         clock: Option<&timegrapher_core::clock::ClockFit>,
     ) -> (BeatLog, Vec<timegrapher_core::breaks::Break>) {
-        let mut opened = self.bench.take.take_breaks.clone().unwrap_or_default();
-        if self.session.stretches().is_empty() {
-            let breaks = steady::reading_breaks(opened, &log);
-            (log, breaks)
+        self.read_cut(log, runs, None, clock)
+    }
+
+    /// What the steadiness tests read of `log` (as `steady_log`), read
+    /// only where `heard` hears a watch when
+    /// given: core's one cut ([`timegrapher_core::heard_read::heard_read`]).
+    /// The masks by hand are already out of `log`, cut among its jumps
+    /// (`steady::log_of`).
+    fn read_cut(
+        &self,
+        log: BeatLog,
+        runs: &timegrapher_core::take_context::Stretches<Position>,
+        heard: Option<timegrapher_core::heard_read::Heard>,
+        clock: Option<&timegrapher_core::clock::ClockFit>,
+    ) -> (BeatLog, Vec<timegrapher_core::breaks::Break>) {
+        let opened = self.bench.take.take_breaks.clone().unwrap_or_default();
+        let whole = self.session.stretches().is_empty();
+        let breaks = if whole {
+            steady::reading_breaks(opened, &log)
         } else {
-            // A hole in a run is left out and cut at both ends, as `series`
-            // reads a take's holes (#1156). The masks by hand are already
-            // out of `log`, cut among its jumps (`steady::log_of`).
-            let mut no_masks = Vec::new();
-            timegrapher_core::session::leave_out(&mut log, &mut opened, &mut no_masks, &runs.holes);
-            steady::join(&log, &runs.read, &opened, clock)
-        }
+            opened
+        };
+        let runs = (!whole).then_some(runs);
+        let r =
+            timegrapher_core::heard_read::heard_read(log, breaks, Vec::new(), runs, heard, clock);
+        (r.log, r.breaks)
     }
 
     /// While the steadiness tests run: a spinner, the step they're on and

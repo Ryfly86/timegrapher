@@ -1,0 +1,159 @@
+//! What a take's steadiness tests and distributions read of it: only the
+//! stretches a watch is heard in (Norm on #2480). A stretch no reading
+//! hears a watch in is the stand, not the watch (#2183: silence is not
+//! beats), so each is a cut: left out and cut at both ends on the take's
+//! own time, before any join, as a mask is (#2451). One set-up for the
+//! readings the heard flags come from ([`reading_engine`]) and one cut
+//! ([`heard_read`]), which the app's Steadiness, Isochronism and
+//! Distributions panes and `timegrapher series` all read through, so they
+//! read the same beats.
+
+use crate::breaks::Break;
+use crate::clock::ClockFit;
+use crate::live::{LiveAnalyzer, LiveConfig, TrendReading};
+use crate::stream::BeatLog;
+use crate::take_context::Stretches;
+
+/// Where a take's readings are cut and what they leave out, in take
+/// seconds, for [`reading_engine`]: its breaks, its changes of position
+/// and the settling before each, and its masks by hand.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Cuts<'a> {
+    pub breaks: &'a [Break],
+    pub changes: &'a [f64],
+    pub settles: &'a [(f64, f64)],
+    pub masked: &'a [(f64, f64)],
+}
+
+/// The engine a take's readings over time are read on, from its beat
+/// `log` on `cfg`: no reading fits across one of the take's breaks, a move
+/// or a settling's end ([`crate::take::reading_cuts`]), each settling is
+/// left out as a mask is, so no reading falls where the watch was just
+/// handled (#1233), and the rates are on `clock`. The one set-up of an
+/// opened take's readings: the app's, `analyze --trend`'s and `series`'s
+/// heard flags all come from it.
+pub fn reading_engine(
+    log: BeatLog,
+    cfg: LiveConfig,
+    cuts: Cuts,
+    clock: Option<&ClockFit>,
+) -> LiveAnalyzer {
+    let mut live = LiveAnalyzer::from_log(log, cfg);
+    live.set_breaks(crate::take::reading_cuts(
+        cuts.breaks,
+        cuts.changes,
+        cuts.settles,
+    ));
+    live.set_masked(&crate::session::with_holes(cuts.masked, cuts.settles));
+    live.set_rate_clock(clock);
+    live
+}
+
+/// What tells which of a take's stretches a watch is heard in: its
+/// readings over time, each averaged over `average_s` (the Average Over;
+/// `series --reading`), and where the take ends, seconds.
+#[derive(Debug, Clone, Copy)]
+pub struct Heard<'a> {
+    pub trend: &'a [TrendReading],
+    pub average_s: f64,
+    pub end_s: f64,
+}
+
+impl Heard<'_> {
+    /// The stretches of the take no reading hears a watch in, in time
+    /// order ([`crate::live::unheard_spans`]): none before the first
+    /// reading, while nothing is known either way.
+    pub fn unheard(&self) -> Vec<(f64, f64)> {
+        crate::live::unheard_spans(self.trend, self.average_s, self.end_s)
+    }
+
+    /// What [`heard_read`] leaves out: [`Self::unheard`], or with no
+    /// reading at all the whole take, since none of it is known to hold a
+    /// watch (#2183: silence is not beats), as [`Self::within`] reads it.
+    fn left_out(&self) -> Vec<(f64, f64)> {
+        if self.trend.is_empty() && self.end_s > 0.0 {
+            return vec![(0.0, self.end_s)];
+        }
+        self.unheard()
+    }
+
+    /// The parts of the stretches `spans` a watch was heard in
+    /// ([`crate::live::heard_spans`]): none with no reading at all.
+    pub fn within(&self, spans: &[(f64, f64)]) -> Vec<(f64, f64)> {
+        crate::live::heard_spans(self.trend, self.average_s, spans, self.end_s)
+    }
+}
+
+/// A take as its steadiness tests and distributions read it
+/// ([`heard_read`]).
+#[derive(Debug, Clone)]
+pub struct HeardRead {
+    /// The beats read: a take read whole on its own time, or in
+    /// positions the heard parts of the runs joined end to end on the
+    /// take's clock.
+    pub log: BeatLog,
+    /// The cuts the readings stop at.
+    pub breaks: Vec<Break>,
+    /// The cuts on the take's own time, before any join: `breaks` for a
+    /// take read whole.
+    pub on_take: Vec<Break>,
+    /// Every stretch left out on the take's time, start and end: masked by
+    /// hand, a hole in a run, or heard no watch in.
+    pub masked: Vec<(f64, f64)>,
+    /// The stretches no reading hears a watch in, which `masked` holds.
+    pub unheard: Vec<(f64, f64)>,
+    /// The runs read, their heard parts, when the take is read in
+    /// positions.
+    pub runs: Option<Vec<(f64, f64)>>,
+}
+
+/// A take's beat `log`, cut at `breaks` with its masks by hand `masked`
+/// already out of it, as its steadiness tests and distributions read it:
+/// every stretch `heard` hears no watch in left out with the holes of
+/// its runs (`stretches`, when it is read in positions), each cut at both
+/// ends on the take's own time as a mask is ([`crate::session::leave_out`]);
+/// then, read in positions, the heard parts of the runs joined end to end
+/// on `clock` ([`crate::joined::join`]). A take with every reading heard
+/// reads exactly as with no cut, and as with no `heard` at all, which is
+/// how `long` and `bundle` read a take: its holes alone left out.
+pub fn heard_read<P>(
+    mut log: BeatLog,
+    mut breaks: Vec<Break>,
+    mut masked: Vec<(f64, f64)>,
+    stretches: Option<&Stretches<P>>,
+    heard: Option<Heard>,
+    clock: Option<&ClockFit>,
+) -> HeardRead {
+    let unheard = heard.map_or_else(Vec::new, |h| h.left_out());
+    let holes = stretches.map_or(&[][..], |s| &s.holes[..]);
+    let cut = if unheard.is_empty() {
+        holes.to_vec()
+    } else {
+        crate::session::with_holes(holes, &unheard)
+    };
+    crate::session::leave_out(&mut log, &mut breaks, &mut masked, &cut);
+    let Some(s) = stretches else {
+        return HeardRead {
+            log,
+            on_take: breaks.clone(),
+            breaks,
+            masked,
+            unheard,
+            runs: None,
+        };
+    };
+    let runs = heard.map_or_else(|| s.read.clone(), |h| h.within(&s.read));
+    let (joined, joined_breaks) = crate::joined::join(&log, &runs, &breaks, clock);
+    HeardRead {
+        log: joined,
+        breaks: joined_breaks,
+        on_take: breaks,
+        masked,
+        unheard,
+        runs: Some(runs),
+    }
+}
+
+#[cfg(test)]
+#[path = "heard_read_tests.rs"]
+mod tests;

@@ -54,7 +54,7 @@ pub fn run(o: Options) -> Result<(), String> {
         masked,
         stretches,
         ..
-    } = crate::long::read(
+    } = crate::long::read_heard(
         o.files,
         crate::long::ClockArgs {
             log: o.clock_log,
@@ -64,7 +64,11 @@ pub fn run(o: Options) -> Result<(), String> {
         &o.stream,
         o.lift,
         o.train,
+        o.check.rate_reading_s,
     )?;
+    // Read only where a watch is heard, as the app's panes read it
+    // (#2480): each stretch heard no watch in is in `masked`, its heard
+    // flags from readings over `reading_s`.
     let meshes = resolved_train.meshes();
     let mut lc = LongConfig {
         wheels: resolved_train.wheels(log.bph),
