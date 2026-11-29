@@ -1966,12 +1966,14 @@ impl Library {
     ) -> Result<PathBuf, String> {
         self.writable()?;
         // A recorder still writing here would leave half a take in the
-        // watch (#2582): a lone sound file is checked by its folder.
-        add::not_being_recorded(if from.is_dir() {
-            from
-        } else {
-            from.parent().unwrap_or(from)
-        })?;
+        // watch (#2582): a lone sound file is checked by its folder, and
+        // a link to one by the real file's folder.
+        let real = from.is_symlink().then(|| resolved(from));
+        if from.is_dir() {
+            add::not_being_recorded(from)?;
+        } else if let Some(folder) = real.as_deref().unwrap_or(from).parent() {
+            add::not_being_recorded(folder)?;
+        }
         self.not_already_in(from)?;
         let to_watch = self
             .watches
