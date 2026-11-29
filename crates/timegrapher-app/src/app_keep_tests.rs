@@ -234,9 +234,12 @@ fn a_takes_row_shows_its_own_reading_from_core() {
     let report = take.join(timegrapher_core::take::REPORT_DIR);
     std::fs::create_dir_all(&report).unwrap();
     std::fs::write(report.join("summary.json"), "{}").unwrap();
-    app.watches_view
-        .take_readings
-        .want(&take, t.bytes + 2, &ctx);
+    let Ok(Some(l)) = &mut app.library else {
+        panic!("no library")
+    };
+    l.scan();
+    let at = l.readings_revision();
+    app.watches_view.take_readings.want(&take, &at, &ctx);
     assert_eq!(app.watches_view.take_readings.reading(&take), Some(&want));
     app.watches_view.take_readings.wait();
     assert_eq!(app.watches_view.take_readings.reading(&take), Some(&want));
@@ -1420,10 +1423,10 @@ fn a_moved_takes_lift_becomes_known_from_its_watch() {
     let mut w = library::Watch::new("Own");
     w.lift = Some(52.0);
     let mut doc: toml_edit::DocumentMut = "lift = 52\nlift_known = false\n".parse().unwrap();
-    assert!(super::watches_pane::settings_of(&mut doc, &w, &cal));
+    assert!(library::settings_of(&mut doc, &w, &cal.user));
     assert_eq!(doc.get("lift_known").and_then(|i| i.as_bool()), Some(true));
     // Already so: nothing changes, and nothing is read again.
-    assert!(!super::watches_pane::settings_of(&mut doc, &w, &cal));
+    assert!(!library::settings_of(&mut doc, &w, &cal.user));
 }
 
 /// A watch whose calibre's rate, or its own, is outside 12,000 to 72,000
@@ -1438,7 +1441,7 @@ fn a_watch_rate_outside_the_range_files_a_take_on_auto() {
     for w in [&iwc, &own] {
         assert_eq!(cal.watch_bph(w), None, "{}", w.name);
         let mut doc = toml_edit::DocumentMut::new();
-        super::watches_pane::settings_of(&mut doc, w, &cal);
+        library::settings_of(&mut doc, w, &cal.user);
         assert!(doc.get("bph").is_none(), "{}: {doc}", w.name);
     }
     assert_eq!(cal.bph("IWC 9520"), None);

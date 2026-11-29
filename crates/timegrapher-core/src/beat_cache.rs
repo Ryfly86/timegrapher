@@ -21,6 +21,11 @@
 //! server and the tests read the sound every time. The copies live in the
 //! system's cache folder ([`default_dir`]), never beside the take, and
 //! deleting that folder only makes the next open slow.
+//!
+//! A recording still being written keeps no copy, as it may grow. Its
+//! beats are held instead ([`Unkept`]), so the take just stopped, read
+//! whole at Stop, leaves them for its saved copy's open once that is
+//! written, keyed to the copy's own files (#2167).
 
 use crate::amplitude::AmplitudeWindow;
 use crate::beats::Beat;
@@ -35,8 +40,10 @@ use std::time::{Duration, SystemTime};
 /// The layout's name and version, first in every copy.
 /// Version 2 adds each window's culled sides' edges (#1333); 3, whether
 /// the lock-on template was kept (`lock_template_kept`, #1503); 4, each
-/// window's sides withheld as too faint to read (#1738).
-pub const FORMAT: &[u8; 16] = b"timegrapher.bc/4";
+/// window's sides withheld as too faint to read (#1738); 5, whether its
+/// sides disagree and which sides' amplitudes that left out (#1788); 6,
+/// whether the rate was only guessed (`rate_guessed`, #2548).
+pub const FORMAT: &[u8; 16] = b"timegrapher.bc/6";
 /// Bytes in each span of a sound file read into the key.
 const HEAD_BYTES: usize = 1 << 16;
 /// Spans of each sound file read into the key: the first at its start,
@@ -162,9 +169,207 @@ pub fn write(
     if files.iter().any(|f| recently_changed(f)) {
         return Ok(());
     }
-    let Some(key) = key(files, cfg) else {
-        return Ok(());
-    };
+    match key(files, cfg) {
+        Some(key) => put(dir, &key, log, peak),
+        None => Ok(()),
+    }
+}
+
+/// Whether `files` are a recording's that is still being written: one
+/// in a folder a recorder holds now ([`crate::recorder::in_use`]), as
+/// the take just stopped is until it ends. No copy of them is kept, as
+/// they may grow; their beats may be held instead ([`Unkept::of`]).
+pub fn being_recorded(files: &[&Path]) -> bool {
+    files
+        .iter()
+        .any(|f| f.parent().is_some_and(crate::recorder::in_use))
+}
+
+/// The beats found in the sound `paths` read with `cfg`, as an open
+/// finds them: from the copy kept in `cache` when it has one that
+/// matches, else from the sound, telling `progress` how far through,
+/// then kept there, or held ([`keep_or_hold`]); with the loudest
+/// sample's size. Named `file` in its errors.
+pub(crate) fn sound_log(
+    cache: Option<&Path>,
+    paths: &[&Path],
+    cfg: &StreamConfig,
+    file: &str,
+    mut progress: impl FnMut(f64, f64),
+) -> Result<(BeatLog, f32, Option<Unkept>), String> {
+    let mut total_s = 0.0;
+    for p in paths {
+        let i = crate::audio::info(p).map_err(|err| format!("{}: {err}", p.display()))?;
+        total_s += i.frames.unwrap_or(0) as f64 / i.sample_rate as f64;
+    }
+    if let Some((log, peak)) = cache.and_then(|d| read(d, paths, cfg)) {
+        progress(total_s, total_s);
+        return Ok((log, peak, None));
+    }
+    let before = recorded_frames(paths);
+    let (log, peak) = crate::stream::analyze_files_peak(paths, cfg, |done_s| {
+        progress(done_s, total_s.max(done_s))
+    })
+    .map_err(|err| format!("{file}: {err}"))?;
+    let unkept = keep_or_hold(cache, paths, cfg, (&log, peak), before);
+    Ok((log, peak, unkept))
+}
+
+/// How much sound `files` hold, taken before they are read, when they
+/// are a recording still being written ([`being_recorded`]), which may
+/// grow while it is read: for [`keep_or_hold`].
+fn recorded_frames(files: &[&Path]) -> Option<Frames> {
+    being_recorded(files).then(|| frames(files)).flatten()
+}
+
+/// Keep the beats `log` and loudest sample `peak` of `files`, read with
+/// `cfg`, in `cache` when there is one ([`write`]); but for a recording
+/// still being written, hold them instead, for a saved copy of it to
+/// keep (#2167), from what it held `before` ([`recorded_frames`]). A
+/// copy that can't be kept only costs the next open its time.
+fn keep_or_hold(
+    cache: Option<&Path>,
+    files: &[&Path],
+    cfg: &StreamConfig,
+    (log, peak): (&BeatLog, f32),
+    before: Option<Frames>,
+) -> Option<Unkept> {
+    if being_recorded(files) {
+        return before.and_then(|b| Unkept::of(files, cfg, (log, peak), b));
+    }
+    if let Some(d) = cache {
+        let _ = write(d, files, cfg, log, peak);
+    }
+    None
+}
+
+/// Beats read from sound files still being written, so [`write`] kept no
+/// copy of them ([`being_recorded`]), held with what they were read from
+/// (#2167): the take just stopped, read whole before it is saved.
+#[derive(Clone, Debug)]
+pub struct Unkept {
+    cfg: StreamConfig,
+    /// The sound read, sample by sample.
+    sound: Sound,
+    log: BeatLog,
+    peak: f32,
+}
+
+impl Unkept {
+    /// The beats `log` and loudest sample `peak` read with `cfg` from
+    /// the sound `files`, which held `before` ([`frames`], taken before
+    /// they were read), held with every sample of the files: none unless
+    /// `log` read exactly that much sound and the files still hold it,
+    /// so nothing written meanwhile is in it.
+    pub fn of(
+        files: &[&Path],
+        cfg: &StreamConfig,
+        (log, peak): (&BeatLog, f32),
+        before: Frames,
+    ) -> Option<Self> {
+        if !before.read_whole_by(log) {
+            return None;
+        }
+        let sound = sound(files).filter(|s| s.frames == before)?;
+        Some(Unkept {
+            cfg: cfg.clone(),
+            sound,
+            log: log.clone(),
+            peak,
+        })
+    }
+
+    /// Keep these beats in `dir` as the beats of `to`, a saved copy of
+    /// the sound they were read from, so its open finds them: only when
+    /// `to` decodes to the very samples read, split between as many files
+    /// in the same places, at the same rate (it is read whole to check).
+    /// `to` is a copy written and closed, so it is kept however recently
+    /// it changed. Whether a copy was kept.
+    pub fn keep_as(&self, dir: &Path, to: &[&Path]) -> io::Result<bool> {
+        if frames(to).as_ref() != Some(&self.sound.frames)
+            || sound(to).as_ref() != Some(&self.sound)
+        {
+            return Ok(false);
+        }
+        let Some(key) = key(to, &self.cfg) else {
+            return Ok(false);
+        };
+        put(dir, &key, &self.log, self.peak).map(|()| true)
+    }
+}
+
+/// How much sound some files hold: their sample rate and each one's
+/// length in frames, in order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Frames {
+    rate: u32,
+    each: Vec<u64>,
+}
+
+impl Frames {
+    /// Whether `log` read all of this sound, no more and no less.
+    fn read_whole_by(&self, log: &BeatLog) -> bool {
+        let total: u64 = self.each.iter().sum();
+        log.sample_rate == self.rate && log.duration_s == total as f64 / f64::from(self.rate)
+    }
+}
+
+/// Sound as read: how much of it in each file, and a SHA-256 of every
+/// sample as decoded for reading ([`crate::audio::stream`]), file by file.
+#[derive(Clone, Debug, PartialEq)]
+struct Sound {
+    frames: Frames,
+    samples: [u8; 32],
+}
+
+/// `files` decoded whole, as [`Sound`]; none when one can't be read or
+/// has another rate.
+fn sound(files: &[&Path]) -> Option<Sound> {
+    let mut h = Sha256::new();
+    let mut rate = None;
+    let mut each = Vec::with_capacity(files.len());
+    for f in files {
+        let mut n = 0_u64;
+        let mut bytes = Vec::new();
+        let info = crate::audio::stream(f, 1 << 14, |b| {
+            n += b.len() as u64;
+            bytes.clear();
+            bytes.extend(b.iter().flat_map(|s| s.to_bits().to_le_bytes()));
+            h.update(&bytes);
+        })
+        .ok()?;
+        if *rate.get_or_insert(info.sample_rate) != info.sample_rate {
+            return None;
+        }
+        // Where one file ends, so the same samples split otherwise differ.
+        h.update(n.to_le_bytes());
+        each.push(n);
+    }
+    let frames = Frames { rate: rate?, each };
+    Some(Sound {
+        frames,
+        samples: h.finalize().into(),
+    })
+}
+
+/// How much sound `files` hold, from their headers; none when one can't
+/// be read, gives no length or has another rate.
+pub fn frames(files: &[&Path]) -> Option<Frames> {
+    let mut rate = None;
+    let mut each = Vec::with_capacity(files.len());
+    for f in files {
+        let i = crate::audio::info(f).ok()?;
+        if *rate.get_or_insert(i.sample_rate) != i.sample_rate {
+            return None;
+        }
+        each.push(i.frames?);
+    }
+    Some(Frames { rate: rate?, each })
+}
+
+/// Keep `log` and `peak` in `dir` under `key`, then hold the folder to
+/// [`KEEP_BYTES`].
+fn put(dir: &Path, key: &str, log: &BeatLog, peak: f32) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
     gz.write_all(&encode(log, peak))?;
@@ -174,7 +379,7 @@ pub fn write(
     let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let part = dir.join(format!("{key}.{}-{n}.part", std::process::id()));
     fs::write(&part, &bytes)?;
-    crate::recorder::rename_settled(&part, &dir.join(&key)).inspect_err(|_| {
+    crate::recorder::rename_settled(&part, &dir.join(key)).inspect_err(|_| {
         let _ = fs::remove_file(&part);
     })?;
     hold_to(dir, KEEP_BYTES);
@@ -225,6 +430,7 @@ pub fn encode(log: &BeatLog, peak: f32) -> Vec<u8> {
     o.extend_from_slice(&peak.to_le_bytes());
     o.extend_from_slice(&(log.clipped_samples as u64).to_le_bytes());
     o.push(u8::from(log.lock_template_kept));
+    o.push(u8::from(log.rate_guessed));
     len(&mut o, log.beats.len());
     for b in &log.beats {
         o.extend_from_slice(&b.index.to_le_bytes());
@@ -244,7 +450,15 @@ pub fn encode(log: &BeatLog, peak: f32) -> Vec<u8> {
             }
         }
         let [e, d] = w.faint_withheld();
-        o.push(u8::from(e) | u8::from(d) << 1);
+        let x = w.extra();
+        let [me, md] = x.sides_moved;
+        o.push(
+            u8::from(e)
+                | u8::from(d) << 1
+                | u8::from(me) << 2
+                | u8::from(md) << 3
+                | u8::from(x.sides_disagree) << 4,
+        );
         for h in w.sound_1 {
             o.extend_from_slice(&h.to_le_bytes());
         }
@@ -356,6 +570,11 @@ pub fn decode(bytes: &[u8]) -> Option<(BeatLog, f32)> {
         [1] => true,
         _ => return None,
     };
+    let rate_guessed = match r.take::<1>()? {
+        [0] => false,
+        [1] => true,
+        _ => return None,
+    };
     let n = r.len(20)?;
     let beats = (0..n)
         .map(|_| {
@@ -387,6 +606,7 @@ pub fn decode(bytes: &[u8]) -> Option<(BeatLog, f32)> {
     }
     let log = BeatLog {
         lock_template_kept,
+        rate_guessed,
         sample_rate,
         duration_s,
         bph,
@@ -418,7 +638,7 @@ fn read_window(r: &mut Bytes) -> Option<AmplitudeWindow> {
     let [even_deg, odd_deg, beat_error_ms, beat_error_unlock_ms, even_unlock_ms, odd_unlock_ms, even_drop_ms, odd_drop_ms, eu, ed, ou, od] =
         v;
     let faint = r.u8()?;
-    if faint > 3 {
+    if faint > 31 {
         return None;
     }
     let sound_1 = [r.f32()?, r.f32()?];
@@ -451,6 +671,8 @@ fn read_window(r: &mut Bytes) -> Option<AmplitudeWindow> {
         ];
         x.outlier_deg = outliers;
         x.faint_withheld = [faint & 1 != 0, faint & 2 != 0];
+        x.sides_moved = [faint & 4 != 0, faint & 8 != 0];
+        x.sides_disagree = faint & 16 != 0;
     });
     Some(w)
 }

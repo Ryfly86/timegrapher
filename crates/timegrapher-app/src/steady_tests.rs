@@ -896,6 +896,7 @@ fn a_takes_clock_corrects_the_readings_drawn() {
 fn context_log() -> BeatLog {
     BeatLog {
         lock_template_kept: false,
+        rate_guessed: false,
         sample_rate: 48000,
         duration_s: 120.0,
         bph: 28800,
@@ -937,6 +938,28 @@ fn an_opened_take_keeps_the_sides_it_named_by_count() {
         "{:?}",
         m.caveats
     );
+}
+
+#[test]
+fn an_opened_take_keeps_its_lock_template_caveat() {
+    // A file whose first chunk was read with the short template (#1503):
+    // the log the readings come from says so, as session's does, and its
+    // whole take carries core's caveat (#2536).
+    let mut log = context_log();
+    log.lock_template_kept = true;
+    let live = LiveAnalyzer::from_log(log, LiveConfig::default());
+    let derived = log_of(&live).expect("log");
+    assert!(derived.lock_template_kept);
+    let m = timegrapher_core::session::measure(&derived, None, 0.0, 120.0);
+    assert!(
+        m.caveats
+            .contains(&timegrapher_core::measure::Caveat::LockTemplateKept),
+        "{:?}",
+        m.caveats
+    );
+    // One read without it carries none.
+    let plain = LiveAnalyzer::from_log(context_log(), LiveConfig::default());
+    assert!(!log_of(&plain).expect("log").lock_template_kept);
 }
 
 #[test]
@@ -1154,6 +1177,7 @@ fn views_leave_out_a_rate_reading_over_a_dropout() {
         .collect();
     let log = BeatLog {
         lock_template_kept: false,
+        rate_guessed: false,
         sample_rate: 48000,
         duration_s: 200.0,
         bph: 28800,
@@ -1444,6 +1468,7 @@ fn a_repeats_note_is_hover_only_on_a_short_plot() {
         .collect();
     let log = BeatLog {
         lock_template_kept: false,
+        rate_guessed: false,
         sample_rate: 48000,
         duration_s: 1200.0,
         bph: 28800,
@@ -1978,6 +2003,7 @@ fn allan_session_from(first: usize) -> Steadiness {
         .collect();
     let log = BeatLog {
         lock_template_kept: false,
+        rate_guessed: false,
         sample_rate: 48000,
         duration_s: 1200.0,
         bph: 28800,

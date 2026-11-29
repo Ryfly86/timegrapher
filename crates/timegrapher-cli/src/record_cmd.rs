@@ -269,8 +269,10 @@ fn place(o: &mut Options) -> Result<Placed, String> {
     })
 }
 
-/// Every take is kept and added to the session; the report states what
-/// was measured.
+/// Every take is kept and added to the session, unless the session file
+/// changed while it recorded and now gives another beat rate or lift: then
+/// it is kept on its own and refused (#2407). The report states what was
+/// measured.
 pub fn run(o: &Options) -> Result<(), String> {
     let (o, rep, settings) = record(o)?;
     if o.json {
@@ -321,14 +323,8 @@ fn record(o: &Options) -> Result<(Options, Report, serde_json::Value), String> {
     Ok((o, rep, settings))
 }
 
-/// Say that the calibre's beat rate was set aside, when no other rate is
-/// set, so the take is read on Auto (Norm on #2321).
-fn say_calibre_set_aside(calibre: Option<&take::Calibre>, bph: Option<u32>) {
-    if let Some(note) = calibre_set_aside_note(calibre, bph) {
-        eprintln!("{note}");
-    }
-}
-
+/// The note that the calibre's beat rate was set aside, when no other
+/// rate is set, so the take is read on Auto (Norm on #2321).
 fn calibre_set_aside_note(calibre: Option<&take::Calibre>, bph: Option<u32>) -> Option<String> {
     use timegrapher_core::set_rate;
     let why = set_rate::set_aside_why(calibre).filter(|_| bph.is_none())?;
@@ -427,6 +423,13 @@ fn record_in(
 }
 
 fn settings(o: &Options) -> Result<Settings, String> {
+    let (m, user) = session_file(o)?;
+    settings_with(o, m, &user)
+}
+
+/// The session folder's session file, if it has one, and the user's
+/// calibres when a calibre is named.
+fn session_file(o: &Options) -> Result<(Option<Manifest>, UserCalibres), String> {
     let file = o.dir().join(MANIFEST);
     let m: Option<Manifest> = if file.is_file() {
         let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -451,14 +454,31 @@ fn settings(o: &Options) -> Result<Settings, String> {
     } else {
         UserCalibres::default()
     };
-    settings_with(o, m, &user)
+    Ok((m, user))
 }
 
+/// The settings [`resolved`] gives, saying first when the calibre's beat
+/// rate is set aside.
 fn settings_with(
     o: &Options,
     m: Option<Manifest>,
     user: &UserCalibres,
 ) -> Result<Settings, String> {
+    let (set, note) = resolved(o, m, user)?;
+    if let Some(note) = note {
+        eprintln!("{note}");
+    }
+    Ok(set)
+}
+
+/// The settings a take recorded with `o` into a folder with session file
+/// `m` gets, or why they can't join it, and the note saying the
+/// calibre's beat rate is set aside, if it is.
+fn resolved(
+    o: &Options,
+    m: Option<Manifest>,
+    user: &UserCalibres,
+) -> Result<(Settings, Option<String>), String> {
     let file = o.dir().join(MANIFEST);
     let named = o
         .calibre
@@ -480,8 +500,8 @@ fn settings_with(
     // The lift every reader reads (#2226).
     let lift = take::lift_setting(o.lift, m.as_ref(), table);
     let Some(m) = m else {
-        say_calibre_set_aside(table, bph);
-        return Ok(Settings {
+        let note = calibre_set_aside_note(table, bph);
+        let set = Settings {
             watch: o.watch.clone(),
             calibre,
             bph,
@@ -490,7 +510,8 @@ fn settings_with(
             lift_known: lift.known,
             lift_from: lift.from,
             settle_s: None,
-        });
+        };
+        return Ok((set, note));
     };
     // A session's takes must agree on how they are measured.
     let differs = |what: &str, given: String, there: String| {
@@ -527,8 +548,8 @@ fn settings_with(
             file.display()
         ));
     }
-    say_calibre_set_aside(table, m.bph.or(bph));
-    Ok(Settings {
+    let note = calibre_set_aside_note(table, m.bph.or(bph));
+    let set = Settings {
         watch: m.watch.or(o.watch.clone()),
         calibre: m.calibre.or(calibre),
         bph: m.bph.or(bph),
@@ -537,7 +558,8 @@ fn settings_with(
         lift_known: lift.known,
         lift_from: lift.from,
         settle_s: m.settle_s,
-    })
+    };
+    Ok((set, note))
 }
 
 /// Record into a new take folder under the session folder.
@@ -654,8 +676,12 @@ impl<'a> StopFile<'a> {
 struct StopWatch {
     live: LiveAnalyzer,
     next_s: f64,
-    /// Reads the beats, each only once (#1892).
-    hearing: power_reserve::Hearing,
+    /// Reads the beats at the test's one rate, each only once (#1892,
+    /// #2496).
+    rate: power_reserve::TestRate,
+    /// The rate the test reads its beats at: the rate given, else as
+    /// [`power_reserve::TestRate::hold`] holds it.
+    bph: Option<u32>,
 }
 
 impl StopWatch {
@@ -666,7 +692,8 @@ impl StopWatch {
         StopWatch {
             live: LiveAnalyzer::new(fs_hz, cfg),
             next_s: 2.0,
-            hearing: power_reserve::Hearing::default(),
+            rate: power_reserve::TestRate::default(),
+            bph: set.bph,
         }
     }
 
@@ -684,8 +711,8 @@ impl StopWatch {
     /// How the test has ended by the sound taken in so far, if it has
     /// ([`power_reserve::Heard::ending`]), as the app decides it.
     fn ending(&mut self) -> Option<power_reserve::Ending> {
-        let beat_s = power_reserve::beat_s(self.live.bph());
-        let heard = self.hearing.update(self.live.beats(), beat_s);
+        let lock = self.live.bph();
+        let (_, heard) = self.rate.hold(&mut self.bph, lock, self.live.beats());
         heard.ending(self.live.duration_s(), 0.0)
     }
 
@@ -699,7 +726,8 @@ impl StopWatch {
 /// A Power Reserve Test's results from its take `dir`, read from the
 /// sound as `session` reads it, on the take's clock log: the stop, the run
 /// time and each hour. It ended as `ending` says, as decided while it
-/// listened.
+/// listened, unless the saved reading contradicts a stop
+/// ([`power_reserve::confirmed`], #2502).
 fn reserve_results(
     dir: &Path,
     started: &str,
@@ -738,6 +766,7 @@ fn reserve_results(
     let (clock, breaks) = (ctx.clock, ctx.breaks);
     let beat_s = power_reserve::beat_s(Some(log.bph));
     let heard = power_reserve::heard(&log.beats, beat_s);
+    let ending = power_reserve::confirmed(ending, &heard, log.duration_s);
     let mut r = Results::of(&heard, ending, started, pos.common(), true, |s| {
         clock.as_ref().map_or(s, |c| c.map(s))
     })
@@ -988,8 +1017,8 @@ fn live(
                 f.push(&b.samples);
             }
             got += take;
-            if stop.as_mut().and_then(|s| s.push(&b.samples)).is_some() {
-                eprintln!("the watch has stopped");
+            if let Some(e) = stop.as_mut().and_then(|s| s.push(&b.samples)) {
+                eprintln!("{}", e.text());
                 break 'listen;
             }
             let s = got as f64 / fs_hz as f64;
@@ -1203,6 +1232,70 @@ fn session_lock(dir: &Path) -> Result<fs::File, String> {
         .map_err(|e| format!("{}: {e}", p.display()))
 }
 
+/// Whether a take recorded with `set` still joins the session file as it
+/// is now, read under [`session_lock`]: the settings were chosen before
+/// the take was recorded, and another `record` into the same folder can
+/// have written the file since (#2407). It joins when the file, read as
+/// it is now, would give the take the beat rate and lift it was recorded
+/// with. The lift is compared exactly: both come from the same numbers
+/// (a flag, or the file's value as it was written).
+fn still_joins(o: &Options, set: &Settings) -> Result<(), String> {
+    let (m, user) = session_file(o)?;
+    let Some(m) = m else {
+        return Ok(());
+    };
+    let bph = |b: Option<u32>| b.map_or("no bph".to_string(), |b| format!("bph {b}"));
+    let recorded = |b: Option<u32>| {
+        b.map_or("recorded on Auto".to_string(), |b| {
+            format!("recorded with bph {b}")
+        })
+    };
+    if m.bph.is_some_and(|b| set.bph != Some(b)) {
+        return Err(format!(
+            "The file now says {}, and this take was {}",
+            bph(m.bph),
+            recorded(set.bph)
+        ));
+    }
+    let (now, _) = resolved(o, Some(m), &user)?;
+    // A backstop: a file with a bph was refused above, and one without
+    // gives the take the rate it chose itself, unless the file names a
+    // calibre whose rate the take didn't have (written by hand while the
+    // take recorded).
+    if now.bph != set.bph {
+        return Err(format!(
+            "The file now gives {}, and this take was {}",
+            bph(now.bph),
+            recorded(set.bph)
+        ));
+    }
+    let lift = timegrapher_core::measure::lift_words;
+    if now.lift != set.lift {
+        return Err(format!(
+            "The file now says {}, and this take was recorded with {}",
+            lift(now.lift, now.lift_known),
+            lift(set.lift, set.lift_known)
+        ));
+    }
+    if now.lift_known != set.lift_known {
+        let kind = |known: bool| {
+            if known {
+                "a known lift"
+            } else {
+                "an assumed lift"
+            }
+        };
+        return Err(format!(
+            "The file now says {} ({}), and this take was recorded with {} ({})",
+            kind(now.lift_known),
+            lift(now.lift, now.lift_known),
+            kind(set.lift_known),
+            lift(set.lift, set.lift_known)
+        ));
+    }
+    Ok(())
+}
+
 /// List the take in the session folder's session file, writing the file
 /// first when there is none. The entry is appended, so the rest of the
 /// file, comments included, is left as it was. The file is read under
@@ -1219,6 +1312,14 @@ fn add_to_session(
 ) -> Result<PathBuf, String> {
     let file = o.dir().join(MANIFEST);
     let lock = session_lock(o.dir())?;
+    still_joins(o, set).map_err(|why| {
+        format!(
+            "{} changed while this take recorded, so the take is not added to it. {why}. \
+             The take is kept on its own at {}",
+            file.display(),
+            take.display()
+        )
+    })?;
     let before = match fs::read_to_string(&file) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => format!(
@@ -1323,13 +1424,17 @@ fn print_report(r: &Report) {
         }
     }
     if let Some(p) = &r.power_reserve {
-        println!(
-            "Power reserve {}. {}.",
-            power_reserve::run_text(p.run_s),
-            p.ending_text()
-        );
+        println!("{}", reserve_line(p));
     }
     println!("Added to     {}", r.session_file);
+}
+
+/// The report's line for a Power Reserve Test's run: its run in core's
+/// words ([`power_reserve::run_words`]), "at least" for a run that ended
+/// while the watch still ran, then how it ended.
+fn reserve_line(p: &power_reserve::Results) -> String {
+    let run = power_reserve::run_words(p.run_s, p.ending, p.source);
+    format!("Power reserve {run}. {}.", p.ending_text())
 }
 
 /// What `record` says as it starts: the position, the input, the folder,
@@ -2149,12 +2254,27 @@ mod tests {
         o.file = Some(wav);
         o.bph = Some(28800);
         o.power_reserve = true;
-        // Played back in real time, so the stop comes part way through.
-        o.live = Some(base.join("live.json"));
+        // Played back in real time, so the stop comes part way through:
+        // once the live file says 4 s have been heard, however slowly a
+        // busy machine plays them back (#2549), and never after the
+        // recording is done.
+        let live_path = base.join("live.json");
+        o.live = Some(live_path.clone());
         o.stop_file = Some(stop.clone());
-        let asker = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(4));
-            fs::write(stop, "").unwrap();
+        let asker = std::thread::spawn(move || loop {
+            let doc: Option<serde_json::Value> = fs::read_to_string(&live_path)
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok());
+            if let Some(d) = doc {
+                if d["done"].as_bool() == Some(true) {
+                    break;
+                }
+                if d["recorded_s"].as_f64().is_some_and(|s| s >= 4.0) {
+                    fs::write(&stop, "").unwrap();
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
         });
         let (_, rep, _) = record(&o).unwrap();
         asker.join().unwrap();
@@ -2376,5 +2496,90 @@ mod tests {
         assert_eq!(named.lift, 52.0);
         assert!(!named.lift_known, "a name alone does not supply a lift");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A take in a new folder of its own, `name`, its sound the synth
+    /// watches `parts` one after the other (each its beat rate and
+    /// seconds; a rate of 0 is silence), as `record` keeps it.
+    fn take_of_parts(name: &str, parts: &[(u32, f64)]) -> PathBuf {
+        use timegrapher_core::synth::{generate, SynthConfig};
+        let dir = std::env::temp_dir().join(format!("tg-record-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut samples = Vec::new();
+        let sr = SynthConfig::default().sample_rate;
+        for &(bph, duration_s) in parts {
+            if bph == 0 {
+                samples.resize(samples.len() + (duration_s * f64::from(sr)) as usize, 0.0);
+                continue;
+            }
+            let cfg = SynthConfig {
+                bph,
+                duration_s,
+                ..Default::default()
+            };
+            samples.extend(generate(&cfg, |_| 280.0, |_| 0.0).samples);
+        }
+        let a = audio::Audio {
+            samples,
+            sample_rate: sr,
+        };
+        audio::write_wav(&dir.join("take_part01-001.wav"), &a).unwrap();
+        dir
+    }
+
+    /// The results of the take `dir` for a test whose live check ended it
+    /// as `ending`, with no beat rate given.
+    fn results_for(dir: &Path, ending: power_reserve::Ending) -> power_reserve::Results {
+        let du = Position::parse("DU").unwrap();
+        reserve_results(dir, "2026-11-28T09:00:00Z", du, None, ending).unwrap()
+    }
+
+    /// #2502: a live stop that the saved sound contradicts (the watch heard
+    /// to the take's end) is written as its own ending, never a stop and
+    /// never by hand, with the saved reading's run: Norm's file A from
+    /// #2527, 32 s of 72,000 clicks and then a 28,800 watch. The saved
+    /// reading reads the whole take at the one rate it picks, so a live
+    /// check misled by its lock doesn't mislead it too.
+    #[test]
+    fn a_live_stop_the_saved_sound_contradicts_ends_early() {
+        use power_reserve::Ending;
+        let dir = take_of_parts("not-stopped", &[(72_000, 32.0), (28_800, 120.0)]);
+        let r = results_for(&dir, Ending::Stopped);
+        assert_eq!(r.ending, Ending::StopNotConfirmed);
+        assert_eq!(r.ending.text(), "Ended early while the watch still ran");
+        assert_eq!(r.ending.short(), "Ended early");
+        let v = serde_json::to_value(r.ending).unwrap();
+        assert_eq!(v, "stop_not_confirmed");
+        // The report's line reads the run "at least" (Hugh 51).
+        let mut two_min = r.clone();
+        two_min.run_s = 120.0;
+        assert_eq!(
+            reserve_line(&two_min),
+            "Power reserve at least 2 min 00 s. Ended early while the watch still ran."
+        );
+        two_min.ending = Ending::ByHand;
+        assert_eq!(
+            reserve_line(&two_min),
+            "Power reserve 2 min 00 s. Stopped by hand while the watch still ran."
+        );
+        // Every other ending is written as the live check gave it.
+        for e in [Ending::ByHand, Ending::Limit] {
+            assert_eq!(results_for(&dir, e).ending, e);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// #2502: a real stop keeps STOP_AFTER_S of silence in the saved sound,
+    /// so it is written as a stop: 100 s of a 28,800 watch, then 700 s of
+    /// silence.
+    #[test]
+    fn a_real_stop_the_saved_sound_shows_stays_stopped() {
+        use power_reserve::Ending;
+        let dir = take_of_parts("stopped", &[(28_800, 100.0), (0, 700.0)]);
+        let r = results_for(&dir, Ending::Stopped);
+        assert_eq!(r.ending, Ending::Stopped);
+        assert!(r.last_beat_s < 100.0, "last beat {}", r.last_beat_s);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

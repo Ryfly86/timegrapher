@@ -918,6 +918,7 @@ fn an_archived_watch_is_listed_and_saving_clears_the_mark() {
 fn gaining_log(gain: f64) -> BeatLog {
     BeatLog {
         lock_template_kept: false,
+        rate_guessed: false,
         sample_rate: 48000,
         duration_s: 120.0,
         bph: 28800,
@@ -1853,4 +1854,80 @@ fn no_reading_caption_is_cut_at_800_early_in_a_take() {
             );
         }
     }
+}
+
+/// A short Listen that hears nothing, stopped (#2181): the beat rate
+/// reads "Auto", never "Auto 0", while it listens and once the take
+/// stopped is read whole. The input sends digital silence, as one the
+/// app may not use yet does. No beats means no rate, and 0 bph is not a
+/// beat rate.
+#[test]
+fn a_silent_listen_stopped_reads_auto_not_auto_0() {
+    a_listen_stopped_reads_auto("silent-listen", |_| vec![0.0; 960]);
+}
+
+/// 5 s of quiet hiss, stopped (#2548): a rate guessed from noise is no
+/// rate heard, so the beat rate reads "Auto" while it listens and once
+/// the Stop read is in, never "Auto 72000" (Norm on #2548).
+#[test]
+fn a_hiss_listen_stopped_reads_auto_not_a_guessed_rate() {
+    let mut seed: u64 = 0x2548;
+    a_listen_stopped_reads_auto("hiss-listen", move |_| {
+        (0..960)
+            .map(|_| {
+                // xorshift64*: uniform hiss of ±0.001.
+                seed ^= seed >> 12;
+                seed ^= seed << 25;
+                seed ^= seed >> 27;
+                let u =
+                    (seed.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11) as f64 / (1u64 << 53) as f64;
+                (0.001 * (2.0 * u - 1.0)) as f32
+            })
+            .collect()
+    });
+}
+
+/// A 5 s Listen of the blocks `block` gives, stopped: the beat rate
+/// reads "Auto", alone, while it listens and once the take stopped is
+/// read whole.
+fn a_listen_stopped_reads_auto(name: &str, mut block: impl FnMut(u64) -> Vec<f32>) {
+    use super::tests::{queued_capture, save_failure_fixture};
+    let (mut app, base) = save_failure_fixture(name);
+    let tx = queued_capture(&mut app, &base);
+    // 5 s after the fixture's first second, as Shane's 4 to 6 s.
+    for k in 0..250_u64 {
+        tx.send(Event::Audio(timegrapher_core::capture::Block {
+            samples: block(k),
+            at: std::time::UNIX_EPOCH + Duration::from_millis(2000 + 20 * k),
+        }))
+        .unwrap();
+    }
+    while app.poll_for(Duration::from_secs(60)) > 0 {}
+    let ctx = themed();
+    let auto = |app: &mut TimegrapherApp, when: &str| {
+        assert_eq!(app.bph_heard(), None, "{when}");
+        assert_eq!(app.watch_facts().1, "Auto", "{when}");
+        let texts = window_texts(app, &ctx, 1610.0);
+        assert!(texts.iter().any(|t| t == "Auto"), "{when}: {texts:?}");
+        assert!(
+            !texts.iter().any(|t| t.starts_with("Auto ") || t == "0 bph"),
+            "{when}: {texts:?}"
+        );
+    };
+    auto(&mut app, "listening");
+    app.stop_listening();
+    let t = Instant::now();
+    while app.stop_read_waits().is_some() {
+        app.poll_stop_read();
+        assert!(t.elapsed().as_secs() < 60, "the Stop read");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    app.poll_stop_read();
+    assert!(
+        app.stopped_take().is_some(),
+        "the take stopped is read whole"
+    );
+    auto(&mut app, "stopped");
+    drop(tx);
+    let _ = std::fs::remove_dir_all(&base);
 }

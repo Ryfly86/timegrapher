@@ -291,6 +291,7 @@ fn one_silence_is_one_break() {
         feed(&mut a, &x);
         let log = BeatLog {
             lock_template_kept: false,
+            rate_guessed: false,
             sample_rate: a.sample_rate(),
             duration_s: a.duration_s(),
             bph: a.bph().unwrap(),
@@ -356,6 +357,7 @@ pub(super) fn viewer_phase_log(before_rate: f64, after_rate: f64) -> BeatLog {
     let after_period = crate::timing::period_s(0.125, after_rate);
     BeatLog {
         lock_template_kept: false,
+        rate_guessed: false,
         sample_rate: 48000,
         duration_s: 120.0,
         bph: 28800,
@@ -380,6 +382,22 @@ pub(super) fn viewer_phase_log(before_rate: f64, after_rate: f64) -> BeatLog {
         by_count: Vec::new(),
         snippets: Vec::new(),
     }
+}
+
+#[test]
+fn an_imported_log_keeps_its_lock_template_until_a_restart() {
+    // The flag a file's reading set (#1503) stays with the analyzer it
+    // was read into, for the log the app reads its whole take from
+    // (#2536); a restart forgets the imported beats and the flag with them.
+    let mut log = viewer_phase_log(10.0, 10.0);
+    log.lock_template_kept = true;
+    let mut a = LiveAnalyzer::from_log(log, LiveConfig::default());
+    assert!(a.lock_template_kept());
+    a.restart();
+    assert!(!a.lock_template_kept());
+    let plain = LiveAnalyzer::from_log(viewer_phase_log(10.0, 10.0), LiveConfig::default());
+    assert!(!plain.lock_template_kept());
+    assert!(!LiveAnalyzer::new(48000, LiveConfig::default()).lock_template_kept());
 }
 
 #[test]
@@ -1013,6 +1031,7 @@ fn a_short_tidy_run_after_noise_is_no_watch_live_or_saved() {
     times.extend((0..30).map(|i| 116.2 + i as f64 * 0.125));
     let log = BeatLog {
         lock_template_kept: false,
+        rate_guessed: false,
         sample_rate: 48000,
         duration_s: 120.0,
         bph: 28800,
@@ -1396,6 +1415,7 @@ fn clipped_beats_are_counted_as_they_settle() {
     // counts the same.
     let log = BeatLog {
         lock_template_kept: false,
+        rate_guessed: false,
         sample_rate: 48000,
         duration_s: a.duration_s(),
         bph: a.bph().unwrap(),
@@ -1611,6 +1631,7 @@ fn live_and_saved_read_one_stretch_alike() {
     feed(&mut a, &audio.samples);
     let log = BeatLog {
         lock_template_kept: false,
+        rate_guessed: false,
         sample_rate: 48000,
         duration_s: a.duration_s(),
         bph: a.bph().unwrap(),
@@ -1658,6 +1679,7 @@ fn a_reading_finds_its_windows_by_halving() {
     feed(&mut heard, &audio.samples);
     let mut log = BeatLog {
         lock_template_kept: false,
+        rate_guessed: false,
         sample_rate: 48000,
         duration_s: heard.duration_s(),
         bph: heard.bph().unwrap(),

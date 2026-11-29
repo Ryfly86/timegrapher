@@ -753,7 +753,13 @@ pub fn acf(y: &[f64], max_lag: usize) -> Vec<f64> {
     acf_pairs(y, max_lag).0
 }
 
-/// [`acf`], and the pairs each lag was read from.
+/// [`acf`], and the pairs each lag was read from. Each lag is the sum of
+/// products over its own pairs (about the mean of every reading) over the
+/// root of the sums of squares of the same pairs' two sides, so Cauchy–
+/// Schwarz holds it within ±1: over the lag-0 variance of all readings, a
+/// lag whose pairs spread wider than the whole series read past 1 (#2370).
+/// A lag with no pairs reads NaN, as every lag of a series with no spread
+/// does; one whose pairs have no spread on a side co-vary not at all, 0.
 fn acf_pairs(y: &[f64], max_lag: usize) -> (Vec<f64>, Vec<usize>) {
     let Some((m, _)) = mean_sd(y) else {
         return (Vec::new(), Vec::new());
@@ -761,20 +767,24 @@ fn acf_pairs(y: &[f64], max_lag: usize) -> (Vec<f64>, Vec<usize>) {
     let x: Vec<f64> = y.iter().map(|v| v - m).collect();
     let mut out = Vec::with_capacity(max_lag + 1);
     let mut pairs = Vec::with_capacity(max_lag + 1);
-    let mut c0 = 0.0;
+    let spread = x.iter().any(|v| v.is_finite() && *v != 0.0);
     for k in 0..=max_lag.min(y.len().saturating_sub(1)) {
-        let (mut s, mut n) = (0.0, 0usize);
+        let (mut s, mut a, mut b, mut n) = (0.0, 0.0, 0.0, 0usize);
         for i in 0..x.len() - k {
-            if x[i].is_finite() && x[i + k].is_finite() {
-                s += x[i] * x[i + k];
+            let (u, v) = (x[i], x[i + k]);
+            if u.is_finite() && v.is_finite() {
+                s += u * v;
+                a += u * u;
+                b += v * v;
                 n += 1;
             }
         }
-        let c = if n > 0 { s / n as f64 } else { f64::NAN };
-        if k == 0 {
-            c0 = c;
-        }
-        out.push(if c0 > 0.0 { c / c0 } else { f64::NAN });
+        let d = (a * b).sqrt();
+        out.push(match (spread && n > 0, d > 0.0) {
+            (false, _) => f64::NAN,
+            (true, true) => s / d,
+            (true, false) => 0.0,
+        });
         pairs.push(n);
     }
     (out, pairs)
@@ -1012,8 +1022,8 @@ fn autocorrelation_less(
     // Gaps leave fewer pairs at a lag than a full series would have, and a
     // correlation read from few pairs strays far: each lag is weighed by
     // its pairs, and one read from under MIN_PAIRS counts for nothing. A
-    // lag read as the mean product over its pairs scatters about
-    // n/((n + 2) pairs) in square, so with every reading present this is
+    // lag read over its own pairs (#2370) scatters about 1/pairs in
+    // square on white readings, so with every reading present this is
     // the usual Ljung–Box Q; weighing it as the usual sum over all n
     // read the Q up to n²/(n − k)² too high, a quarter at lag 10 of 90
     // readings (#828).
@@ -2164,7 +2174,7 @@ pub fn check(
     let holes = Cuts::new(clock, &long.breaks, &[]);
     let map = |t: f64| holes.true_time(t);
     let r = cfg.rate_reading_s;
-    let x = readings::series_readings(log, clock, &long.breaks, r);
+    let x = readings::series_readings(log, clock, &long.breaks, r).judged(long);
     let rate_amplitude = cross_correlation(&x.rate_grid, &x.amp_paired, &x.amp_noise, cfg);
     let (isochronism, walk) = readings::isochronism_of(&x, cfg);
     let readings::SeriesReadings {
@@ -2187,7 +2197,11 @@ pub fn check(
         })
         .collect();
     let aw = &log.amplitude_windows;
-    let wind_down = wind_down_sourced(&rate_grid, &amp_readings, log, clock, &long.breaks, cfg);
+    // The wind-down compares the rate at the start and the end with the
+    // amplitude and beat error: none where the rate is withheld (#2404).
+    let wind_down = (!long.withholds(SeriesKind::Rate))
+        .then(|| wind_down_sourced(&rate_grid, &amp_readings, log, clock, &long.breaks, cfg))
+        .flatten();
     let distributions = {
         use distribution::{Input, AMPLITUDE, BEAT_ERROR, RATE};
         let grids = [&rate_grid, &amp_grid];
@@ -2215,9 +2229,12 @@ pub fn check(
             distribution::distributions(&[], 0.0, 0.0, 0.0)
         }
     };
+    // No regular beat over the take: no amplitude readings (#2355).
+    let heard = long.no_watch().is_none();
     let amp_samples: Vec<twostate::Sample> = holes
         .amplitude_windows(aw)
         .into_iter()
+        .filter(|_| heard)
         .filter_map(|w| {
             Some(twostate::Sample {
                 start_s: map(w.start_s),
@@ -2274,7 +2291,11 @@ pub fn check(
     .into_iter()
     .filter_map(|(g, name, unit, scale)| {
         crate::spectrum::amplitude_spectrum(g, name, unit, scale, cfg.max_points)
-            .map(|s| s.with_reading_swing(cfg.rate_reading_s))
+            // The swing in s/d only where the rate is given (#2404).
+            .map(|s| match long.withholds(SeriesKind::Rate) {
+                true => s,
+                false => s.with_reading_swing(cfg.rate_reading_s),
+            })
     })
     .collect();
 
@@ -2816,6 +2837,7 @@ mod window_grid_tests {
     fn log_of(windows: usize) -> BeatLog {
         BeatLog {
             lock_template_kept: false,
+            rate_guessed: false,
             sample_rate: 48000,
             duration_s: windows as f64 * 2.0,
             bph: 18000,

@@ -706,11 +706,11 @@ fn facts_table(sn: &Session) -> String {
     let _ = write!(
         body,
         r#"<table class="facts">
-<tr><th>Movement</th><td>{} bph, {}</td></tr>
+<tr><th>Movement</th><td>{}, {}</td></tr>
 <tr><th>Recordings</th><td>{} in {} position(s): {}</td></tr>
 <tr><th>Clock</th><td>{}</td></tr>
 {}{}</table>"#,
-        sn.bph,
+        esc(&sn.rate_text()),
         sn.lift_text(),
         sn.readings.len(),
         positions.len(),
@@ -911,6 +911,7 @@ mod tests {
     fn reading(ppm: Option<f64>, position: Position) -> Reading {
         let log = BeatLog {
             lock_template_kept: false,
+            rate_guessed: false,
             sample_rate: 48000,
             duration_s: 60.0,
             bph: 28800,

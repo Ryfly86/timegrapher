@@ -409,14 +409,12 @@ impl Calibres {
     /// The lift angle a take of `w` starts with: its calibre's where the
     /// table gives one, else the watch's own.
     pub fn watch_lift(&self, w: &timegrapher_core::library::Watch) -> Option<f64> {
-        self.lift(w.calibre.as_deref().unwrap_or_default())
-            .or(w.lift.filter(|l| LIFT_RANGE_DEG.contains(l)))
+        w.take_lift(&self.user)
     }
 
     /// The beat rate a take of `w` starts with, as [`Self::watch_lift`].
     pub fn watch_bph(&self, w: &timegrapher_core::library::Watch) -> Option<u32> {
-        self.bph(w.calibre.as_deref().unwrap_or_default())
-            .or(w.beat_rate())
+        w.take_bph(&self.user)
     }
 
     /// A custom calibre's wheels, for the session file of a take.
@@ -1829,15 +1827,16 @@ impl Calibres {
             Some("Beats per hour, as the maker gives it"),
             |ui| {
                 let mut b = c.bph.map_or(0.0, f64::from);
-                if fields::entry(
+                if fields::entry_at(
                     ui,
-                    &format!("custom-bph-{place}-{i}"),
+                    custom_field_id("custom bph", place, name),
                     &mut b,
                     0.0..=72000.0,
                     &BPH,
                     70.0,
                 ) {
-                    // The balance follows it unless typed (core).
+                    // 0 or an emptied box clears it (#2516); the balance
+                    // follows it unless typed (core).
                     c.set_bph((b > 0.0).then_some(b.round() as u32));
                 }
                 ui.label("bph");
@@ -1849,11 +1848,12 @@ impl Calibres {
             Some("The lift angle the maker gives, used for the amplitude when picked"),
             |ui| {
                 let mut l = c.lift_angle_deg.unwrap_or(0.0);
-                if fields::entry(
+                if fields::entry_at(
                     ui,
-                    &format!("custom-lift-{place}-{i}"),
+                    custom_field_id("custom lift", place, name),
                     &mut l,
-                    // 0 leaves it unset; any other lift is held to the range.
+                    // 0 or an emptied box leaves it unset; any other lift
+                    // is held to the range.
                     0.0..=*LIFT_RANGE_DEG.end(),
                     &LIFT,
                     50.0,
@@ -1904,7 +1904,7 @@ const BPH: fields::Format = fields::Format {
             String::new()
         }
     },
-    parse: fields::parse_number,
+    parse: fields::parse_number_or_none,
 };
 const LIFT: fields::Format = fields::Format {
     show: |v| {
@@ -1914,7 +1914,7 @@ const LIFT: fields::Format = fields::Format {
             String::new()
         }
     },
-    parse: fields::parse_number,
+    parse: fields::parse_number_or_none,
 };
 
 /// A custom calibre's escapement, picked (#2387): a co-axial is read as
@@ -2807,7 +2807,8 @@ fn kept_text(ui: &mut egui::Ui, id: egui::Id, shown: &str) -> Option<String> {
 
 /// A box that may be blank, showing `shown`. Enter or clicking away reads
 /// it with `parse`: `Some(Some(v))` for a new value, `Some(None)` when
-/// emptied, `None` when nothing changed or it doesn't read.
+/// emptied, `None` when nothing changed, it doesn't read, or Escape put
+/// it back (#2518).
 #[allow(clippy::too_many_arguments)]
 fn blank_field<T>(
     ui: &mut egui::Ui,
@@ -2833,7 +2834,8 @@ fn blank_field<T>(
         .on_hover_text(tip);
     let mut out = None;
     if resp.lost_focus() {
-        if text.trim() != shown {
+        let undone = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        if !undone && text.trim() != shown {
             out = if text.trim().is_empty() {
                 Some(None)
             } else {
