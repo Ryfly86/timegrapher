@@ -91,6 +91,7 @@ pub mod synth;
 pub mod take;
 pub mod take_context;
 pub mod take_path;
+pub mod templates;
 pub mod test_marks;
 pub mod text_report;
 pub mod time_of_day;

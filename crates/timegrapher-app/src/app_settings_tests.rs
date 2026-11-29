@@ -687,6 +687,20 @@ fn settings_moves_the_library_and_keeps_its_place() {
     app.open_settings(Tab::WatchesFolder);
     assert!(!text(&ctx, &mut app).contains("can only read them"));
 
+    // A refused Move Watches… is said under its button, in Settings, not
+    // in the status bar behind its backdrop; it goes once the cause has
+    // passed (#2640).
+    let take = root.join(library::UNSORTED).join(library::TAKES).join("t");
+    app.watches_view.take_readings.set_now(Some(take));
+    app.library_action(settings_window::LibraryAction::Move);
+    assert!(app.message.is_none(), "{:?}", app.message);
+    let refused = "can't move while takes in it are being read";
+    let drawn = text(&ctx, &mut app);
+    assert!(drawn.contains(refused), "{drawn}");
+    app.watches_view.take_readings.set_now(None);
+    assert!(!text(&ctx, &mut app).contains(refused));
+    assert!(!app.bench.keeping.move_refused);
+
     // Move it into another folder, and it is used there.
     let to = base.join("there").join("Timegrapher Data");
     app.bench.keeping.library_move_ask = Some(to.clone());
