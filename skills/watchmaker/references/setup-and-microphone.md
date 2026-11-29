@@ -137,7 +137,7 @@ the stand. `doctor` has no notch; the measuring commands (`analyze`,
 | 10× and above | All readings |
 | 5 to 10× | The rate; amplitude and beat error may be off on some watches |
 | 3 to 5× | The rate only |
-| Below 3× | Nothing: pure noise reads about 2× |
+| Below 3× | Nothing. An empty stand can read up to about 3.5×, so trust `watch_heard`, not the figure, for whether a watch is there |
 
 The signal measures loudness, not the shape of the tick: hum, knocks or a
 holder that smears the sound are not caught by it. A movement in a plastic
