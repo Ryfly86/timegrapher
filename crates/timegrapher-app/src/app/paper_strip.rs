@@ -877,7 +877,9 @@ impl TimegrapherApp {
         let start = match kept {
             Some((p, start)) if &p == path => start,
             _ => {
-                let dir = compare_take::take_dir_of(Path::new(path));
+                // An older take keeps its start in session.json with no
+                // session.toml beside it (#2558).
+                let dir = compare_take::folder_of(Path::new(path));
                 let start = dir.and_then(|d| started_in(&d));
                 ctx.data_mut(|d| d.insert_temp(id, (path.clone(), start.clone())));
                 start

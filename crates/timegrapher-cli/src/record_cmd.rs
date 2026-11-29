@@ -382,29 +382,34 @@ fn record_in(
         None => dir,
     };
     write_take_manifest(&dir, pos, &set, Some("clock.csv"))?;
-    // The run's results go beside the session file that lists the take:
-    // the take's own when it is the whole test.
-    let results_dir = if reserve_take.is_some() {
-        &dir
-    } else {
-        o.dir()
-    };
     let reserve = if o.power_reserve {
         let (ending, test_bph) = ending.unwrap_or((power_reserve::Ending::ByHand, set.bph));
         let rates = (set.bph, test_bph, set.escapement);
-        let r = reserve_results(&dir, &started, pos, rates, ending)?;
-        power_reserve::write(results_dir, &r)
-            .map_err(|e| format!("{}: {e}", results_dir.join(power_reserve::FILE).display()))?;
-        Some(r)
+        Some(reserve_results(&dir, &started, pos, rates, ending)?)
     } else {
         None
     };
 
-    let check = check(&dir, &set)?;
-    let session_file = if reserve_take.is_some() {
-        dir.join(MANIFEST)
+    let (check, session_file) = if reserve_take.is_some() {
+        // The take is the whole test: it keeps its run itself.
+        write_reserve(&dir, reserve.as_ref())?;
+        (check(&dir, &set)?, dir.join(MANIFEST))
     } else {
-        add_to_session(o, pos, &set, &dir, &started, &check)?
+        let listed = check(&dir, &set).and_then(|c| {
+            let file = add_to_session(o, pos, &set, &dir, &started, &c)?;
+            Ok((c, file))
+        });
+        // The run goes beside the session file once that file lists the
+        // take; a take it doesn't list keeps its run itself, beside its
+        // own session file (#2596).
+        let to = if listed.is_ok() { o.dir() } else { &dir };
+        if let Err(e) = write_reserve(to, reserve.as_ref()) {
+            return Err(match listed {
+                Err(why) => format!("{why}\n{e}"),
+                Ok(_) => e,
+            });
+        }
+        listed?
     };
 
     let rep = Report {
@@ -1212,6 +1217,16 @@ fn header(set: &Settings) -> String {
         set.lift_known
     );
     t
+}
+
+/// Write a Power Reserve Test's run `r`, if there is one, to
+/// `power-reserve.json` in `dir`.
+fn write_reserve(dir: &Path, r: Option<&power_reserve::Results>) -> Result<(), String> {
+    let Some(r) = r else {
+        return Ok(());
+    };
+    power_reserve::write(dir, r)
+        .map_err(|e| format!("{}: {e}", dir.join(power_reserve::FILE).display()))
 }
 
 /// Rename the finished recording `dir` to its Power Reserve take folder
