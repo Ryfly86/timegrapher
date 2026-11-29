@@ -539,3 +539,126 @@ fn a_save_never_reads_an_hour_from_a_take_put_in_place_of_its_copy() {
     assert!(r.save_copy(&unsorted, "", None).is_err());
     clean_up(r, &base);
 }
+
+/// `take` moved to `kept`, and another take of that name put in its
+/// place: each of its files there again, at the same length, but not
+/// its sound, with a `session.json` naming another start.
+fn put_another_take_in_place_of(take: &Path, kept: &Path) {
+    fs::rename(take, kept).unwrap();
+    fs::create_dir(take).unwrap();
+    for e in fs::read_dir(kept).unwrap() {
+        let name = e.unwrap().file_name();
+        let bytes: Vec<u8> = fs::read(kept.join(&name)).unwrap();
+        let other: Vec<u8> = bytes.iter().map(|b| b ^ 0x5a).collect();
+        fs::write(take.join(&name), other).unwrap();
+    }
+    let session = br#"{"started_utc": "2026-11-26T05:30:40Z"}"#;
+    fs::write(take.join(crate::take::RECORD), session).unwrap();
+}
+
+/// `kept` put back in place of the other take at `take`.
+fn put_back(take: &Path, kept: &Path) {
+    fs::remove_dir_all(take).unwrap();
+    fs::rename(kept, take).unwrap();
+}
+
+/// Felix 108 on #2650: an hour kept in its copy alone, the copy deleted
+/// and another take of that name put in its place, with a sound file of
+/// the same name and length. The recording never reads the hour from
+/// that take (a reader finds it missing), the hour is not reachable and
+/// the copy is gone, as a save already refuses it. Its own copy put back,
+/// it is read from there again.
+#[test]
+fn a_take_put_in_place_of_its_copy_is_not_read_as_the_hour_kept_there() {
+    let (mut r, base) = fixture("released-swapped");
+    append_second(&mut r, 2);
+    r.pause().unwrap();
+    let take = stream(&mut r, &base.join("unsorted"));
+    tidy_all(&mut r);
+    assert_eq!(sound_in(r.dir()), Vec::<String>::new());
+    let hour = take.join("audio-001.flac");
+    assert_eq!(r.segment_paths(), std::slice::from_ref(&hour));
+    let kept = base.join("kept");
+    put_another_take_in_place_of(&take, &kept);
+    assert_eq!(
+        fs::metadata(&hour).unwrap().len(),
+        fs::metadata(kept.join("audio-001.flac")).unwrap().len()
+    );
+    assert!(!r.hours_reachable(), "another take's hour");
+    assert!(gone(&mut r), "another take in its place");
+    let paths = r.segment_paths();
+    assert_eq!(
+        paths,
+        [r.dir().join("audio-001.flac")],
+        "not the other take"
+    );
+    assert!(!paths[0].exists(), "found missing, as it is");
+    put_back(&take, &kept);
+    assert!(r.hours_reachable());
+    assert!(!gone(&mut r));
+    assert_eq!(r.segment_paths(), [hour]);
+    clean_up(r, &base);
+}
+
+/// Felix 108 on #2650: the copy saved last, its closed hour kept here
+/// too and its open hour still growing, replaced by another take of that
+/// name with files of the same names and lengths: the copy is gone. Its
+/// own copy put back, it is not.
+#[test]
+fn a_take_put_in_place_of_the_copy_saved_last_is_not_taken_for_it() {
+    // A closed hour, kept in both places.
+    let (mut r, base) = save_fixture("saved-swapped-closed");
+    append_second(&mut r, 2);
+    r.pause().unwrap();
+    let take = stream(&mut r, &base.join("unsorted"));
+    assert!(!sound_in(r.dir()).is_empty(), "kept here too");
+    let kept = base.join("kept");
+    put_another_take_in_place_of(&take, &kept);
+    assert!(
+        gone(&mut r),
+        "another take in place of the closed hour's copy"
+    );
+    put_back(&take, &kept);
+    assert!(!gone(&mut r));
+    clean_up(r, &base);
+    // The hour being written, alone.
+    let (mut r, base) = save_fixture("saved-swapped-open");
+    let take = stream(&mut r, &base.join("unsorted"));
+    assert_eq!(sound_in(&take), ["audio-001.wav"], "the open hour only");
+    let kept = base.join("kept");
+    put_another_take_in_place_of(&take, &kept);
+    assert!(
+        gone(&mut r),
+        "another take in place of the open hour's copy"
+    );
+    put_back(&take, &kept);
+    assert!(!gone(&mut r));
+    clean_up(r, &base);
+}
+
+/// Felix 108 on #2650: a `session.json` a virus scan holds open on
+/// Windows for a moment, with no sharing, is waited for, not taken for
+/// another take's.
+#[cfg(windows)]
+#[test]
+fn a_session_file_held_open_for_a_moment_still_names_this_take() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = std::env::temp_dir().join(format!("tg-held-session-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(crate::take::RECORD);
+    fs::write(&file, br#"{"started_utc": "2026-11-26T05:30:40Z"}"#).unwrap();
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&file)
+        .unwrap();
+    assert!(fs::read(&file).is_err(), "held with no sharing");
+    let let_go = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        drop(held);
+    });
+    assert!(super::claim::still_this_take(&dir, "2026-11-26T05:30:40Z"));
+    let_go.join().unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+}

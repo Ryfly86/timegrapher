@@ -185,9 +185,18 @@ pub(super) fn still_this_take(dir: &Path, started: &str) -> bool {
         Ok(true) => return true,
         Ok(false) => {}
     }
-    fs::read(dir.join(crate::take::RECORD))
+    names_this_take(dir, started)
+}
+
+/// Whether `dir`'s `session.json` names the start `started`. Read as a
+/// save reads the file it rewrites ([`super::read_settled`]), so a virus
+/// scan holding it open on Windows for a moment is waited for, not taken
+/// for another take (Felix 108 on #2650). Unreadable, or naming another
+/// start: false.
+pub(super) fn names_this_take(dir: &Path, started: &str) -> bool {
+    super::read_settled(&dir.join(crate::take::RECORD))
         .ok()
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
         .is_some_and(|v| v["started_utc"].as_str() == Some(started))
 }
 
