@@ -1257,18 +1257,19 @@ impl TimegrapherApp {
         );
     }
 
-    /// A calibre picked that beats at another rate than the one heard, as
-    /// a chip on the Calibre card.
+    /// A calibre picked that beats at another rate than the one the take
+    /// is read at, as a chip on the Calibre card: the rate set, or on Auto
+    /// the rate found or heard (Hugh 65 on #2432).
     pub(super) fn calibre_chips(&self) -> Vec<(String, String)> {
-        self.bph_heard()
-            .zip(self.cal.bph(&self.bench.take.calibre))
-            .filter(|&(b, cb)| b != cb && self.take_shows_rate_and_lift())
-            .map(|(b, cb)| {
+        let calibre = &self.bench.take.calibre;
+        self.calibre_rate_not_read_at()
+            .filter(|_| self.take_shows_rate_and_lift())
+            .map(|(cb, read)| {
                 (
-                    format!("{} is {cb} bph", self.bench.take.calibre),
+                    format!("{calibre} is {cb} bph"),
                     format!(
-                        "The {} beats at {cb} bph; this watch beats at {b}.",
-                        self.bench.take.calibre
+                        "The {calibre} beats at {cb} bph. This take is {read}. Pick the \
+                         calibre again to read the take at {cb} bph."
                     ),
                 )
             })
