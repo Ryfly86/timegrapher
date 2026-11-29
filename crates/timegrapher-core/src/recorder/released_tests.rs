@@ -567,7 +567,9 @@ fn put_back(take: &Path, kept: &Path) {
 /// the same name and length. The recording never reads the hour from
 /// that take (a reader finds it missing), the hour is not reachable and
 /// the copy is gone, as a save already refuses it. Its own copy put back,
-/// it is read from there again.
+/// it is read from there again. Its `session.json` gone for a moment, as
+/// while a save puts the next in place (Felix 117 on #2671), it is still
+/// read from there.
 #[test]
 fn a_take_put_in_place_of_its_copy_is_not_read_as_the_hour_kept_there() {
     let (mut r, base) = fixture("released-swapped");
@@ -578,6 +580,14 @@ fn a_take_put_in_place_of_its_copy_is_not_read_as_the_hour_kept_there() {
     assert_eq!(sound_in(r.dir()), Vec::<String>::new());
     let hour = take.join("audio-001.flac");
     assert_eq!(r.segment_paths(), std::slice::from_ref(&hour));
+    // A save putting its session.json in place: none there for a moment.
+    let record = take.join(crate::take::RECORD);
+    let aside = base.join("session.json.backup");
+    fs::rename(&record, &aside).unwrap();
+    assert!(r.hours_reachable(), "a save's moment with no session.json");
+    assert!(!gone(&mut r));
+    assert_eq!(r.segment_paths(), std::slice::from_ref(&hour));
+    fs::rename(&aside, &record).unwrap();
     let kept = base.join("kept");
     put_another_take_in_place_of(&take, &kept);
     assert_eq!(
@@ -643,7 +653,7 @@ fn a_take_put_in_place_of_the_copy_saved_last_is_not_taken_for_it() {
 #[test]
 fn a_session_file_held_open_for_a_moment_still_names_this_take() {
     use std::os::windows::fs::OpenOptionsExt;
-    let dir = std::env::temp_dir().join(format!("tg-held-session-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("otg-held-session-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let file = dir.join(crate::take::RECORD);

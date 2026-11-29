@@ -200,6 +200,19 @@ pub(super) fn names_this_take(dir: &Path, started: &str) -> bool {
         .is_some_and(|v| v["started_utc"].as_str() == Some(started))
 }
 
+/// For a look only, never a save: whether `dir`'s `session.json`, read
+/// now with no wait (the window's frames call it), names a start other
+/// than `started`, or isn't one this recording wrote. None there, or held
+/// open for a moment, is not another take's: a save puts the file in
+/// place in two renames, and a scan may hold it just after (Felix 117
+/// on #2671).
+pub(super) fn names_another_take(dir: &Path, started: &str) -> bool {
+    fs::read(dir.join(crate::take::RECORD)).is_ok_and(|b| {
+        !serde_json::from_slice::<serde_json::Value>(&b)
+            .is_ok_and(|v| v["started_utc"].as_str() == Some(started))
+    })
+}
+
 /// `name` less the ` 2`, ` 3`… a take's folder is given where its name
 /// is taken ([`crate::library::make_unused_dir`]). A take's own name never
 /// ends so: it is its start minute (`2026-11-26 05.30`, with
