@@ -294,3 +294,49 @@ fn best_near(m: &[f32], c: usize, w: usize) -> f32 {
         .copied()
         .fold(f32::NEG_INFINITY, f32::max)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A beat on its drop stays there when its own template matches
+    /// nearly as well, though not as well, one other-sound distance later:
+    /// here a second copy of the beat at 85% of its level, 2.2 ms late
+    /// (Trevor on #2616). Only a better match moves a beat.
+    #[test]
+    fn a_beat_matched_nearly_as_well_later_stays_on_its_drop() {
+        let fs = 48_000.0;
+        let origin = (PRE_S * fs).round() as usize;
+        let len = origin + (crate::beats::POST_S * fs).round() as usize;
+        let gap = (0.0022 * fs).round() as usize;
+        let bump = |i: usize, at: usize, h: f32| {
+            let x = (i as f32 - at as f32) / (0.0002 * fs as f32);
+            h * (-0.5 * x * x).exp()
+        };
+        let t: Vec<f32> = (0..len)
+            .map(|i| bump(i, origin, 1.0) + bump(i, origin - gap, 0.9))
+            .collect();
+        let period = 3600.0 / 21_600.0;
+        let mut env = vec![0f32; (10.0 * fs) as usize];
+        let mut beats = Vec::new();
+        for k in 0..55 {
+            let time = 0.2 + k as f64 * period;
+            let start = (time * fs).round() as usize - origin;
+            for (j, v) in t.iter().enumerate() {
+                env[start + j] += v;
+                env[start + gap + j] += 0.85 * v;
+            }
+            beats.push(Beat {
+                index: k,
+                time: (start + origin) as f64 / fs,
+                quality: 1.0,
+            });
+        }
+        let was: Vec<f64> = beats.iter().map(|b| b.time).collect();
+        onto_own_side(&env, fs, &[t.clone(), t], &mut beats, 0.0);
+        let moved = (beats.iter().zip(&was))
+            .filter(|(b, w)| (b.time - **w).abs() > 1e-6)
+            .count();
+        assert_eq!(moved, 0);
+    }
+}
