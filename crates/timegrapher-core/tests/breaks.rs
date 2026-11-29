@@ -991,7 +991,7 @@ fn read_glitching_take(
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^= z >> 31;
-        if z % 5 == 0 {
+        if z.is_multiple_of(5) {
             0.0
         } else {
             0.004 * ((z >> 8) % 10_000) as f64 / 10_000.0

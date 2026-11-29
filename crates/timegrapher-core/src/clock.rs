@@ -858,7 +858,9 @@ impl ClockFit {
                         && end - l.audio_s <= breaks::JUMP_MATCH_S
                 })
             })
-            .partition(|l| l.gap_s > 0.0);
+            // Only where the log spans it: one it does not witness keeps
+            // its gap in [`crate::clean::true_time`] alone.
+            .partition(|l| l.gap_s > 0.0 && self.witnesses(l.audio_s));
         let missed: Vec<f64> = missed.iter().map(|l| l.audio_s).collect();
         if !(missed.is_empty() && known.is_empty()) && !self.entries.is_empty() {
             // Each break the fit already has, again at its own entry: the
