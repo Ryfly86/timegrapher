@@ -268,6 +268,42 @@ fn a_glitch_is_a_break_not_a_stop() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// A busy computer starves the input's reader, and the input glitches,
+/// losing a read of sound (#2605): the take lists the break with the
+/// sound lost, measured from the blocks' arrival either side, and the
+/// sound after it goes on in the same file. Here 11 ms are lost three
+/// times, a second apart, as under a build running beside the take.
+#[test]
+fn a_starved_input_lists_the_sound_it_lost_in_the_same_file() {
+    let (mut app, base, tx, heard) = listened("starved");
+    let files = |a: &TimegrapherApp| a.session.recorder.as_ref().unwrap().segment_paths();
+    let before = files(&app);
+    let mut late = 0;
+    for k in 0..3u64 {
+        late += 11;
+        tx.send(Event::Glitch).unwrap();
+        let woke = 2000 + 20 * 50 + 1000 * k + late;
+        for j in 0..50 {
+            tx.send(block(woke + 20 * j)).unwrap();
+        }
+    }
+    while app.poll_for(Duration::from_secs(60)) > 0 {}
+    assert!(app.running());
+    let breaks = app.session.recorder.as_ref().unwrap().breaks().to_vec();
+    assert_eq!(breaks.len(), 3, "{breaks:?}");
+    for b in &breaks {
+        assert!((b.gap_s - 0.011).abs() < 1e-6, "{breaks:?}");
+    }
+    assert_eq!(files(&app), before, "no file of its own for each break");
+    assert!(
+        (app.heard_s() - heard - 3.0).abs() < 1e-6,
+        "{}",
+        app.heard_s()
+    );
+    drop(tx);
+    let _ = std::fs::remove_dir_all(base);
+}
+
 /// Only a block of sound counts as heard for the stall check: an input
 /// that sends nothing but glitches and dropped-sound notes past the 3 s
 /// of quiet is still silent, so listening stops and says why (#2506).
