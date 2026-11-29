@@ -1299,6 +1299,25 @@ pub fn rate_locked_in(
     Ok(counts.iter().find(|c| Some(c.1) == most).map(|c| c.0))
 }
 
+/// The rate a take's entry was heard at instead of the take's `bph`
+/// (Norm on #2448): only for a test's position, one of the take's
+/// `entries` where it has several, read from its sound (`sound`), with
+/// no watch heard at the take's rate (`watch_heard` false); then the
+/// rate listening on Auto locks on to in its sound (`locked`, asked only
+/// then), where that isn't `bph`.
+pub(crate) fn rate_heard_instead(
+    entries: usize,
+    watch_heard: bool,
+    sound: bool,
+    bph: u32,
+    locked: impl FnOnce() -> Option<u32>,
+) -> Option<u32> {
+    if entries < 2 || watch_heard || !sound {
+        return None;
+    }
+    locked().filter(|&n| n != bph)
+}
+
 impl LockWatch {
     /// Whether a window locked on at `bph`.
     fn heard(&self, bph: u32) -> bool {
@@ -1418,6 +1437,27 @@ pub fn first_beats_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rule 2 of #2448 asks the sound only for a test's position with
+    /// no watch heard at the take's rate, from its sound, and names a
+    /// rate only where it is not the take's.
+    #[test]
+    fn an_entry_is_heard_at_another_rate_only_as_a_tests_position() {
+        let other = || Some(21_600);
+        assert_eq!(
+            rate_heard_instead(2, false, true, 28_800, other),
+            Some(21_600)
+        );
+        assert_eq!(
+            rate_heard_instead(2, false, true, 28_800, || Some(28_800)),
+            None
+        );
+        assert_eq!(rate_heard_instead(2, false, true, 28_800, || None), None);
+        assert_eq!(rate_heard_instead(1, false, true, 28_800, other), None);
+        assert_eq!(rate_heard_instead(2, true, true, 28_800, other), None);
+        assert_eq!(rate_heard_instead(2, false, false, 28_800, other), None);
+    }
+
     use crate::synth::{generate, SynthConfig};
 
     thread_local! {

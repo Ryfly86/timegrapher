@@ -1555,21 +1555,17 @@ pub fn measure_opened(
     // On Auto, a lock off every standard rate gives no rate in s/d
     // (#2223), judged once on the lock's first 10 s (Norm on #2316).
     measurement.judge_lock(bph_set, &log);
-    // Its sound was read already to find its beats, so it reads again
-    // here, only for a position with no watch heard.
-    let heard = rate_heard_instead(
-        m.recordings.len(),
-        measurement.watch_heard,
-        kept.is_none(),
-        log.bph,
-        || {
-            crate::stream::rate_locked_in(&files, (settle_s, end_s), &masked, &s.stream.analysis)
-                .ok()
-                .flatten()
-        },
-    );
-    if let Some(heard) = heard {
-        measurement.heard_at_another_rate(heard);
+    // Its sound was read again only for a position heard at no watch.
+    let locked = || {
+        let span = (settle_s, end_s);
+        crate::stream::rate_locked_in(&files, span, &masked, &s.stream.analysis)
+            .ok()
+            .flatten()
+    };
+    let (entries, heard) = (m.recordings.len(), measurement.watch_heard);
+    let sound = kept.is_none();
+    if let Some(n) = crate::stream::rate_heard_instead(entries, heard, sound, log.bph, locked) {
+        measurement.heard_at_another_rate(n);
     }
     measurement.clock_ppm = clock_ppm;
     measurement.clock_source = clock_source.clone();
@@ -1598,25 +1594,6 @@ pub fn measure_opened(
         end_s,
         measurement,
     })
-}
-
-/// The rate a take's entry was heard at instead of the take's `bph`
-/// (Norm on #2448): only for a test's position, one of the take's
-/// `entries` where it has several, read from its sound (`sound`), with
-/// no watch heard at the take's rate (`watch_heard` false); then the
-/// rate listening on Auto locks on to in its sound (`locked`, asked only
-/// then), where that isn't `bph`.
-fn rate_heard_instead(
-    entries: usize,
-    watch_heard: bool,
-    sound: bool,
-    bph: u32,
-    locked: impl FnOnce() -> Option<u32>,
-) -> Option<u32> {
-    if entries < 2 || watch_heard || !sound {
-        return None;
-    }
-    locked().filter(|&n| n != bph)
 }
 
 /// The take described by `m` as one entry over the whole of its sound,
@@ -3017,25 +2994,5 @@ mod tests {
         assert_eq!(c.wheels[0].name, "barrel");
         assert!((c.wheels[0].period_s - 21114.027).abs() < 0.01);
         assert!(calibre_named("No Such Calibre 9999", &user).is_none());
-    }
-
-    /// Rule 2 of #2448 asks the sound only for a test's position with
-    /// no watch heard at the take's rate, from its sound, and names a
-    /// rate only where it is not the take's.
-    #[test]
-    fn an_entry_is_heard_at_another_rate_only_as_a_tests_position() {
-        let other = || Some(21_600);
-        assert_eq!(
-            rate_heard_instead(2, false, true, 28_800, other),
-            Some(21_600)
-        );
-        assert_eq!(
-            rate_heard_instead(2, false, true, 28_800, || Some(28_800)),
-            None
-        );
-        assert_eq!(rate_heard_instead(2, false, true, 28_800, || None), None);
-        assert_eq!(rate_heard_instead(1, false, true, 28_800, other), None);
-        assert_eq!(rate_heard_instead(2, true, true, 28_800, other), None);
-        assert_eq!(rate_heard_instead(2, false, false, 28_800, other), None);
     }
 }
