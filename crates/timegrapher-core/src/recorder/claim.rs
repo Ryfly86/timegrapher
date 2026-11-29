@@ -178,7 +178,7 @@ impl SaveInto {
 /// start. Anything else there (another take copied in after the copy was
 /// deleted, or a `session.json` that can't be read) is not written into
 /// (#2437).
-fn still_this_take(dir: &Path, started: &str) -> bool {
+pub(super) fn still_this_take(dir: &Path, started: &str) -> bool {
     match fs::read_dir(dir).map(|mut e| e.next().is_none()) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return true,
         Err(_) => return false,
