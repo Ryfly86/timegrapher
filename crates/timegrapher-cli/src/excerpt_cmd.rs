@@ -39,7 +39,9 @@ pub struct Written {
     pub sha256: String,
 }
 
-fn check_span(from: f64, to: Option<f64>) -> Result<(), String> {
+/// `--from` and `--to` checked together before anything is read; `main`
+/// gives a refusal clap's usage-error exit, 2 (#2574).
+pub fn check_span(from: f64, to: Option<f64>) -> Result<(), String> {
     if !from.is_finite() || from < 0.0 {
         return Err("--from must be a number of seconds, 0 or more".into());
     }
@@ -73,7 +75,6 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 pub fn run(o: &Options) -> Result<(), String> {
-    check_span(o.from, o.to)?;
     let files = crate::long::expand_dirs(&o.recording)?;
     if files.is_empty() {
         return Err("no sound files found (a take kept as its analysis alone has none)".into());
