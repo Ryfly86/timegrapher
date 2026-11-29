@@ -78,6 +78,25 @@ fn parse_non_negative(text: &str) -> Result<f64, String> {
 fn parse_finite(text: &str) -> Result<f64, String> {
     timegrapher_core::input_domain::finite(number(text)?)
 }
+/// A length to record: finite, above 0 and inside the clock's range
+/// (core's `capture::checked_recording_deadline`), so a bad length is a
+/// usage error, exit 2, before any input is opened (#2574).
+fn parse_recording_seconds(text: &str) -> Result<f64, String> {
+    let seconds = number(text)?;
+    timegrapher_core::capture::checked_recording_deadline(seconds).map(|_| seconds)
+}
+/// A refusal that needs two flags read together, made clap's usage error
+/// (exit 2) like a value a flag's parser refuses (#2574).
+fn usage_error(subcommand: &str, message: &str) -> ! {
+    use clap::CommandFactory;
+    let mut cli = Cli::command();
+    cli.build();
+    let sub = cli
+        .find_subcommand_mut(subcommand)
+        .expect("usage_error names a subcommand");
+    sub.error(clap::error::ErrorKind::ArgumentConflict, message)
+        .exit()
+}
 
 /// A `--wheel` NAME=SECONDS, checked by `long::wheel` so a bad period is
 /// a usage error before any recording is read (#2423).
@@ -462,7 +481,7 @@ enum Command {
         card: Option<String>,
         /// Seconds to record: by default the 10 s a reading needs, under
         /// which there is no verdict and no figures (#2333).
-        #[arg(long, default_value_t = timegrapher_core::measure::SHORT_SPAN_S)]
+        #[arg(long, default_value_t = timegrapher_core::measure::SHORT_SPAN_S, value_parser = parse_recording_seconds)]
         seconds: f64,
         /// Check a recording instead of listening live.
         #[arg(long)]
@@ -1003,13 +1022,18 @@ fn run(c: Command) -> Result<(), String> {
             from,
             to,
             json,
-        } => excerpt_cmd::run(&excerpt_cmd::Options {
-            recording,
-            out,
-            from,
-            to,
-            json,
-        }),
+        } => {
+            if let Err(e) = excerpt_cmd::check_span(from, to) {
+                usage_error("excerpt", &e)
+            }
+            excerpt_cmd::run(&excerpt_cmd::Options {
+                recording,
+                out,
+                from,
+                to,
+                json,
+            })
+        }
         Command::Train {
             calibre,
             bph,
