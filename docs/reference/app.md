@@ -668,9 +668,13 @@ Sleep chosen from a menu, or Keep Awake off), the app leaves the jump out
 of the take as a break, keeps listening, and a
 message gives the length of the jump. When the computer falls behind
 reading the input for a moment (a glitch the input carries on after), the take is not
-stopped: the moment is left out as a break of no time lost, so no reading
-reaches across it, and a message says so; time lost with it that shows in
-the timestamps is still found as above. A shorter hole (a dropout in the
+stopped: the moment is left out as a break, so no reading reaches across it,
+and a message says so. The saved take lists the sound lost there, measured
+from when the sound arrived in the second either side; under half a
+millisecond is listed as none. Time lost with it that shows in the
+timestamps is still found as above. On Linux the app asks the input for
+sound in reads of 0.1 s, and keeps two in hand, so a computer
+busy elsewhere for up to 0.1 s loses none. A shorter hole (a dropout in the
 sound, or a knock that costs part of a beat) shows in the beats. It is a
 jump when the first beat heard after it is more than a quarter of a beat
 off the count, when it follows a stretch too quiet to follow, or when the
@@ -2390,9 +2394,9 @@ when. It holds:
 
 | File | Contents |
 | --- | --- |
-| `audio-001.flac`, ... | The audio as captured, mono, 16-bit whatever the microphone gives, in files of at most an hour; listening again after a break (the computer sleeping) starts a new file. The hour being recorded is a WAV, kept as FLAC once it closes (checked sample for sample, then the WAV deleted) |
+| `audio-001.flac`, ... | The audio as captured, mono, 16-bit whatever the microphone gives, in files of at most an hour; listening again after Pause starts a new file, and a break where listening ran on (the computer sleeping, a glitch) goes on in the same one. The hour being recorded is a WAV, kept as FLAC once it closes (checked sample for sample, then the WAV deleted) |
 | `clock.csv` | System time against frames captured, every 10 s, and on both sides of each break; frames run on across a break, with no line made up for the gap |
-| `session.json` | Watch, calibre (left out when none), `escapement` (only when the take's own session file set one, as `session.toml`'s), position, lift angle, beat rate, device, start and end, position changes, the readings at the end, `bph_from_watch` (true once the take, with its sound, was moved into a watch that sets its beat rate, so that rate stands though the take was recorded on Auto), and (only once the take has a break, such as the computer sleeping while it listened) `breaks`: one entry per break with `frame` (frames in the take before it), `audio_s`, `segment` (its first file), `utc` (host time of its first frame), `gap_s` (host time missing, from the clock log either side) and `device` (the input after it) |
+| `session.json` | Watch, calibre (left out when none), `escapement` (only when the take's own session file set one, as `session.toml`'s), position, lift angle, beat rate, device, start and end, position changes, the readings at the end, `bph_from_watch` (true once the take, with its sound, was moved into a watch that sets its beat rate, so that rate stands though the take was recorded on Auto), and (only once the take has a break, such as the computer sleeping while it listened) `breaks`: one entry per break with `frame` (frames in the take before it), `audio_s`, `segment` (the file the sound after it starts in), `utc` (host time of its first frame), `gap_s` (host time missing, from the clock log either side; at a glitch, from when the sound arrived in the second either side) and `device` (the input after it) |
 | `session.toml` | The session file `timegrapher session` reads: watch, calibre (with the wheels of a custom one), lift angle, beat rate, and one `[[recording]]` per stretch in one position with its `start_s` and `end_s` (for a take saved during a Positions Test, the test's own measured stretches, after each settling and for its measuring time, so `timegrapher session` reads the seconds its table did, with `wind_h` in the 24 hour half) |
 | `poise-test.json` | Only for a Dynamic Poise Test's take: marks it as one, so the Watches list names the test (format `timegrapher.poise-test/1`, and the test's name; no figures, which are the take's own stops) |
 | `positions-test.json` | Only for a finished Positions Test: run just after winding, its results, to load for the test 24 hours later; run 24 hours after, its results with the full-wind ones it was set against (the format is under Full wind against 24 hours) |
