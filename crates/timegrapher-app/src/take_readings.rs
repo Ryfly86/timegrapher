@@ -775,6 +775,11 @@ mod tests {
                 .is_empty(),
             "none left waiting"
         );
+        // A clock asked for before the drop, still on its way in, is
+        // dropped when it gets there.
+        let q = x.work.as_ref().unwrap().queue.clone();
+        assert!(q.push(Job::Clock(b.clone(), 0)));
+        assert!(q.jobs.lock().unwrap().clocks.is_empty(), "late one dropped");
         drop(guard);
         x.clock_in(&a);
         assert!(!x.clocks_read(), "nothing to scan again for");
