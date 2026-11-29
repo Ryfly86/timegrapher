@@ -1,7 +1,7 @@
 //! The microphone checks on synthetic recordings with known conditions.
 
 use timegrapher_core::audio::Audio;
-use timegrapher_core::diagnose::{check, DiagnoseConfig, IssueCode};
+use timegrapher_core::diagnose::{self, check, DiagnoseConfig, IssueCode};
 use timegrapher_core::synth::{generate, SynthConfig};
 use timegrapher_core::{analysis, measure};
 
@@ -99,8 +99,8 @@ fn silence_and_noise_only() {
     assert!(codes(&noise).contains(&IssueCode::NoTicks));
 }
 
-/// The signal above noise is reported as a figure, and only under 3×
-/// (pure noise reads about 2×) is no regular beat named.
+/// The signal above noise is reported as a figure, and under 3× the
+/// condition is named.
 #[test]
 fn signal_above_noise_is_a_figure() {
     let cfg = DiagnoseConfig::default();
@@ -118,6 +118,50 @@ fn signal_above_noise_is_a_figure() {
     }
     let none = check(&watch(11.0), &cfg);
     assert!(none.has(IssueCode::NoTicks), "{:?}", none.signal_x);
+}
+
+/// An empty stand is named by `analyze`'s verdict, not by the signal
+/// figure: a real one reads past 3× (the corpus take `silence_empty_stand`,
+/// 2.5 to 3.1× in 10 s checks, peaks 30 dB over its RMS), so under-3×
+/// alone would miss it. Clicks at random times over a quiet hiss read past
+/// 3× here too, and the check still says no regular beat was found, never
+/// that ticks are there but faint (#2595).
+#[test]
+fn a_clicky_empty_stand_reads_over_3x_and_is_no_regular_beat() {
+    let cfg = DiagnoseConfig::default();
+    for seed in [3, 7, 11] {
+        let mut rng = timegrapher_core::synth::Rng::new(seed);
+        let fs = 48000.0;
+        let n = 48000 * 12;
+        let mut s: Vec<f64> = (0..n).map(|_| 0.005 * rng.normal()).collect();
+        // 20 clicks a second at random times, each a 3 ms decaying burst.
+        for _ in 0..240 {
+            let at = (rng.next_f64() * (n - 2000) as f64) as usize;
+            let level = 0.02 * (0.5 + rng.next_f64());
+            for (j, v) in s[at..at + 1500].iter_mut().enumerate() {
+                *v += level * (-(j as f64) / fs / 0.003).exp() * rng.normal();
+            }
+        }
+        let a = Audio {
+            samples: s.iter().map(|&v| v as f32).collect(),
+            sample_rate: 48000,
+        };
+        let c = check(&a, &cfg);
+        let x = c.signal_x.unwrap();
+        assert!(x >= diagnose::NO_TICKS_SIGNAL_X, "seed {seed}: {x}");
+        assert!(!c.watch_heard, "seed {seed}");
+        let no_ticks: Vec<_> = c
+            .issues
+            .iter()
+            .filter(|i| i.code == IssueCode::NoTicks)
+            .collect();
+        assert_eq!(no_ticks.len(), 1, "seed {seed}: {:?}", c.issues);
+        assert!(
+            no_ticks[0].title.starts_with("No regular beat found"),
+            "seed {seed}: {}",
+            no_ticks[0].title
+        );
+    }
 }
 
 #[test]
