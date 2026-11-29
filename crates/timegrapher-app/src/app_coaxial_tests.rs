@@ -376,7 +376,7 @@ fn a_co_axial_picked_over_an_opened_take_reads_its_whole_take_again() {
 
 /// Each take opened is read for its own escapement from the start, never
 /// the take on show before it: a co-axial calibre's take opened after a
-/// lever's, and a lever's after it (Vernon 137 on #2600).
+/// lever's, and a lever's after it (Vernon 137 and Norm 69 on #2670).
 #[test]
 fn a_take_opened_is_read_for_its_own_escapement() {
     use timegrapher_core::synth::{generate, SynthConfig};
@@ -432,4 +432,59 @@ fn a_take_opened_is_read_for_its_own_escapement() {
         assert_eq!(read_for, escapement, "{}", dir.display());
     }
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take read beside the one on show, as the Full Wind compare take is
+/// (`read_compare_take`), keeps the escapement its own file gives, either
+/// way round; only a take opened to go on show is read for the escapement
+/// on show (Norm 69 on #2670).
+#[test]
+fn a_take_read_beside_the_one_on_show_keeps_its_own_escapement() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let file = |calibre: &str| Manifest {
+        calibre: Some(calibre.into()),
+        ..Default::default()
+    };
+    let read_for =
+        |s: timegrapher_core::take::EntrySettings| s.stream.analysis.amplitude.escapement;
+    // Not Set on show: a 3861's file reads for a co-axial.
+    assert_eq!(app.escapement(), SwissLever);
+    assert_eq!(read_for(app.entry_settings(&file("Omega 3861"))), CoAxial);
+    assert_eq!(
+        read_for(app.shown_entry_settings(&file("Omega 3861"))),
+        SwissLever
+    );
+    // A 3861 on show: an ETA's file reads for a lever.
+    app.set_calibre("Omega 3861".into());
+    assert_eq!(
+        read_for(app.entry_settings(&file("ETA 2824-2"))),
+        SwissLever
+    );
+    assert_eq!(
+        read_for(app.shown_entry_settings(&file("ETA 2824-2"))),
+        CoAxial
+    );
+}
+
+/// A custom calibre's escapement changed in place while its take is on
+/// show: the engine reads for the new one and the whole take kept from
+/// the old is read again (`keep_escapement` moves the revision, #2600;
+/// Vernon 137).
+#[test]
+fn an_escapement_changed_in_place_reads_the_whole_take_again() {
+    let mut app = super::tests::synthetic(30.0, 5.0);
+    let mut c = crate::calibre_ui::custom("Bench CA", []);
+    c.bph = Some(28_800);
+    app.cal.user.custom.push(c);
+    app.set_calibre("Bench CA".into());
+    app.keep_escapement();
+    assert_eq!(app.escapement(), SwissLever);
+    let lever = app.whole_take().expect("the whole take");
+    assert!(lever.m.beat_error_ms.is_some(), "a lever's drop figure");
+    app.cal.user.custom[0].escapement =
+        timegrapher_core::calibres::Escapement::added_by_you("co-axial");
+    assert_eq!(app.escapement(), CoAxial);
+    app.keep_escapement();
+    let coaxial = app.whole_take().expect("the whole take");
+    assert_eq!(coaxial.m.beat_error_ms, None, "read again for the co-axial");
 }

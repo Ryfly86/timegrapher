@@ -782,9 +782,8 @@ impl TimegrapherApp {
 
     /// How core reads a take opened with session file `m`: at the beat
     /// rate and lift angle on show (the session file's, or what Read Again
-    /// was asked for), whether that lift is known, the escapement on show
-    /// ([`Self::escapement`]), and the escape teeth as
-    /// `take::stream_settings` gives them.
+    /// was asked for), whether that lift is known, and the escape teeth
+    /// as `take::stream_settings` gives them.
     pub(super) fn entry_settings(&self, m: &Manifest) -> timegrapher_core::take::EntrySettings {
         use timegrapher_core::take;
         let given = take::Given {
@@ -799,16 +798,27 @@ impl TimegrapherApp {
             .and_then(|n| take::calibre_named(n, &self.cal.user));
         let mut stream = take::stream_settings(m, cal.as_ref(), given);
         stream.analysis.lift_known = self.lift_known();
-        // Read for the escapement on show, by core's one rule
-        // (`Escapement::setting`), as its lift and beat rate are: a take
-        // read again for a calibre picked over it is read for that
-        // calibre's escapement, not its session file's (#2600).
-        stream.analysis.amplitude.escapement = self.escapement();
         take::EntrySettings {
             stream,
             card_clock: false,
             settle_s: None,
         }
+    }
+
+    /// [`Self::entry_settings`] for the take being opened to go on show,
+    /// read for the escapement on show ([`Self::escapement`], core's one
+    /// rule `Escapement::setting`) as it is for the lift and beat rate on
+    /// show: a take read again for a calibre picked over it lands read for
+    /// that calibre's escapement, not its session file's (#2600). A take
+    /// read beside the one on show, such as a Full Wind compare take,
+    /// keeps its own file's (Norm 69).
+    pub(super) fn shown_entry_settings(
+        &self,
+        m: &Manifest,
+    ) -> timegrapher_core::take::EntrySettings {
+        let mut settings = self.entry_settings(m);
+        settings.stream.analysis.amplitude.escapement = self.escapement();
+        settings
     }
 
     /// Restore known/assumed context only for the value it described. Numeric
