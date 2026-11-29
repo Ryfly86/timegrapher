@@ -64,10 +64,9 @@ pub(super) const READING_INSIDE: &str = "The Watches folder can't move while tak
 pub(super) const PLAYING_INSIDE: &str = "The Watches folder can't move while a take in it is \
      being played. Press Stop, then choose Move Watches… again.";
 
-/// Move Library… while saved takes are being kept as FLAC.
-pub(super) const WAV_KEEP_WAIT: &str =
-    "The library moves once its saved takes are kept as FLAC: try again when the status bar \
-     no longer says so.";
+/// Move Watches… while saved takes are being kept as FLAC.
+pub(super) const WAV_KEEP_WAIT: &str = "The Watches folder can't move while its saved takes are \
+     being kept as FLAC. Wait for that to finish, then choose Move Watches… again.";
 
 /// The status fact's hover.
 pub(super) const WAV_KEEP_HINT: &str = "Takes saved before recordings were kept as FLAC, \
