@@ -8,6 +8,7 @@
 /// Bumped in the put_* setters and in these places only: positions_moved
 /// (breaks; also after the Settle field resettles the take) and
 /// set_position (breaks), calibre_changed when the wheels change
+/// (settings), keep_escapement when it changes the engine's escapement
 /// (settings), and new_take from reset_session and show_log (every
 /// part). Any other write to `rev` is a defect.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

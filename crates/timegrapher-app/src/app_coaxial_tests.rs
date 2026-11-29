@@ -287,9 +287,8 @@ fn a_custom_co_axial_calibre_is_listened_to_as_one() {
 /// picked over it: the whole take beside the Beat Error card is read for
 /// the co-axial too, as its card is, never kept from the lever's read
 /// (#2600). The pick reads the take again at the calibre's beat rate, and
-/// the frame that reading lands in reads the whole take before the next
-/// frame sets the engine's escapement, so the frames run as the window
-/// runs them: escapement, poll, then the panes.
+/// the frames run as the window runs them: escapement, poll, then the
+/// panes.
 #[test]
 fn a_co_axial_picked_over_an_opened_take_reads_its_whole_take_again() {
     use timegrapher_core::synth::{generate, SynthConfig};
@@ -349,6 +348,16 @@ fn a_co_axial_picked_over_an_opened_take_reads_its_whole_take_again() {
     assert!((drop - 0.6).abs() < 0.1, "{drop}");
     app.pick_calibre("Omega 3861".into());
     assert_eq!(app.escapement(), CoAxial);
+    // The take read again lands read for the co-axial: before any frame
+    // sets the engine's escapement, so no reading is made for the lever
+    // and thrown away (Vernon 137).
+    let start = std::time::Instant::now();
+    while app.bench.recording.batch.is_some() {
+        app.poll();
+        assert!(start.elapsed().as_secs() < 300, "never read");
+    }
+    let engine = app.bench.recording.live.as_ref().expect("the engine");
+    assert_eq!(engine.config().analysis.amplitude.escapement, CoAxial);
     let shown = settled(&mut app);
     // What reading the whole take afresh gives now, for the co-axial.
     *app.bench.results.whole_take.borrow_mut() = None;
@@ -362,5 +371,65 @@ fn a_co_axial_picked_over_an_opened_take_reads_its_whole_take_again() {
         (afresh.m.beat_error(), afresh.m.beat_error_ms),
         "the whole take shown is read for the co-axial"
     );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Each take opened is read for its own escapement from the start, never
+/// the take on show before it: a co-axial calibre's take opened after a
+/// lever's, and a lever's after it (Vernon 137 on #2600).
+#[test]
+fn a_take_opened_is_read_for_its_own_escapement() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("tg-coax-opens-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let audio = generate(
+        &SynthConfig {
+            bph: 21_600,
+            duration_s: 15.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 48_000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let take = |name: &str, calibre: &str| {
+        let dir = base.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut w = hound::WavWriter::create(dir.join("take_DU.wav"), spec).unwrap();
+        for s in &audio.samples {
+            w.write_sample((s * 20_000.0) as i16).unwrap();
+        }
+        w.finalize().unwrap();
+        let toml = format!(
+            "calibre = \"{calibre}\"\nbph = 21600\n\n[[recording]]\nfile = \"take_DU.wav\"\nposition = \"DU\"\n"
+        );
+        std::fs::write(dir.join("session.toml"), toml).unwrap();
+        dir
+    };
+    let lever = take("lever", "ETA 2824-2");
+    let coaxial = take("coaxial", "Omega 3861");
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    for (dir, escapement) in [
+        (&lever, SwissLever),
+        (&coaxial, CoAxial),
+        (&lever, SwissLever),
+    ] {
+        app.open_recording(dir, false);
+        let start = std::time::Instant::now();
+        while app.bench.recording.batch.is_some() {
+            app.poll();
+            assert!(start.elapsed().as_secs() < 300, "never read");
+        }
+        assert_eq!(app.escapement(), escapement, "{}", dir.display());
+        // As it lands, before any frame sets the engine's escapement.
+        let engine = app.bench.recording.live.as_ref().expect("the engine");
+        let read_for = engine.config().analysis.amplitude.escapement;
+        assert_eq!(read_for, escapement, "{}", dir.display());
+    }
     let _ = std::fs::remove_dir_all(&base);
 }
