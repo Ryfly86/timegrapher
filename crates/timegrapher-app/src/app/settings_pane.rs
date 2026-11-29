@@ -849,8 +849,10 @@ impl TimegrapherApp {
     /// back, while listening reads every reading for it. Each frame, as
     /// what the readings rest on is. A take opened and on show is read
     /// again for it, as for a new beat rate, since its beats are found
-    /// for the escapement (#2600); while a reading of it is under way,
-    /// that reading lands first. Listening, the engine reads on for it,
+    /// for the escapement (#2600). While a reading of it is under way there
+    /// is no engine, so it is let land, and the frame after reads it again
+    /// if the escapement on show has changed since. Listening, the engine
+    /// reads on for it,
     /// and as what the readings rest on has changed, every result kept
     /// from the old escapement, the whole take beside the cards included,
     /// is read again.
@@ -859,9 +861,7 @@ impl TimegrapherApp {
         let Some(l) = &self.bench.recording.live else {
             return;
         };
-        if l.config().analysis.amplitude.escapement == escapement
-            || self.bench.recording.batch.is_some()
-        {
+        if l.config().analysis.amplitude.escapement == escapement {
             return;
         }
         let shown = (!self.running() && !self.bench.recording.opening)

@@ -515,3 +515,87 @@ fn an_escapement_changed_in_place_reads_the_whole_take_again() {
     let coaxial = app.whole_take().expect("the whole take");
     assert_eq!(coaxial.m.beat_error_ms, None, "read again for the co-axial");
 }
+
+/// An escapement changed while the take on show is being read again:
+/// the reading under way holds no engine yet, so it is let land, and
+/// exactly one reading follows, landing on the escapement on show (Vernon
+/// 137 on #2670).
+#[test]
+fn a_reading_under_way_is_for_the_escapement_on_show() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("tg-coax-under-way-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let audio = generate(
+        &SynthConfig {
+            bph: 21_600,
+            duration_s: 20.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let path = base.join("under_way_DU.wav");
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 48_000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut w = hound::WavWriter::create(&path, spec).unwrap();
+    for s in &audio.samples {
+        w.write_sample((s * 20_000.0) as i16).unwrap();
+    }
+    w.finalize().unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.open_recording(&path, false);
+    let start = std::time::Instant::now();
+    while app.bench.recording.batch.is_some() {
+        app.poll();
+        assert!(start.elapsed().as_secs() < 300, "never read");
+    }
+    let cancel = |app: &TimegrapherApp| {
+        let b = app
+            .bench
+            .recording
+            .batch
+            .as_ref()
+            .expect("a reading under way");
+        b.cancel.clone()
+    };
+    // Auto to 21600: the take is read again, for the co-axial on show.
+    app.pick_calibre("Omega 3861".into());
+    let coaxial = cancel(&app);
+    for _ in 0..5 {
+        app.keep_escapement();
+        assert!(std::sync::Arc::ptr_eq(&coaxial, &cancel(&app)), "let be");
+    }
+    // A lever at the same rate while it is under way: it lands, then the
+    // take is read once more, for the lever.
+    app.pick_calibre("Miyota 8215".into());
+    assert!(app.bench.recording.live.is_none(), "no engine while read");
+    for _ in 0..5 {
+        app.keep_escapement();
+        assert!(std::sync::Arc::ptr_eq(&coaxial, &cancel(&app)), "let be");
+    }
+    let land = |app: &mut TimegrapherApp| {
+        let start = std::time::Instant::now();
+        while app.bench.recording.batch.is_some() {
+            app.poll();
+            assert!(start.elapsed().as_secs() < 300, "never read");
+        }
+    };
+    land(&mut app);
+    app.keep_escapement();
+    let lever = cancel(&app);
+    for _ in 0..5 {
+        app.keep_escapement();
+        assert!(std::sync::Arc::ptr_eq(&lever, &cancel(&app)), "let be");
+    }
+    land(&mut app);
+    let engine = app.bench.recording.live.as_ref().expect("the engine");
+    assert_eq!(engine.config().analysis.amplitude.escapement, SwissLever);
+    app.keep_escapement();
+    assert!(app.bench.recording.batch.is_none(), "no third reading");
+    let _ = std::fs::remove_dir_all(&base);
+}
