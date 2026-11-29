@@ -68695,6 +68695,101 @@
     }
   },
   {
+    "calibre": "Omega 8806",
+    "maker": "Omega",
+    "bph": 25200,
+    "wheels": [
+      {
+        "name": "balance",
+        "period_s": 0.285714,
+        "basis": "derived from the beat rate"
+      }
+    ],
+    "sources": [
+      "https://www.omegawatches.com/en-us/watch-omega-seamaster-diver-300m-co-axial-master-chronometer-42-mm-21030422001010 (Omega, Seamaster Diver 300M 210.30.42.20.01.010, Calibre OMEGA 8806) (\"Frequency 3,5 Hz\")"
+    ],
+    "confidence": "maker's page",
+    "escapement": {
+      "kind": "co-axial",
+      "source": "https://www.omegawatches.com/en-us/watch-omega-seamaster-diver-300m-co-axial-master-chronometer-42-mm-21030422001010 (Omega, Seamaster Diver 300M 210.30.42.20.01.010, Calibre OMEGA 8806) (\"Self-winding movement with a Co-Axial escapement.\")"
+    },
+    "notes": "3.5 Hz is 25,200 bph. No lift angle: Caliber Corner (https://calibercorner.com/omega-co-axial-calibers) gives 36° for the 8806 and 8807, but no second source agrees, so it is not used (#2313).",
+    "power_reserve_h": {
+      "value": "55",
+      "source": "https://www.omegawatches.com/en-us/watch-omega-seamaster-diver-300m-co-axial-master-chronometer-42-mm-21030422001010 (Omega, Seamaster Diver 300M 210.30.42.20.01.010, Calibre OMEGA 8806) (\"55 hours Power reserve\")"
+    },
+    "functions": {
+      "value": [
+        "automatic winding"
+      ],
+      "source": "https://www.omegawatches.com/en-us/watch-omega-seamaster-diver-300m-co-axial-master-chronometer-42-mm-21030422001010 (Omega, Seamaster Diver 300M 210.30.42.20.01.010, Calibre OMEGA 8806) (\"Self-winding movement with a Co-Axial escapement.\")"
+    }
+  },
+  {
+    "calibre": "Omega 9900",
+    "maker": "Omega",
+    "bph": 28800,
+    "wheels": [
+      {
+        "name": "balance",
+        "period_s": 0.25,
+        "basis": "derived from the beat rate"
+      }
+    ],
+    "sources": [
+      "https://www.omegawatches.com/en-us/watch-omega-speedmaster-racing-co-axial-master-chronometer-chronograph-44-25-mm-32932445101001 (Omega, Speedmaster Racing 329.32.44.51.01.001, Calibre OMEGA 9900) (\"Frequency 4 Hz\")"
+    ],
+    "confidence": "maker's page",
+    "escapement": {
+      "kind": "co-axial",
+      "source": "https://www.omegawatches.com/en-us/watch-omega-speedmaster-racing-co-axial-master-chronometer-chronograph-44-25-mm-32932445101001 (Omega, Speedmaster Racing 329.32.44.51.01.001, Calibre OMEGA 9900) (\"Self-winding chronograph with column wheel and Co-Axial escapement.\")"
+    },
+    "notes": "4 Hz is 28,800 bph. No lift angle: no checked source gives one for the 9900 (#2313).",
+    "power_reserve_h": {
+      "value": "60",
+      "source": "https://www.omegawatches.com/en-us/watch-omega-speedmaster-racing-co-axial-master-chronometer-chronograph-44-25-mm-32932445101001 (Omega, Speedmaster Racing 329.32.44.51.01.001, Calibre OMEGA 9900) (\"60 hours Power reserve\")"
+    },
+    "functions": {
+      "value": [
+        "automatic winding",
+        "chronograph"
+      ],
+      "source": "https://www.omegawatches.com/en-us/watch-omega-speedmaster-racing-co-axial-master-chronometer-chronograph-44-25-mm-32932445101001 (Omega, Speedmaster Racing 329.32.44.51.01.001, Calibre OMEGA 9900) (\"Self-winding chronograph with column wheel and Co-Axial escapement.\")"
+    }
+  },
+  {
+    "calibre": "Omega 9906",
+    "maker": "Omega",
+    "bph": 28800,
+    "wheels": [
+      {
+        "name": "balance",
+        "period_s": 0.25,
+        "basis": "derived from the beat rate"
+      }
+    ],
+    "sources": [
+      "https://www.omegawatches.com/en-us/watch-omega-speedmaster-57-co-axial-master-chronometer-chronograph-40-5-mm-33210415110001 (Omega, Speedmaster '57 332.10.41.51.10.001, Calibre OMEGA 9906) (\"Frequency 4 Hz\")"
+    ],
+    "confidence": "maker's page",
+    "escapement": {
+      "kind": "co-axial",
+      "source": "https://www.omegawatches.com/en-us/watch-omega-speedmaster-57-co-axial-master-chronometer-chronograph-40-5-mm-33210415110001 (Omega, Speedmaster '57 332.10.41.51.10.001, Calibre OMEGA 9906) (\"Manual-winding chronograph with column wheel and Co-Axial escapement.\")"
+    },
+    "notes": "4 Hz is 28,800 bph. No lift angle: no checked source gives one for the 9906 (#2313).",
+    "power_reserve_h": {
+      "value": "60",
+      "source": "https://www.omegawatches.com/en-us/watch-omega-speedmaster-57-co-axial-master-chronometer-chronograph-40-5-mm-33210415110001 (Omega, Speedmaster '57 332.10.41.51.10.001, Calibre OMEGA 9906) (\"60 hours Power reserve\")"
+    },
+    "functions": {
+      "value": [
+        "hand winding",
+        "chronograph"
+      ],
+      "source": "https://www.omegawatches.com/en-us/watch-omega-speedmaster-57-co-axial-master-chronometer-chronograph-40-5-mm-33210415110001 (Omega, Speedmaster '57 332.10.41.51.10.001, Calibre OMEGA 9906) (\"Manual-winding chronograph with column wheel and Co-Axial escapement.\")"
+    }
+  },
+  {
     "calibre": "Omega 251",
     "maker": "Omega",
     "bph": 21600,
