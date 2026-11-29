@@ -412,3 +412,51 @@ fn the_holdout_run_names_the_corpus_revision() {
     let nested: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(nested["corpus_revision"], Value::Null, "{nested}");
 }
+
+/// `--fetch-only` checks the audio `--fetch` would bring and stops there
+/// (CI's app and MCP checks, agents#47): a take a full run cannot read
+/// fails that run, but not this one, and nothing is printed or written.
+#[test]
+fn fetch_only_checks_the_audio_and_reads_no_take() {
+    let f = Fixture::new("fetch-only", json!({}));
+    // The SHA-256 of the bytes "not audio", so nothing is downloaded.
+    std::fs::write(
+        f.0.join("corpus.json"),
+        serde_json::to_vec(&json!({"takes": [{
+            "id": "t", "tier": "referenced", "release": "t",
+            "files": [{"name": "a.flac", "bytes": 9,
+                       "sha256": "e23b51a40d21aad70200ec1f08c6e4883d6ca40c22b6ffbdff306c9c62c408e4"}],
+        }]}))
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::create_dir_all(f.0.join("takes/t")).unwrap();
+    std::fs::write(f.0.join("takes/t/a.flac"), "not audio").unwrap();
+    std::fs::write(
+        f.0.join("takes/t/session.toml"),
+        "[[recording]]\nfile = \"a.flac\"\nposition = \"DU\"\n",
+    )
+    .unwrap();
+    let full = f.command().arg("--fetch").output().unwrap();
+    assert_eq!(full.status.code(), Some(3), "{full:?}");
+
+    let before = std::fs::read(f.0.join("baseline.json")).unwrap();
+    let mut only = Command::new(env!("CARGO_BIN_EXE_timegrapher"));
+    only.arg("regress")
+        .arg(&f.0)
+        .arg("--baseline")
+        .arg(f.0.join("baseline.json"))
+        .args(["--fetch-only", "--quiet"]);
+    let out = only.output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert_eq!(std::fs::read(f.0.join("baseline.json")).unwrap(), before);
+
+    let out = f
+        .command()
+        .args(["--fetch-only", "--write-baseline"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--fetch-only reads no take"));
+}

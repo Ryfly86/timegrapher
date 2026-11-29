@@ -69,6 +69,9 @@ pub struct Options {
     pub quiet: bool,
     /// Download the audio of a corpus checkout first.
     pub fetch: bool,
+    /// Only download and check the audio `fetch` would, then stop: no
+    /// take is read and the baseline is not opened.
+    pub fetch_only: bool,
     /// Also run a corpus's smoke takes through the engine.
     pub smoke: bool,
     /// Read only the corpus's holdout takes, judged against tg and their
@@ -621,9 +624,9 @@ pub fn run(o: &Options) -> Result<bool, String> {
     let bpath = o.baseline.clone().unwrap_or_else(|| o.root.join(BASELINE));
     // A corpus checkout keeps its takes in takes/.
     let corpus = crate::corpus::load(&o.root)?;
-    if corpus.is_none() && (o.fetch || o.smoke || o.holdout) {
+    if corpus.is_none() && (o.fetch || o.fetch_only || o.smoke || o.holdout) {
         return Err(format!(
-            "{}: --fetch, --smoke and --holdout need a corpus checkout (no {} in it)",
+            "{}: --fetch, --fetch-only, --smoke and --holdout need a corpus checkout (no {} in it)",
             o.root.display(),
             crate::corpus::INDEX
         ));
@@ -634,7 +637,12 @@ pub fn run(o: &Options) -> Result<bool, String> {
     if o.reveal && !o.holdout {
         return Err("--reveal goes with --holdout".into());
     }
-    let verified = if let (Some(c), true) = (&corpus, o.fetch) {
+    if o.fetch_only && (o.write_baseline || o.json) {
+        return Err(
+            "--fetch-only reads no take: it goes without --write-baseline and --json".into(),
+        );
+    }
+    let verified = if let (Some(c), true) = (&corpus, o.fetch || o.fetch_only) {
         crate::corpus::fetch(&o.root, c, &o.takes, o.smoke, o.holdout, o.quiet).map_err(|e| {
             if o.holdout {
                 "the audio of a holdout take could not be fetched".to_string()
@@ -645,6 +653,12 @@ pub fn run(o: &Options) -> Result<bool, String> {
     } else {
         Vec::new()
     };
+    if o.fetch_only {
+        if !o.quiet {
+            eprintln!("{} audio files present, checked by SHA-256", verified.len());
+        }
+        return Ok(true);
+    }
     let holdout_ids: std::collections::BTreeSet<String> = corpus
         .as_ref()
         .map(|c| {
