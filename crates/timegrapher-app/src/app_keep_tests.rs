@@ -184,18 +184,18 @@ fn the_watches_folder_waits_while_a_take_in_it_is_read() {
         .join(library::TAKES)
         .join("2026-10-20 14.32");
     app.watches_view.take_readings.set_now(Some(take));
-    let waits = Some((library_folder::READING_INSIDE.to_string(), false));
+    // Said under Move Watches…, not in the status bar (#2640).
+    let waits = Some(library_folder::READING_INSIDE);
     app.library_action(settings_window::LibraryAction::Move);
     assert!(!app.picking(), "no folder asked for");
-    assert_eq!(app.message, waits);
-    app.message = None;
+    assert_eq!(app.move_refusal(), waits);
+    app.bench.keeping.move_refused = false;
     let to = base.join("Elsewhere");
     app.move_library(root.clone(), to.clone());
     assert!(app.bench.keeping.library_moving.is_none());
-    assert_eq!(app.message, waits);
+    assert_eq!(app.move_refusal(), waits);
     assert!(root.is_dir() && !to.exists());
     // A take read outside the Watches folder doesn't hold it.
-    app.message = None;
     app.watches_view
         .take_readings
         .set_now(Some(base.join("Opened").join("2026-10-20 14.32")));
@@ -2086,11 +2086,9 @@ fn saved_wav_hours_are_kept_as_flac_at_start_up() {
     // place (Duncan's note on #1120).
     app.library_action(settings_window::LibraryAction::Move);
     assert!(app.bench.keeping.library_move_ask.is_none());
-    assert_eq!(
-        app.message,
-        Some((library_folder::WAV_KEEP_WAIT.to_string(), false))
-    );
-    app.message = None;
+    // Said under Move Watches…, not in the status bar (#2640).
+    assert_eq!(app.move_refusal(), Some(library_folder::WAV_KEEP_WAIT));
+    assert!(app.message.is_none());
     wav_keep_ends(&mut app);
     assert!(take.join("audio-001.flac").is_file());
     assert!(!take.join("audio-001.wav").exists());

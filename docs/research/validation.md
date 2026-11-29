@@ -706,7 +706,49 @@ desktop app's "signal N×" and `doctor`'s `check.signal_x`. Measured
 - Real takes (median of 4 s windows): Patek 11×, Daytona 12×, Dandong
   3235 16×, Yacht-Master dial down 24× and crown up 28×, ETA in its holder
   31×, Peacock 33×, bare ETA 75 to 76×. All of them read within 1 s/d of
-  tg on rate.
+  tg on rate. These were the first takes, on the grey USB stand.
+- The figure's scale has not changed since (measured 2026-11-29, #2635).
+  The first 300 s of each take below was read two ways: the live reading's
+  figure on every pass (its 4 s window, as the app shows it) and
+  `doctor`'s check on each 10 s slice. Each column is the median; the two
+  agree within 1× on every grey-stand take. The 2026-10-09 list names
+  watches, not takes, and did not record which stretch it read, so the
+  take each figure is set against is the corpus take of that watch from
+  those days.
+
+  | Take | 2026-10-09 | Live, 4 s | `doctor`, 10 s |
+  |---|---|---|---|
+  | `aquanaut324_DU_30min` | 11× | 11.0× | 11.1× |
+  | `daytona4130_DU_30min` | 12× | 11.3× | 11.2× |
+  | `dd3235_DU_30min` | 16× | 18.1× | 17.8× |
+  | `ym42_DD_30min` | 24× | 22.3× | 22.2× |
+  | `ym42_CU_8h` | 28× | 26.0× | 25.8× |
+  | `eta2824_holder_DU_30min` | 31× | 29.2× | 29.3× |
+  | `peacock1258_DU_30min` | 33× | 32.8× | 33.0× |
+  | `eta2824_bare_DU_30min` | 75 to 76× | 72.3× | 72.0× |
+  | `eta2824_bare_DU_10min_g4` | 75 to 76× | 76.6× | 76.5× |
+
+  The bare ETA has two takes from those days, so both are listed; the
+  October "75 to 76×" fits the second better.
+
+- Takes on the newer black stand read far higher: their ticks stand
+  further above the background between beats. `doctor`'s tick-to-noise
+  gap (median tick level less median noise level over the first 300 s)
+  is about 47 to 58 dB on the five black-stand takes below, against
+  about 20 to 37 dB on the nine grey-stand takes above. Live medians,
+  first 300 s:
+  `meteorite_daytona_DU_20min_newstand` 245×,
+  `aquanaut324_DU_20min_newstand` 461×, `ym42_DU_25min_newstand` 487×,
+  `reverso21600_DU_20min_newstand` 631×,
+  `peacock1258_DU_15min_lowwind_newstand` 836×. The last 40 min of
+  `ym42_DU_65h` before the stop (`ym42_DU_65h_excerpt_dying`) read 64× to
+  276× in `doctor`'s 10 s checks, and 1.6 to 1.7× in the minute after the
+  stop. `omega3861_coaxial_DU_10min_witschi`, on the Witschi stand, reads
+  82× live and 77× in `doctor`.
+  No noise was added to these takes, so the skill pages' 3/5/10× bands
+  and `NO_TICKS_SIGNAL_X` (3×) rest on the grey-stand tests alone. A
+  figure in the hundreds falls in the same top band as 10×; no test has
+  checked whether the readings gain anything from the extra margin.
 - White noise was added to 5-minute clean stretches of the Peacock, the
   Yacht-Master crown up and the Patek. The rate held within 0.1 s/d of the
   clean reading down to 2.2 to 3×, and collapsed at about 2×. Amplitude
