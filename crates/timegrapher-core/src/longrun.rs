@@ -710,7 +710,8 @@ mod tests {
             ..Default::default()
         };
         let check = crate::steadiness::Config::default();
-        for bph_set in [Some(17570), None] {
+        // Set and on Auto, read side by side.
+        crate::cores::on_every_core(&[Some(17570), None], |&bph_set| {
             let log = read_log_of(&cfg, bph_set, &|_| 270.0, &swing);
             let r = read_take(&log, None, &[], false, bph_set, &lc);
             assert_eq!(r.rate_withheld(), bph_set.is_none());
@@ -740,7 +741,7 @@ mod tests {
                 assert!(rate.bins.iter().all(|b| b.size > 0.0));
                 assert!(spectrum.reading_swing.is_none());
             }
-        }
+        });
     }
 
     /// No regular beat (#2355): noise alone (45 s, every sound of the watch
