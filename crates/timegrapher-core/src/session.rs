@@ -486,7 +486,7 @@ impl Measurement {
     /// saved take's reading, the app's whole take and its Positions Test
     /// rows.
     ///
-    /// Then, set or on Auto, a reading whose own rate read at the log's
+    /// Then, on Auto, a reading whose own rate read at the log's
     /// rate puts its beats within reach of another standard rate
     /// ([`crate::timing::OffStandard::nearest_in_reach`]) was heard at
     /// that rate, not the log's: its beats were found by a lock at it, as
@@ -499,7 +499,7 @@ impl Measurement {
         }
         let other = self
             .rate_s_per_day
-            .filter(|_| self.watch_heard)
+            .filter(|_| self.watch_heard && bph_set.is_none())
             .and_then(|r| crate::timing::OffStandard::nearest_in_reach(log.bph, r))
             .filter(|&n| n != log.bph);
         if let Some(heard) = other {
@@ -1872,7 +1872,17 @@ pub const NO_READINGS: &str = "There are no rate, amplitude or beat error readin
 
 /// [`crate::measure::no_watch_text`] for a measurement, by its no-watch
 /// reason ([`crate::measure::NoWatchReason::Scatter`] where it gives none).
+/// One heard at another beat rate than its take's
+/// ([`Measurement::heard_at_another_rate`]) says that rate instead (Hugh
+/// on #2448): "Heard at 21600 bph, not at the test's beat rate".
 pub fn no_regular_beat_in(m: &Measurement, bph_set: Option<u32>) -> String {
+    let other = m.caveats.iter().find_map(|c| match c {
+        crate::measure::Caveat::OtherRateHeard { heard } => Some(*heard),
+        _ => None,
+    });
+    if let Some(heard) = other {
+        return format!("Heard at {heard} bph, not at the test's beat rate");
+    }
     crate::measure::no_watch_text(
         crate::measure::no_watch_reason_in(&m.caveats).unwrap_or_default(),
         m.jitter_us,

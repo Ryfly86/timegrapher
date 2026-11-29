@@ -2174,28 +2174,54 @@ fn beats_heard_at_another_rate_give_no_readings_at_the_tests() {
         .iter()
         .any(|c| matches!(c, Caveat::OtherRateHeard { .. })));
     log.bph = 28_800;
-    for bph_set in [None, Some(28_800)] {
-        let mut m = session::measure(&log, None, 5.0, 30.0);
-        assert!(m.rate_s_per_day.is_some(), "the fit before it is judged");
-        m.judge_lock(bph_set, &log);
-        assert!(!m.watch_heard, "{bph_set:?}");
-        assert_eq!(
-            (
-                m.rate_s_per_day,
-                m.amplitude_deg,
-                m.beat_error(),
-                m.confidence
-            ),
-            (None, None, None, None),
-            "{bph_set:?}"
-        );
-        assert!(
-            m.caveats
-                .contains(&Caveat::OtherRateHeard { heard: 21_600 }),
-            "{bph_set:?}: {:?}",
-            m.caveats
-        );
-    }
+    let mut m = session::measure(&log, None, 5.0, 30.0);
+    assert!(m.rate_s_per_day.is_some(), "the fit before it is judged");
+    m.judge_lock(None, &log);
+    assert!(!m.watch_heard);
+    assert_eq!(
+        (
+            m.rate_s_per_day,
+            m.amplitude_deg,
+            m.beat_error(),
+            m.confidence
+        ),
+        (None, None, None, None)
+    );
+    assert!(
+        m.caveats
+            .contains(&Caveat::OtherRateHeard { heard: 21_600 }),
+        "{:?}",
+        m.caveats
+    );
+}
+
+/// With a beat rate set, a reading against it is the reading (Norm on
+/// #2223, Norm 66 on #2655): a 17280 bph watch read at a set 18000
+/// keeps its figures, about -3451 s/d, and names no other rate heard.
+#[test]
+fn a_watch_read_at_a_set_rate_one_step_off_keeps_its_figures() {
+    use timegrapher_core::measure::Caveat;
+    let watch = SynthConfig {
+        duration_s: 60.0,
+        bph: 17_280,
+        ..Default::default()
+    };
+    let path = temp_wav("set-one-step-off");
+    write_wav(&path, &generate(&watch, |_| 280.0, |_| 0.0)).unwrap();
+    let mut cfg = StreamConfig::default();
+    cfg.analysis.bph = Some(18_000);
+    let log = analyze_file(&path, &cfg, |_| {}).unwrap();
+    std::fs::remove_file(&path).ok();
+    assert_eq!(log.bph, 18_000);
+    let mut m = session::measure(&log, None, 5.0, 60.0);
+    m.judge_lock(Some(18_000), &log);
+    let rate = m.rate_s_per_day.expect("a rate against the rate set");
+    assert!((rate + 3451.0).abs() < 20.0, "{rate}");
+    assert!(m.watch_heard && m.amplitude_deg.is_some(), "{m:?}");
+    assert!(!m
+        .caveats
+        .iter()
+        .any(|c| matches!(c, Caveat::OtherRateHeard { .. })));
 }
 
 /// The rate listening locks on to in a stretch of a recording (Norm on
@@ -2232,4 +2258,22 @@ fn the_rate_listening_locks_on_to_in_a_stretch() {
         None
     );
     std::fs::remove_file(&path).ok();
+}
+
+/// A stretch heard at another rate says so where a no-watch row says
+/// what it found (Hugh on #2448), not "No regular beat found".
+#[test]
+fn a_stretch_heard_at_another_rate_says_the_rate_heard() {
+    let cfg = SynthConfig {
+        duration_s: 30.0,
+        bph: 21_600,
+        ..Default::default()
+    };
+    let mut log = log_of(&cfg, 280.0, "other-rate-words");
+    log.bph = 28_800;
+    let mut m = session::measure(&log, None, 5.0, 30.0);
+    m.judge_lock(None, &log);
+    let want = "Heard at 21600 bph, not at the test's beat rate";
+    assert_eq!(session::no_regular_beat_in(&m, None), want);
+    assert_eq!(session::no_regular_beat_in(&m, Some(28_800)), want);
 }

@@ -2091,7 +2091,7 @@ fn other_rate_rows(app: &TimegrapherApp, when: &str) {
         m.caveats
     );
     let notes = guided::table(test.readings_so_far(), test.kind).notes;
-    let note = "Dial Down (DD): 21600 bph heard, not the test's beat rate: no readings";
+    let note = "Dial Down (DD): Heard at 21600 bph, not at the test's beat rate";
     assert!(notes.iter().any(|n| n == note), "{when}: {notes:?}");
     let text = guided::export_text(test, &app.guided_about(), '\t');
     assert!(text.contains("Beat Rate, bph\t28800"), "{when}: {text}");
