@@ -589,6 +589,13 @@ impl TimegrapherApp {
         }
     }
 
+    /// Whether the recording being played lies in `dir` (a take, or the
+    /// Watches folder): its sound is open, so on Windows `dir` can't be
+    /// renamed (#2576, #2644).
+    pub(super) fn playing_in(&self, dir: &Path) -> bool {
+        self.running() && Path::new(&self.bench.keeping.opened_path).starts_with(dir)
+    }
+
     /// Why `take` can't be moved or deleted now (or, with `keep`, kept
     /// as its analysis), if it can't: it is being recorded or read, or
     /// its analysis is being kept. A stopped session saved into it is let
@@ -598,7 +605,7 @@ impl TimegrapherApp {
         if self.running() && self.session.saved_to().is_some_and(inside) {
             return Some("This take is still being recorded. Press Stop first.".into());
         }
-        if self.running() && inside(Path::new(&self.bench.keeping.opened_path)) {
+        if self.playing_in(take) {
             return Some("This take is being played. Press Stop first.".into());
         }
         if self

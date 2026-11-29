@@ -52,7 +52,15 @@ pub struct TakeReadings {
     /// How many times the clocks asked for were dropped
     /// ([`Self::drop_clocks`]).
     drops: u64,
+    /// Held while the Watches folder moves: nothing more is asked of the
+    /// reading thread, so it doesn't open old-folder takes as they are
+    /// copied (#2645). What isn't asked now is asked once the move ends.
+    held: bool,
 }
+
+/// Why a take asked for has no reading when the reading threads stop
+/// before answering it (a take's reading that panicked, say).
+const STOPPED: &str = "its reading stopped before it finished";
 
 /// The reading threads, while they run: every ask is sent to the first,
 /// which answers a kept reading at once and queues the rest, clocks
@@ -126,6 +134,12 @@ impl Queue {
         w.drops = drops;
     }
 
+    /// Whether it is closed: one of the reading threads has ended (a
+    /// reading that panicked, say).
+    fn closed(&self) -> bool {
+        self.jobs.lock().map_or(true, |w| w.closed)
+    }
+
     /// The takes whose jobs wait for the reading thread, clocks
     /// included, each once.
     fn waiting(&self) -> HashSet<PathBuf> {
@@ -173,6 +187,9 @@ impl TakeReadings {
     /// revision `at`, unless it is already asked for at that one; `ctx`
     /// is drawn again as each comes in.
     pub fn want(&mut self, dir: &Path, at: &ReadingsRevision, ctx: &egui::Context) {
+        if self.held {
+            return;
+        }
         if self.known.get(dir).is_some_and(|(r, _)| r == at) {
             return;
         }
@@ -201,9 +218,9 @@ impl TakeReadings {
         // asked for before it.
         let sent = work.tx.send(job).is_ok();
         if !sent {
-            self.work = None;
-            self.clocks.clear();
-            self.clocks_pending.clear();
+            // Gone before its answers came in: as when `poll` finds it gone
+            // (Felix 114 on #2662).
+            self.stopped();
         }
         sent
     }
@@ -226,6 +243,9 @@ impl TakeReadings {
     /// already asked for: read one at a time on the reading thread, after
     /// every reading waiting for it, those asked for later included.
     pub fn want_clocks(&mut self, unread: &[PathBuf], ctx: &egui::Context) {
+        if self.held {
+            return;
+        }
         // One a scan found read is asked again when a change leaves it
         // unread again; one still unread after its read (its sound
         // changed meanwhile) waits for that, so nothing is read in a loop.
@@ -248,16 +268,70 @@ impl TakeReadings {
     /// Take in the readings worked out, and the clocks read, since last
     /// time.
     pub fn poll(&mut self) {
-        let Some(Work { rx, .. }) = &self.work else {
+        let Some(Work { rx, queue, .. }) = &self.work else {
             return;
         };
-        let done: Vec<Done> = rx.try_iter().collect();
+        // Read before the answers: one sent before it closed is still
+        // taken in. The first thread keeps its sender while it waits for
+        // an ask, so a closed queue is the second one gone (Vernon 135).
+        let closed = queue.closed();
+        let mut done = Vec::new();
+        let gone = loop {
+            match rx.try_recv() {
+                Ok(d) => done.push(d),
+                Err(mpsc::TryRecvError::Empty) => break false,
+                Err(mpsc::TryRecvError::Disconnected) => break true,
+            }
+        };
         for d in done {
             match d {
                 Done::Reading(dir, at, r) => self.take_in(&dir, &at, r),
                 Done::Clock(dir) => self.clock_in(&dir),
             }
         }
+        if gone || closed {
+            self.stopped();
+        }
+    }
+
+    /// The reading threads have gone without answering every ask: each
+    /// take still waiting says why it has no reading, rather than wait for
+    /// ever, and no take is held as asked for or being read, so Move
+    /// Watches… isn't refused for good (#2645). The next ask starts them
+    /// again.
+    fn stopped(&mut self) {
+        self.work = None;
+        for d in self.pending.drain() {
+            if let Some((_, s)) = self.known.get_mut(&d) {
+                if !matches!(s, TakeReading::Read(Ok(_))) {
+                    *s = TakeReading::Read(Err(STOPPED.into()));
+                }
+            }
+        }
+        self.clocks.clear();
+        self.clocks_pending.clear();
+        if let Ok(mut now) = self.now.lock() {
+            *now = None;
+        }
+    }
+
+    /// Hold the reading thread (`true`) while the Watches folder moves, or
+    /// let it go on (`false`). An ask made while it is held does nothing, so
+    /// the Watches list asks it again after.
+    pub fn hold(&mut self, on: bool) {
+        self.held = on;
+    }
+
+    /// Whether a take in `dir`, or the folder itself, is being read now or
+    /// waits to be, its reading or its clock: asked for and its answer not
+    /// yet in. Move Watches… waits for every one, not only the take being
+    /// read at that moment (#2645).
+    pub fn asked_under(&self, dir: &Path) -> bool {
+        self.pending
+            .iter()
+            .chain(&self.clocks_pending)
+            .any(|p| p.starts_with(dir))
+            || self.being_read(dir)
     }
 
     /// Take in the clock read for the take in `dir`.
@@ -308,6 +382,12 @@ impl TakeReadings {
             .unwrap()
             .as_deref()
             .is_some_and(|p| p.starts_with(dir))
+    }
+
+    /// Say the take in `dir` waits to be read: asked for, not answered.
+    #[cfg(test)]
+    pub fn set_waiting(&mut self, dir: PathBuf) {
+        self.pending.insert(dir);
     }
 
     /// How many takes are left to read from their sound, the one being
@@ -881,5 +961,112 @@ mod tests {
         x.take_in(&base.join("other"), &new, Ok(at(250.0)));
         assert_eq!(x.of(&base.join("other")), None);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Reading threads that have gone without answering leave no take
+    /// asked for or being read, so Move Watches… isn't refused for good;
+    /// each take still waiting says why it has no reading, and one read
+    /// before keeps its figures (#2645).
+    #[test]
+    fn reading_threads_that_stop_hold_no_take() {
+        let base = PathBuf::from("Timegrapher Data");
+        let (waiting, kept, clock) = (base.join("a"), base.join("b"), base.join("c"));
+        let mut x = TakeReadings::known([
+            (waiting.clone(), TakeReading::Reading),
+            (kept.clone(), TakeReading::Read(Ok(Reading::default()))),
+        ]);
+        x.pending.extend([waiting.clone(), kept.clone()]);
+        x.clocks_pending.insert(clock.clone());
+        x.set_now(Some(waiting.clone()));
+        let (tx, _jobs) = mpsc::channel();
+        let (done, rx) = mpsc::channel();
+        drop(done);
+        x.work = Some(Work {
+            tx,
+            rx,
+            queue: Arc::default(),
+        });
+        assert!(x.asked_under(&base));
+        assert!(x.asked_under(&clock), "a clock waiting");
+        x.poll();
+        assert!(!x.asked_under(&base) && !x.being_read(&base));
+        assert!(x.work.is_none(), "started again next time");
+        assert_eq!(
+            x.of(&waiting),
+            Some(&TakeReading::Read(Err(STOPPED.into())))
+        );
+        assert_eq!(x.reading(&kept), Some(&Reading::default()));
+    }
+
+    /// A send that finds the reading threads gone also lets go of every
+    /// take still waiting, so Move Watches… isn't refused for good when a
+    /// want in the same frame finds them gone before `poll` does (Felix
+    /// 114 on #2662).
+    #[test]
+    fn a_send_that_finds_the_threads_gone_holds_no_take() {
+        let base = PathBuf::from("Timegrapher Data");
+        let waiting = base.join("a");
+        let mut x = TakeReadings::known([(waiting.clone(), TakeReading::Reading)]);
+        x.pending.insert(waiting.clone());
+        x.set_now(Some(waiting.clone()));
+        let (tx, jobs) = mpsc::channel();
+        drop(jobs);
+        let (_done, rx) = mpsc::channel();
+        x.work = Some(Work {
+            tx,
+            rx,
+            queue: Arc::default(),
+        });
+        assert!(x.asked_under(&base));
+        let sent = x.send(Job::Clock(base.join("b"), 0), &egui::Context::default());
+        assert!(!sent);
+        assert!(!x.asked_under(&base) && !x.being_read(&base));
+        assert_eq!(
+            x.of(&waiting),
+            Some(&TakeReading::Read(Err(STOPPED.into())))
+        );
+    }
+
+    /// A reading that panics closes the queue as its thread ends
+    /// (`CloseOnEnd`), while the first thread, waiting for an ask, keeps
+    /// its sender: `poll` lets go of every take waiting then, with nothing
+    /// new asked, not only once a later ask finds the threads gone
+    /// (Vernon 135 on #2662).
+    #[test]
+    fn a_reading_thread_that_ends_holds_no_take() {
+        let base = PathBuf::from("Timegrapher Data");
+        let waiting = base.join("a");
+        let ctx = egui::Context::default();
+        let mut x = TakeReadings::known([(waiting.clone(), TakeReading::Reading)]);
+        x.pending.insert(waiting.clone());
+        x.work = Some(start(&ctx, x.now.clone()));
+        x.poll();
+        assert!(x.asked_under(&base), "the threads still run");
+        // What a panic on the second thread does as it ends.
+        x.work.as_ref().unwrap().queue.close();
+        x.poll();
+        assert!(!x.asked_under(&base));
+        assert!(x.work.is_none(), "started again next time");
+        assert_eq!(
+            x.of(&waiting),
+            Some(&TakeReading::Read(Err(STOPPED.into())))
+        );
+    }
+
+    /// Held while the Watches folder moves, a clock asked for is not sent
+    /// to the reading thread; let go, it is (Vernon 135 on #2662).
+    #[test]
+    fn a_clock_asked_while_held_waits_for_the_move() {
+        let dir = PathBuf::from("Timegrapher Data").join("a");
+        let ctx = egui::Context::default();
+        let mut x = TakeReadings::default();
+        x.hold(true);
+        x.want_clocks(std::slice::from_ref(&dir), &ctx);
+        assert_eq!(x.clocks_waiting(), 0);
+        assert!(x.work.is_none(), "nothing sent");
+        x.hold(false);
+        x.want_clocks(std::slice::from_ref(&dir), &ctx);
+        assert_eq!(x.clocks_waiting(), 1);
+        assert!(x.asked_under(&dir));
     }
 }

@@ -469,6 +469,7 @@ impl TimegrapherApp {
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         let root = self.library_root();
+                        let refused = self.move_refusal();
                         let act = settings_window::library_section(
                             ui,
                             root.as_deref(),
@@ -480,6 +481,7 @@ impl TimegrapherApp {
                                 .map(|(to, _)| to.as_path()),
                             self.library_dir.is_some(),
                             self.take_writing().as_deref(),
+                            refused,
                         );
                         if let Some(act) = act {
                             self.library_action(act);
