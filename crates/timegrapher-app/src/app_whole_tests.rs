@@ -1,7 +1,7 @@
 //! The whole take's reading, headless: it is session's reading of the
 //! same stretch, at any length session reads.
 
-use super::readouts_tests::{cards_text, painted, stopped_listened};
+use super::readouts_tests::{cards_text, painted};
 use super::tests::{painted_text, synthetic, themed};
 use super::*;
 
@@ -27,6 +27,7 @@ fn whole_take_beat_error_keeps_its_size_across_a_turn() {
             .collect();
         let log = BeatLog {
             lock_template_kept: false,
+            rate_guessed: false,
             sample_rate: 48_000,
             duration_s: 120.0,
             bph: 28_800,
@@ -657,12 +658,44 @@ fn a_take_recorded_on_auto_plays_and_opens_kept_on_auto() {
     assert_eq!(app.bench.take.bph, None, "kept");
 }
 
+/// The take saved in `take`, opened as the app opens a take.
+fn opened_take(take: &Path) -> TimegrapherApp {
+    let mut opened = TimegrapherApp::with_devices(Vec::new(), None);
+    opened.open_recording(take, false);
+    let t = std::time::Instant::now();
+    while opened.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+        opened.poll();
+    }
+    assert!(
+        opened.bench.recording.batch.is_none(),
+        "{:?}",
+        opened.message
+    );
+    opened
+}
+
+/// The stopped take `app` and the same take `opened` read live's lock at
+/// Stop, `locked`: its rate, and one verdict and wait (Norm on #2548).
+fn reads_live_lock(app: &TimegrapherApp, opened: &TimegrapherApp, locked: Option<u32>, at: &str) {
+    let r = app.card_reading().expect("a reading");
+    let o = opened.card_reading().expect("an opened reading");
+    assert_eq!(r.bph, locked, "{at}: stopped, live's lock at Stop");
+    assert_eq!(o.bph, locked, "{at}: opened, live's lock at Stop");
+    assert_eq!(app.bph_heard(), locked, "{at}: stopped beat rate");
+    assert_eq!(opened.bph_heard(), locked, "{at}: opened beat rate");
+    assert_eq!(o.watch_heard, r.watch_heard, "{at}: opened verdict");
+    assert_eq!(o.listening, r.listening, "{at}: opened wait");
+}
+
 /// A ticking watch Stopped at every second from 1 to 12 s, and either
 /// side of 10 s: under 10 s heard, live waits and the stopped take (read
 /// as its saved take opens) reads no figures and says "Under 10 s Heard"
 /// on every card, at every Average Over, never a rate from a few beats;
 /// from 10 s both read. No Stop raises a fault, even one so short that
-/// its clock log has two lines (Norm on #2333; #2334).
+/// its clock log has two lines (Norm on #2333; #2334). Stopped before
+/// live has locked on, no rate was heard: the beat rate reads "Auto" and
+/// the cards "No Beats Heard", stopped and opened as live (Norm on
+/// #2548). At every stop, stopped and opened read live's lock at Stop.
 #[test]
 fn an_early_stop_reads_under_ten_seconds_heard_and_no_fault() {
     use timegrapher_core::measure::{HeardSince, Wait};
@@ -686,13 +719,28 @@ fn an_early_stop_reads_under_ten_seconds_heard_and_no_fault() {
         };
         let audio = generate(&cfg, |_| 280.0, |_| 0.0);
         let mut stopped_rate = None;
-        let mut app = stopped_listened(&base, &audio, |_| {});
+        let (mut app, locked) = stopped_listened_locked(&base, &audio, |_| {});
         assert_eq!(app.message, None, "{stop_s} s: no fault");
+        let mut opened = opened_take(&base.join("live"));
         for average in timegrapher_core::live::AVERAGES {
             app.bench.take.average_s = average;
+            opened.bench.take.average_s = average;
             let r = app.card_reading().expect("a reading");
             let at = format!("{stop_s} s at {average} s");
-            if stop_s < 10.0 {
+            reads_live_lock(&app, &opened, locked, &at);
+            if stop_s < 10.0 && locked.is_none() {
+                assert!(
+                    r.rate_s_per_day.is_none()
+                        && r.amplitude_deg.is_none()
+                        && r.beat_error_ms.is_none(),
+                    "{at}: {r:?}"
+                );
+                assert_eq!(r.listening, Some(HeardSince::Start), "{at}: {r:?}");
+                assert_eq!(app.watch_facts().1, "Auto", "{at}");
+                let text = cards_text(&app, &ctx);
+                assert_eq!(painted(&text, "No Beats"), 3, "{at}: {text}");
+                assert!(!text.contains("s/d"), "{at}: {text}");
+            } else if stop_s < 10.0 {
                 assert!(
                     r.rate_s_per_day.is_none()
                         && r.amplitude_deg.is_none()
@@ -719,6 +767,58 @@ fn an_early_stop_reads_under_ten_seconds_heard_and_no_fault() {
         assert_eq!(stopped_rate.is_some(), stop_s >= 10.0, "{stop_s} s");
         let _ = std::fs::remove_dir_all(&base);
     }
+}
+
+/// `audio` at 48 kHz listened to through the capture, the app set up by
+/// `prep` first (its beat rate, say), as the window hears it, stopped,
+/// and its Stop read in.
+pub(super) fn stopped_listened(
+    base: &Path,
+    audio: &timegrapher_core::audio::Audio,
+    prep: impl FnOnce(&mut TimegrapherApp),
+) -> TimegrapherApp {
+    stopped_listened_locked(base, audio, prep).0
+}
+
+/// [`stopped_listened`], with the beat rate live had locked on to when
+/// it was stopped, if any (#2548).
+pub(super) fn stopped_listened_locked(
+    base: &Path,
+    audio: &timegrapher_core::audio::Audio,
+    prep: impl FnOnce(&mut TimegrapherApp),
+) -> (TimegrapherApp, Option<u32>) {
+    use timegrapher_core::capture::{Block, Event};
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    prep(&mut app);
+    app.reset_session(48000, "short return".into());
+    app.session.listen();
+    let info = app.info("short return", 48000, 16);
+    app.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+    let tx = super::tests::queued_capture(&mut app, base);
+    for (k, samples) in audio.samples.chunks(960).enumerate() {
+        let us = 3e6 + (k * 960) as f64 / 48_000.0 * 1e6;
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_micros(us as u64);
+        let samples = samples.to_vec();
+        tx.send(Event::Audio(Block { samples, at })).unwrap();
+    }
+    while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+    let locked = app.bench.recording.live.as_ref().and_then(|l| l.bph());
+    app.stop();
+    let t = std::time::Instant::now();
+    while app.stop_read_waits().is_some() {
+        app.poll_stop_read();
+        assert!(
+            t.elapsed().as_secs() < 120,
+            "the Stop read is still under way"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    app.poll_stop_read();
+    assert!(
+        app.stopped_take().is_some(),
+        "the take stopped is read whole"
+    );
+    (app, locked)
 }
 
 /// A take stopped then saved leaves the beats its Stop read found in the

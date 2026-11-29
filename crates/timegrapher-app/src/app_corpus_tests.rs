@@ -316,6 +316,30 @@ fn the_empty_stand_finds_no_beat_rate() {
     assert_eq!(app.watch_facts().1, "Auto");
 }
 
+/// The empty stand heard live, read every 2 s: its USB comb reads up
+/// to about 3.5×, still under `live::MIN_SNR`, and no beat is counted at
+/// any reading, as the signal "?" says (#2545). Needs only
+/// `TIMEGRAPHER_CORPUS`.
+#[test]
+fn the_empty_stand_heard_live_reads_under_the_floor() {
+    let required = std::env::var_os("TIMEGRAPHER_REQUIRE_CORPUS").is_some();
+    let Some(root) = std::env::var_os("TIMEGRAPHER_CORPUS").map(PathBuf::from) else {
+        assert!(!required, "TIMEGRAPHER_CORPUS is needed");
+        eprintln!("SKIP: set TIMEGRAPHER_CORPUS to hear the empty stand");
+        return;
+    };
+    let dir = root.join("takes").join("silence_empty_stand");
+    for part in ["take_part01-001.flac", "take_part02-001.flac"] {
+        let audio = timegrapher_core::audio::load(&dir.join(part)).unwrap();
+        let read = super::tests::signal_every(&audio.samples, audio.sample_rate, 2);
+        assert!(!read.is_empty(), "{part}");
+        for (x, beats) in read {
+            let floor = timegrapher_core::live::MIN_SNR;
+            assert!(x < floor && beats == 0, "{part}: {x}× {beats} beats");
+        }
+    }
+}
+
 /// The empty stand opened and looked back over at every Average Over:
 /// wherever the reading cards withhold, the Tick Tock Profile draws no
 /// shape and no facts either; it showed "Beats 25" there

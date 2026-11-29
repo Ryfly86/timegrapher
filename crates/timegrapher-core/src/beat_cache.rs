@@ -41,8 +41,9 @@ use std::time::{Duration, SystemTime};
 /// Version 2 adds each window's culled sides' edges (#1333); 3, whether
 /// the lock-on template was kept (`lock_template_kept`, #1503); 4, each
 /// window's sides withheld as too faint to read (#1738); 5, whether its
-/// sides disagree and which sides' amplitudes that left out (#1788).
-pub const FORMAT: &[u8; 16] = b"timegrapher.bc/5";
+/// sides disagree and which sides' amplitudes that left out (#1788); 6,
+/// whether the rate was only guessed (`rate_guessed`, #2548).
+pub const FORMAT: &[u8; 16] = b"timegrapher.bc/6";
 /// Bytes in each span of a sound file read into the key.
 const HEAD_BYTES: usize = 1 << 16;
 /// Spans of each sound file read into the key: the first at its start,
@@ -429,6 +430,7 @@ pub fn encode(log: &BeatLog, peak: f32) -> Vec<u8> {
     o.extend_from_slice(&peak.to_le_bytes());
     o.extend_from_slice(&(log.clipped_samples as u64).to_le_bytes());
     o.push(u8::from(log.lock_template_kept));
+    o.push(u8::from(log.rate_guessed));
     len(&mut o, log.beats.len());
     for b in &log.beats {
         o.extend_from_slice(&b.index.to_le_bytes());
@@ -568,6 +570,11 @@ pub fn decode(bytes: &[u8]) -> Option<(BeatLog, f32)> {
         [1] => true,
         _ => return None,
     };
+    let rate_guessed = match r.take::<1>()? {
+        [0] => false,
+        [1] => true,
+        _ => return None,
+    };
     let n = r.len(20)?;
     let beats = (0..n)
         .map(|_| {
@@ -599,6 +606,7 @@ pub fn decode(bytes: &[u8]) -> Option<(BeatLog, f32)> {
     }
     let log = BeatLog {
         lock_template_kept,
+        rate_guessed,
         sample_rate,
         duration_s,
         bph,
