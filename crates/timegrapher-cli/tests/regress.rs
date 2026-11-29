@@ -413,13 +413,12 @@ fn the_holdout_run_names_the_corpus_revision() {
     assert_eq!(nested["corpus_revision"], Value::Null, "{nested}");
 }
 
-/// `--fetch-only` checks the audio `--fetch` would bring and stops there
-/// (CI's app and MCP checks, agents#47): a take a full run cannot read
-/// fails that run, but not this one, and nothing is printed or written.
-#[test]
-fn fetch_only_checks_the_audio_and_reads_no_take() {
-    let f = Fixture::new("fetch-only", json!({}));
-    // The SHA-256 of the bytes "not audio", so nothing is downloaded.
+/// A corpus checkout of one take whose file has the SHA-256 corpus.json
+/// lists but is not audio: nothing is downloaded, and a full run cannot
+/// read it.
+fn unreadable_corpus_take(name: &str) -> Fixture {
+    let f = Fixture::new(name, json!({}));
+    // The SHA-256 of the bytes "not audio".
     std::fs::write(
         f.0.join("corpus.json"),
         serde_json::to_vec(&json!({"takes": [{
@@ -437,26 +436,64 @@ fn fetch_only_checks_the_audio_and_reads_no_take() {
         "[[recording]]\nfile = \"a.flac\"\nposition = \"DU\"\n",
     )
     .unwrap();
+    f
+}
+
+/// `regress ROOT --baseline ROOT/baseline.json` plus `args`, without the
+/// fixture's --json and --quiet.
+fn plain(f: &Fixture, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_timegrapher"))
+        .arg("regress")
+        .arg(&f.0)
+        .arg("--baseline")
+        .arg(f.0.join("baseline.json"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+/// `--fetch-only` checks the audio `--fetch` would bring and stops there
+/// (CI's app and MCP checks, agents#47): a take a full run cannot read
+/// fails that run, but not this one, and no report is printed or written.
+#[test]
+fn fetch_only_checks_the_audio_and_reads_no_take() {
+    let f = unreadable_corpus_take("fetch-only");
     let full = f.command().arg("--fetch").output().unwrap();
     assert_eq!(full.status.code(), Some(3), "{full:?}");
 
     let before = std::fs::read(f.0.join("baseline.json")).unwrap();
-    let mut only = Command::new(env!("CARGO_BIN_EXE_timegrapher"));
-    only.arg("regress")
-        .arg(&f.0)
-        .arg("--baseline")
-        .arg(f.0.join("baseline.json"))
-        .args(["--fetch-only", "--quiet"]);
-    let out = only.output().unwrap();
+    let out = plain(&f, &["--fetch-only"]);
     assert!(out.status.success(), "{out:?}");
     assert!(out.stdout.is_empty(), "{out:?}");
+    // It checked the file --fetch would: one, by its SHA-256.
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("checked 1 audio file by SHA-256"),
+        "{out:?}"
+    );
     assert_eq!(std::fs::read(f.0.join("baseline.json")).unwrap(), before);
+    let quiet = plain(&f, &["--fetch-only", "--quiet"]);
+    assert!(
+        quiet.status.success() && quiet.stderr.is_empty(),
+        "{quiet:?}"
+    );
+}
 
-    let out = f
-        .command()
-        .args(["--fetch-only", "--write-baseline"])
-        .output()
-        .unwrap();
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("--fetch-only reads no take"));
+#[test]
+fn fetch_only_refuses_a_report_or_a_baseline_and_a_folder_with_no_corpus() {
+    let f = unreadable_corpus_take("fetch-only-refused");
+    for flag in ["--json", "--write-baseline"] {
+        let out = plain(&f, &["--fetch-only", flag]);
+        assert!(!out.status.success(), "{flag}: {out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("--fetch-only reads no take"),
+            "{flag}: {out:?}"
+        );
+    }
+    let bare = Fixture::new("fetch-only-bare", json!({}));
+    let out = plain(&bare, &["--fetch-only"]);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("need a corpus checkout"),
+        "{out:?}"
+    );
 }

@@ -655,7 +655,9 @@ pub fn run(o: &Options) -> Result<bool, String> {
     };
     if o.fetch_only {
         if !o.quiet {
-            eprintln!("{} audio files present, checked by SHA-256", verified.len());
+            let n = verified.len();
+            let files = if n == 1 { "file" } else { "files" };
+            eprintln!("checked {n} audio {files} by SHA-256");
         }
         return Ok(true);
     }
