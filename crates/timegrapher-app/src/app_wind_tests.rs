@@ -464,6 +464,11 @@ fn the_listen_cards_boxes_keep_inside_its_padding() {
     // can end a few hundredths of a point past.
     const SNAP: f32 = 0.1;
     let pad = f32::from(theme::CARD_PADDING);
+    let theme_pad = super::super::tests::themed()
+        .style()
+        .spacing
+        .button_padding
+        .x;
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.pick_wind(WindPick::HoursAgo(24.2));
     for begun in [false, true] {
@@ -494,6 +499,16 @@ fn the_listen_cards_boxes_keep_inside_its_padding() {
                     );
                 }
                 assert!(wind.left() > avg.right(), "{w} {a}: boxes overlap");
+                // Where the row fits whole (1000 wide, up to 30 s; "1 min"
+                // needs a little of it), the boxes keep the theme's
+                // padding, as before (Vernon on #2653).
+                if w == 1000.0 && a <= 30.0 {
+                    let words_w = drawn(&out, &form.average(&avg_now)).unwrap().width();
+                    assert!(
+                        (avg.width() - words_w - 2.0 * theme_pad).abs() < SNAP,
+                        "{a} {begun}: {avg:?} round {words_w} words"
+                    );
+                }
             }
         }
     }
