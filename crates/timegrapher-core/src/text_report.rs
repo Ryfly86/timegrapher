@@ -397,7 +397,13 @@ fn notes(readings: &[Reading], ix: &StateIndices) -> String {
 /// error and sides were read.
 pub fn conditions(label: &str, bph_set: Option<u32>, m: &Measurement) -> Vec<String> {
     let mut out = Vec::new();
-    if !m.watch_heard {
+    let other = m.caveats.iter().find_map(|c| match c {
+        Caveat::OtherRateHeard { heard } => Some(*heard),
+        _ => None,
+    });
+    if let Some(heard) = other {
+        out.push(other_rate_text(label, heard));
+    } else if !m.watch_heard {
         out.push(format!(
             "{label}: {}",
             session::no_regular_beat_in(m, bph_set)
@@ -413,6 +419,13 @@ pub fn conditions(label: &str, bph_set: Option<u32>, m: &Measurement) -> Vec<Str
     }
     out.extend(m.caveats.iter().filter_map(|c| caveat_condition(label, c)));
     out
+}
+
+/// A position heard at another beat rate than its test's (Norm on
+/// #2448), as a table says it in place of its readings: "Dial Down (DD):
+/// 21600 bph heard, not the test's beat rate: no readings".
+fn other_rate_text(label: &str, heard: u32) -> String {
+    format!("{label}: {heard} bph heard, not the test's beat rate: no readings")
 }
 
 /// The line for a caveat a position's reading carries, where a table says

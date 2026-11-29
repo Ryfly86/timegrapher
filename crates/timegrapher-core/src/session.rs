@@ -485,10 +485,56 @@ impl Measurement {
     /// rate ([`Self::read_off_standard`]). The one judge-and-read for a
     /// saved take's reading, the app's whole take and its Positions Test
     /// rows.
+    ///
+    /// Then, set or on Auto, a reading whose own rate read at the log's
+    /// rate puts its beats within reach of another standard rate
+    /// ([`crate::timing::OffStandard::nearest_in_reach`]) was heard at
+    /// that rate, not the log's: its beats were found by a lock at it, as
+    /// a guided test's position measured while listening heard another
+    /// watch (#2448). It gives no readings
+    /// ([`Self::heard_at_another_rate`]).
     pub fn judge_lock(&mut self, bph_set: Option<u32>, log: &BeatLog) {
         if crate::analysis::lock_off_standard(bph_set, log) {
             self.read_off_standard(log.bph);
         }
+        let other = self
+            .rate_s_per_day
+            .filter(|_| self.watch_heard)
+            .and_then(|r| crate::timing::OffStandard::nearest_in_reach(log.bph, r))
+            .filter(|&n| n != log.bph);
+        if let Some(heard) = other {
+            self.heard_at_another_rate(heard);
+        }
+    }
+
+    /// The stretch was heard at `heard`, another beat rate than the one
+    /// it is read at (Norm on #2448): a test reads one watch at one rate,
+    /// so no watch is heard at the test's rate and no readings are given,
+    /// as where no regular beat is found; the caveat
+    /// [`crate::measure::Caveat::OtherRateHeard`] names the rate heard.
+    /// What says what was heard (`beats`, `jitter_us`, the clock and the
+    /// cuts) stays. The caller finds the rate; this never does.
+    pub fn heard_at_another_rate(&mut self, heard: u32) {
+        use crate::measure::Caveat;
+        self.watch_heard = false;
+        self.rate_s_per_day = None;
+        self.rate_window_median_s_per_day = None;
+        (self.rate_p05, self.rate_p95) = (None, None);
+        self.beat_error_ms = None;
+        self.beat_error_unlock_ms = None;
+        self.beat_error_source = None;
+        self.amplitude_deg = None;
+        self.amplitude_even_deg = None;
+        self.amplitude_odd_deg = None;
+        (self.amplitude_p05, self.amplitude_p95) = (None, None);
+        self.unlock_coverage = None;
+        self.rate_states = twostate::find(&[], &twostate::Params::default());
+        self.amplitude_states = twostate::find(&[], &twostate::Params::default());
+        self.confidence = None;
+        // Caveats on figures no longer given go with them.
+        self.caveats
+            .retain(|c| c.scopes() == [crate::measure::Scope::Take]);
+        crate::measure::add(&mut self.caveats, Caveat::OtherRateHeard { heard });
     }
 
     /// The lift angle was a default, not the calibre's: the caveat is

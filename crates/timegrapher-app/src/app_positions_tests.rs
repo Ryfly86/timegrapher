@@ -2011,7 +2011,9 @@ fn a_kept_test_keeps_the_beat_rate_its_position_was_measured_at() {
 /// measured at the test's rate, as Stop reads it (Vernon 62 on #2447):
 /// Dial Up at 28800 bph, then Dial Down with a 21600 bph watch on the
 /// stand. Its running row and its row after Stop agree. That row is not
-/// a reading of this watch; #2448 has it give no figures.
+/// a reading of this watch (Norm on #2448): it gives no rate, amplitude
+/// or beat error, its note names the 21600 bph heard, Dial Up reads as
+/// before and the Copy's Beat Rate is still 28800.
 #[test]
 fn a_position_heard_at_another_rate_reads_as_stop_reads_it() {
     let mut app = synthetic(5.0, 0.0);
@@ -2055,8 +2057,133 @@ fn a_position_heard_at_another_rate_reads_as_stop_reads_it() {
     };
     let running = rows(&app);
     assert_eq!(running.len(), 2, "Dial Down read as it was measured");
+    other_rate_rows(&app, "running");
     app.stop_test();
     assert!(app.bench.test.guided.as_ref().unwrap().readings.is_some());
     assert_eq!(rows(&app), running, "Stop reads each row as it ran");
     assert_eq!(running, [28_800, 28_800], "the test's one rate");
+    other_rate_rows(&app, "stopped");
+}
+
+/// The test on the Bench as #2448 reads it with Dial Up measured at
+/// 28800 bph and Dial Down with a 21600 bph watch on the stand: Dial Up
+/// with its figures, Dial Down with none and the rate heard, in its row,
+/// its note under the table and the Copy, whose Beat Rate is 28800.
+fn other_rate_rows(app: &TimegrapherApp, when: &str) {
+    use timegrapher_core::measure::Caveat;
+    let test = app.bench.test.guided.as_ref().unwrap();
+    let [du, dd] = test.readings_so_far() else {
+        panic!("{when}: two rows");
+    };
+    let rate = du.measurement.rate_s_per_day.expect("Dial Up's rate");
+    assert!((rate - 30.0).abs() < 5.0, "{when}: Dial Up {rate}");
+    assert!(du.measurement.amplitude_deg.is_some(), "{when}");
+    let m = &dd.measurement;
+    assert_eq!(
+        (m.rate_s_per_day, m.amplitude_deg, m.beat_error()),
+        (None, None, None),
+        "{when}: Dial Down gives no figures"
+    );
+    assert!(
+        m.caveats
+            .contains(&Caveat::OtherRateHeard { heard: 21_600 }),
+        "{when}: {:?}",
+        m.caveats
+    );
+    let notes = guided::table(test.readings_so_far(), test.kind).notes;
+    let note = "Dial Down (DD): 21600 bph heard, not the test's beat rate: no readings";
+    assert!(notes.iter().any(|n| n == note), "{when}: {notes:?}");
+    let text = guided::export_text(test, &app.guided_about(), '\t');
+    assert!(text.contains("Beat Rate, bph\t28800"), "{when}: {text}");
+    assert!(text.contains(note), "{when}: {text}");
+}
+
+/// [`a_position_heard_at_another_rate_reads_as_stop_reads_it`] kept
+/// (Norm on #2448): saved, the take is read again from its sound at its
+/// session file's 28800 bph, as `timegrapher session` reads it. Dial
+/// Down's sound, read at 28800, holds no regular beat; listening locks on
+/// to it at 21600, so its row names that rate, and the saved results keep
+/// no figures for it.
+#[test]
+fn a_kept_position_heard_at_another_rate_gives_no_figures() {
+    let base = std::env::temp_dir().join(format!("tg-app-2448-kept-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let mut app = synthetic(0.0, 0.0);
+    assert_eq!(app.bench.take.bph, None, "on Auto");
+    app.session.listen();
+    app.session.recorder =
+        Some(Recorder::start(&base.join("live"), app.info("test", 48000, 16)).unwrap());
+    let tx = queued_capture(&mut app, &base);
+    app.bench.test.guided = Some(guided::Test::new().timed(2.0, 20.0));
+    app.bench.test.guided_measure_s = 20.0;
+    app.session.set_settle_s(2.0);
+    app.session.set_state(session::State::Listening);
+    let ctx = egui::Context::default();
+    let mut frames = 0u64;
+    let mut feed = |app: &mut TimegrapherApp, bph: u32, rate: f64, secs: f64| {
+        let audio = generate(
+            &SynthConfig {
+                duration_s: secs,
+                bph,
+                rate_s_per_day: rate,
+                ..Default::default()
+            },
+            |_| 280.0,
+            |_| 0.0,
+        );
+        for s in audio.samples.chunks(48_000) {
+            frames += s.len() as u64;
+            let at = std::time::Duration::from_nanos(frames * 62_500 / 3);
+            tx.send(Event::Audio(timegrapher_core::capture::Block {
+                samples: s.to_vec(),
+                at: std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000) + at,
+            }))
+            .unwrap();
+            let want = frames as f64 / 48_000.0;
+            let t = Instant::now();
+            while app.bench.recording.live.as_ref().unwrap().duration_s() < want - 1e-6
+                && t.elapsed().as_secs() < 30
+            {
+                app.poll();
+            }
+            app.guided_tick(&ctx);
+        }
+    };
+    feed(&mut app, 28_800, 30.0, 25.0);
+    let now = app.bench.recording.live.as_ref().unwrap().duration_s();
+    app.apply_guided_action(guided::Action::Next, now);
+    feed(&mut app, 21_600, 0.0, 25.0);
+    assert_eq!(
+        app.bench.recording.live.as_ref().and_then(|l| l.bph()),
+        Some(21_600),
+        "Auto heard the other watch"
+    );
+    app.stop_test();
+    drop(tx);
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let t = Instant::now();
+    while app.bench.results.bg.test_read.is_some() && t.elapsed().as_secs() < 300 {
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let test = app.bench.test.guided.as_ref().unwrap();
+    assert_eq!(test.saved_read, guided::SavedRead::Read, "read again");
+    other_rate_rows(&app, "read again from the saved take");
+    let dir = app.session.saved_to().expect("saved").to_path_buf();
+    let on_disk: guided::FullWind =
+        serde_json::from_str(&std::fs::read_to_string(dir.join(guided::RESULTS_FILE)).unwrap())
+            .unwrap();
+    assert_eq!(on_disk.bph, Some(28_800), "the saved results' rate");
+    let [du, dd] = &on_disk.positions[..] else {
+        panic!("two saved rows: {:?}", on_disk.positions);
+    };
+    assert!(du.rate_s_per_day.is_some(), "{du:?}");
+    assert_eq!(
+        (dd.rate_s_per_day, dd.amplitude_deg, dd.beat_error_ms),
+        (None, None, None),
+        "{dd:?}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
 }

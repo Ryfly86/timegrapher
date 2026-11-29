@@ -1555,6 +1555,17 @@ pub fn measure_opened(
     // On Auto, a lock off every standard rate gives no rate in s/d
     // (#2223), judged once on the lock's first 10 s (Norm on #2316).
     measurement.judge_lock(bph_set, &log);
+    // A test's position, one of a take's several, with no watch heard at
+    // the take's rate: where listening on Auto locks on to another rate
+    // in its sound, it was heard at that one (Norm on #2448). Its sound
+    // was read already to find its beats, so it reads again here.
+    if m.recordings.len() > 1 && !measurement.watch_heard && kept.is_none() {
+        let read =
+            crate::stream::rate_locked_in(&files, (settle_s, end_s), &masked, &s.stream.analysis);
+        if let Some(heard) = read.ok().flatten().filter(|&n| n != log.bph) {
+            measurement.heard_at_another_rate(heard);
+        }
+    }
     measurement.clock_ppm = clock_ppm;
     measurement.clock_source = clock_source.clone();
     // Lines that don't apply are said, as `analyze` says them (#2298).

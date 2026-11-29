@@ -1173,6 +1173,73 @@ pub(crate) fn lock_heard_in(samples: &[f32], fs: f64, bph: u32, a: &AnalysisConf
     w.heard(bph)
 }
 
+/// The beat rate listening on Auto locks on to most often over audio
+/// seconds `from_s` to `to_s` of the recording `files` (its segments, read
+/// one after another), as [`LockWatch`] follows live's lock: a pass every
+/// [`crate::live::LiveConfig`] `update_s` from the recording's first
+/// sample, each on the `window_s` of sound before it within the stretch,
+/// once it has [`crate::live::PASS_SOUND_SHARE`] of one, and none whose
+/// window reaches into a stretch `masked`. None where no pass locks. On a
+/// tie, the rate locked on to first. A take's position read at its
+/// test's rate names with it the rate its stretch was heard at instead
+/// (Norm on #2448).
+pub fn rate_locked_in(
+    files: &[impl AsRef<Path>],
+    (from_s, to_s): (f64, f64),
+    masked: &[(f64, f64)],
+    a: &AnalysisConfig,
+) -> Result<Option<u32>, AudioError> {
+    let Some(first) = files.first() else {
+        return Ok(None);
+    };
+    let fs = audio::info(first.as_ref())?.sample_rate as f64;
+    let at = |t: f64| (t.max(0.0) * fs).round() as usize;
+    let (from, to) = (at(from_s), at(to_s));
+    let mut sound = Vec::with_capacity(to.saturating_sub(from));
+    let mut pos = 0usize;
+    for f in files {
+        if pos >= to {
+            break;
+        }
+        audio::stream_while(f.as_ref(), 1 << 16, |b| {
+            let end = pos + b.len();
+            let (lo, hi) = (from.max(pos), to.min(end));
+            if lo < hi {
+                sound.extend_from_slice(&b[lo - pos..hi - pos]);
+            }
+            pos = end;
+            pos < to
+        })?;
+    }
+    let to = from + sound.len();
+    let live = crate::live::LiveConfig::default();
+    let win = (live.window_s * fs).ceil() as usize;
+    let step = (live.update_s * fs).round().max(1.0) as usize;
+    let first = 1 + from.div_ceil(step) * step;
+    let ends: Vec<usize> = (first..=to)
+        .step_by(step)
+        .filter(|&t| {
+            let a = t.saturating_sub(win).max(from);
+            let unmasked = !masked.iter().any(|&(m0, m1)| at(m0) < t && a < at(m1));
+            unmasked && (t - a) as f64 >= crate::live::PASS_SOUND_SHARE * win as f64
+        })
+        .collect();
+    let found = crate::cores::on_every_core(&ends, |&t| {
+        let x = &sound[t.saturating_sub(win).max(from) - from..t - from];
+        crate::live::lock_rate_in(x, fs, a, live.min_snr)
+    });
+    let mut counts: Vec<(u32, usize)> = Vec::new();
+    for r in found.into_iter().flatten() {
+        match counts.iter_mut().find(|c| c.0 == r) {
+            Some(c) => c.1 += 1,
+            None => counts.push((r, 1)),
+        }
+    }
+    // The most, and the first found of those: `max_by_key` keeps the last.
+    let most = counts.iter().map(|c| c.1).max();
+    Ok(counts.iter().find(|c| Some(c.1) == most).map(|c| c.0))
+}
+
 impl LockWatch {
     /// Whether a window locked on at `bph`.
     fn heard(&self, bph: u32) -> bool {

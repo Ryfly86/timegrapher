@@ -2145,3 +2145,91 @@ fn a_saved_stretch_looks_back_past_a_mask() {
         assert!(m.jitter_us.is_some(), "noise {noise}: judged");
     }
 }
+
+/// A stretch whose beats were found by a lock at 21600 bph, read at a
+/// test's 28800 (Norm on #2448), as a guided test reads a position
+/// measured while listening heard another watch: no watch at the test's
+/// rate, no readings, and the caveat names the 21600 heard. Read at its
+/// own rate, the same beats keep their figures.
+#[test]
+fn beats_heard_at_another_rate_give_no_readings_at_the_tests() {
+    use timegrapher_core::measure::Caveat;
+    let cfg = SynthConfig {
+        duration_s: 30.0,
+        bph: 21_600,
+        rate_s_per_day: 5.0,
+        ..Default::default()
+    };
+    let mut log = log_of(&cfg, 280.0, "other-rate");
+    assert_eq!(log.bph, 21_600);
+    let read = |log: &timegrapher_core::stream::BeatLog| {
+        let mut m = session::measure(log, None, 5.0, 30.0);
+        m.judge_lock(None, log);
+        m
+    };
+    let own = read(&log);
+    assert!(own.watch_heard && own.rate_s_per_day.is_some(), "{own:?}");
+    assert!(!own
+        .caveats
+        .iter()
+        .any(|c| matches!(c, Caveat::OtherRateHeard { .. })));
+    log.bph = 28_800;
+    for bph_set in [None, Some(28_800)] {
+        let mut m = session::measure(&log, None, 5.0, 30.0);
+        assert!(m.rate_s_per_day.is_some(), "the fit before it is judged");
+        m.judge_lock(bph_set, &log);
+        assert!(!m.watch_heard, "{bph_set:?}");
+        assert_eq!(
+            (
+                m.rate_s_per_day,
+                m.amplitude_deg,
+                m.beat_error(),
+                m.confidence
+            ),
+            (None, None, None, None),
+            "{bph_set:?}"
+        );
+        assert!(
+            m.caveats
+                .contains(&Caveat::OtherRateHeard { heard: 21_600 }),
+            "{bph_set:?}: {:?}",
+            m.caveats
+        );
+    }
+}
+
+/// The rate listening locks on to in a stretch of a recording (Norm on
+/// #2448): a 21600 bph watch's sound locks at 21600; an empty stand, or
+/// the stretch masked, at none.
+#[test]
+fn the_rate_listening_locks_on_to_in_a_stretch() {
+    use timegrapher_core::stream::rate_locked_in;
+    let a = timegrapher_core::analysis::AnalysisConfig::default();
+    let watch = SynthConfig {
+        duration_s: 30.0,
+        bph: 21_600,
+        ..Default::default()
+    };
+    let path = temp_wav("locked-watch");
+    write_wav(&path, &generate(&watch, |_| 280.0, |_| 0.0)).unwrap();
+    let files = [path.clone()];
+    assert_eq!(
+        rate_locked_in(&files, (10.0, 30.0), &[], &a).unwrap(),
+        Some(21_600)
+    );
+    let masked = [(5.0, 31.0)];
+    assert_eq!(
+        rate_locked_in(&files, (10.0, 30.0), &masked, &a).unwrap(),
+        None
+    );
+    std::fs::remove_file(&path).ok();
+    let mut quiet = generate(&watch, |_| 280.0, |_| 0.0);
+    quiet.samples.iter_mut().for_each(|v| *v = 0.0);
+    let path = temp_wav("locked-quiet");
+    write_wav(&path, &quiet).unwrap();
+    assert_eq!(
+        rate_locked_in(&[path.clone()], (10.0, 30.0), &[], &a).unwrap(),
+        None
+    );
+    std::fs::remove_file(&path).ok();
+}
