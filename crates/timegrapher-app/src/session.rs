@@ -308,12 +308,26 @@ impl Session {
     /// Paused now (the microphone let go). The inner error is the
     /// recorder's, when it couldn't close the stretch.
     pub fn pause(&mut self, now: f64) -> Result<io::Result<()>, Refused> {
+        self.pause_with(now, Recorder::pause)
+    }
+
+    /// [`Session::pause`] where the input lost sound and listening runs
+    /// on: the recorder keeps writing the same file (#2605).
+    pub fn pause_here(&mut self, now: f64) -> Result<io::Result<()>, Refused> {
+        self.pause_with(now, Recorder::pause_here)
+    }
+
+    fn pause_with(
+        &mut self,
+        now: f64,
+        pause: fn(&mut Recorder) -> io::Result<()>,
+    ) -> Result<io::Result<()>, Refused> {
         self.check(Action::Pause)?;
         self.anchor_audio(now, false);
         self.state = State::Paused {
             since: Instant::now(),
         };
-        Ok(self.recorder.as_mut().map_or(Ok(()), Recorder::pause))
+        Ok(self.recorder.as_mut().map_or(Ok(()), pause))
     }
 
     /// Carrying on at `device`: the seconds the pause lasted, for the
