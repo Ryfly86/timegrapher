@@ -23,7 +23,7 @@ struct CardCtx<'a> {
     unheard: Option<(String, String)>,
     compact: bool,
     /// The cards' figures each second over the last minute, for their
-    /// sparklines.
+    /// sparklines; none while the cards say no beat is heard.
     spark: Vec<TrendPoint>,
     /// "at hh:mm:ss, set by the Paper Strip", for the figures' hovers,
     /// when the strip is moved back: the strip's own label says it.
@@ -820,7 +820,12 @@ impl TimegrapherApp {
             heard,
             unheard,
             compact,
-            spark: r.map_or_else(Vec::new, |r| self.spark_trend(ui.ctx(), r)),
+            // A reading with no beat in it says "No Beats Heard" (or "No
+            // Beats" while listening) on every card, so the cards draw no
+            // sparkline beside it, as with no watch heard (#2627).
+            spark: r
+                .filter(|r| !no_beat(r))
+                .map_or_else(Vec::new, |r| self.spark_trend(ui.ctx(), r)),
             moment: self.moment_hover(),
             short: cards_short(
                 ui,

@@ -2036,3 +2036,71 @@ fn a_watchs_calibre_line_on_auto_says_auto() {
     );
     assert_eq!(app.bph_shown(app.auto_rate()), "Auto");
 }
+
+/// A card that says "No Beats Heard" draws no sparkline, as the cards of a
+/// reading with no watch in it draw none: a watch heard for a minute,
+/// then 20 s of silence, then the watch again, with the strip moved back
+/// into the silence, leaves the heard seconds in the sparklines' minute,
+/// but the cards draw none of them (#2627).
+#[test]
+fn a_card_that_says_no_beats_heard_draws_no_sparkline() {
+    let ctx = themed();
+    let mut app = synthetic(60.0, 20.0);
+    let again = generate(
+        &SynthConfig {
+            duration_s: 20.0,
+            rate_s_per_day: 20.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let live = app.bench.recording.live.as_mut().expect("live");
+    for _ in 0..20 * 50 {
+        live.push(&[0.0_f32; 960]);
+    }
+    for b in again.samples.chunks(960) {
+        live.push(b);
+    }
+    app.poll();
+    app.refresh_trend();
+    // The strip's newest edge in the silence, as the cards then read it.
+    app.bench.panes_view.strip_end = Some(75.0);
+    assert!(!app.running());
+    let r = app.card_reading().expect("a reading");
+    assert!(r.no_beat(), "{r:?}");
+    // The sparklines' own seconds still hold the heard minute's rates.
+    let rates = app
+        .spark_trend(&ctx, &r)
+        .iter()
+        .filter(|p| p.heard && p.rate_s_per_day.is_some())
+        .count();
+    assert!(rates >= 2, "{rates}");
+    let mut drawn = Vec::new();
+    let out = ctx.run(screen(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let pal = theme::pal(ui);
+            drawn = vec![pal.trace_rate, pal.trace_amplitude, pal.trace_beat_error];
+            let _ = app.readouts(ui);
+        });
+    });
+    let text = painted_text(&out);
+    assert_eq!(
+        super::readouts_tests::painted(&text, "No Beats"),
+        3,
+        "{text}"
+    );
+    assert_eq!(super::readouts_tests::painted(&text, "Heard"), 3, "{text}");
+    let traced: Vec<_> = out
+        .shapes
+        .iter()
+        .filter(|c| match &c.shape {
+            egui::Shape::Path(p) => drawn
+                .iter()
+                .any(|d| p.stroke.color == egui::epaint::ColorMode::Solid(*d)),
+            egui::Shape::Circle(c) => drawn.contains(&c.fill),
+            _ => false,
+        })
+        .collect();
+    assert!(traced.is_empty(), "{} trace shapes: {text}", traced.len());
+}
