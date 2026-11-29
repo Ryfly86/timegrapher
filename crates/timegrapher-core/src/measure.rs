@@ -319,6 +319,10 @@ pub enum Wait {
     /// take at its newest moment), so nothing more will tell the sides
     /// apart: a fact, as [`Wait::ShortHeard`] is (Hugh 5 on #2162).
     TickAndTockUnclear,
+    /// Amplitude, where no window read both sides inside the range at the
+    /// lift angle used ([`Caveat::AmplitudeOutOfRange`]): a fact, not a
+    /// wait, so never [`Wait::MoreBeats`] (#2578).
+    OutOfRange,
 }
 
 /// The Beat Error card's own wait: a reading with a rate but neither beat
@@ -380,6 +384,7 @@ impl Wait {
             Wait::NoBeatsHeard => "No Beats Heard".into(),
             Wait::TickAndTock => "Waiting for Tick and Tock".into(),
             Wait::TickAndTockUnclear => "Tick and Tock Unclear".into(),
+            Wait::OutOfRange => "Out of Range".into(),
         }
     }
 
@@ -423,6 +428,11 @@ impl Wait {
             Wait::TickAndTockUnclear => "Beat error needs the Tick and the Tock told apart: \
                                          they weren't told apart in this stretch."
                 .into(),
+            Wait::OutOfRange => format!(
+                "Amplitude needs both sides of a window read inside {}: none were at the \
+                 lift angle used.",
+                amplitude_range_words()
+            ),
         }
     }
 }
@@ -671,6 +681,53 @@ fn faint_sides_text(sides: usize, windows: usize) -> String {
     )
 }
 
+/// The range a side's amplitude is read in, as the out-of-range words
+/// give it: "100° to 380°".
+fn amplitude_range_words() -> String {
+    use crate::amplitude::{MAX_AMPLITUDE_DEG, MIN_AMPLITUDE_DEG};
+    format!("{MIN_AMPLITUDE_DEG:.0}° to {MAX_AMPLITUDE_DEG:.0}°")
+}
+
+/// [`Caveat::AmplitudeOutOfRange`] in a few words, at the lift angle
+/// `lift_deg`: "amplitude outside 100° to 380° at a 52° lift".
+fn out_of_range_short(lift_deg: f64) -> String {
+    format!(
+        "amplitude outside {} at a {}° lift",
+        amplitude_range_words(),
+        crate::figure_text::plain_text(lift_deg)
+    )
+}
+
+/// [`Caveat::AmplitudeOutOfRange`] as a sentence, for `sides` sides in
+/// `windows` windows, at the lift angle `lift_deg` where known (#2578).
+fn out_of_range_text(sides: usize, windows: usize, lift_deg: Option<f64>) -> String {
+    let at = lift_deg.map_or_else(
+        || "the lift angle used".to_string(),
+        |l| format!("a lift angle of {}°", crate::figure_text::plain_text(l)),
+    );
+    format!(
+        "No amplitude: at {at}, {sides} side{} in {windows} window{} read outside {}, the \
+         range an amplitude is read in, and no window read both sides inside it. Every \
+         amplitude is worked out from the lift angle.",
+        plural(sides),
+        plural(windows),
+        amplitude_range_words(),
+    )
+}
+
+/// [`Caveat::AmplitudeOutOfRange`] for `amplitude_windows`, where none of
+/// them gives an amplitude and some sides were read outside the range:
+/// the one rule every reader's assessment applies (#2578).
+pub fn out_of_range(amplitude_windows: &[&crate::amplitude::AmplitudeWindow]) -> Option<Caveat> {
+    if amplitude_windows.iter().any(|w| w.mean().is_some()) {
+        return None;
+    }
+    let culled = amplitude_windows.iter().map(|w| w.culled());
+    let sides = culled.clone().flatten().filter(Option::is_some).count();
+    let windows = culled.filter(|c| *c != [None, None]).count();
+    (sides > 0).then_some(Caveat::AmplitudeOutOfRange { sides, windows })
+}
+
 /// The beat rate heard of [`Caveat::OffStandardRate`] at its place, as
 /// the figure gives it: "17571 bph".
 fn heard_bph(o: &crate::timing::OffStandard) -> String {
@@ -859,6 +916,13 @@ pub enum Caveat {
     /// of the same side's in its chunk: too faint to tell its unlock from
     /// noise (#1738). They give no amplitude and no unlock beat error.
     FaintSidesWithheld { sides: usize, windows: usize },
+    /// No window gives an amplitude, and `sides` window sides, in
+    /// `windows` windows, had their edges found but read outside
+    /// [`crate::amplitude::MIN_AMPLITUDE_DEG`] to
+    /// [`crate::amplitude::MAX_AMPLITUDE_DEG`] at the lift angle in use
+    /// ([`crate::amplitude::side_deg`]): why the amplitude is missing, as
+    /// on a co-axial read at a Swiss lever's lift (#2578).
+    AmplitudeOutOfRange { sides: usize, windows: usize },
     /// Stretches of the take were masked out of the readings by hand;
     /// `seconds` is their total within the stretch.
     Masked { seconds: f64 },
@@ -961,7 +1025,7 @@ impl Caveat {
             Caveat::LiftUnknown | Caveat::Clipped { .. } | Caveat::FaintSidesWithheld { .. } => {
                 &[Amplitude, BeatError]
             }
-            Caveat::CoaxialEstimate => &[Amplitude],
+            Caveat::CoaxialEstimate | Caveat::AmplitudeOutOfRange { .. } => &[Amplitude],
             Caveat::SidesByCount { .. }
             | Caveat::BeatErrorAsSize
             | Caveat::BeatErrorFromDrop { .. }
@@ -1035,6 +1099,7 @@ impl Caveat {
             Caveat::FaintSidesWithheld { sides, .. } => {
                 format!("{sides} faint side{} left out", plural(*sides))
             }
+            Caveat::AmplitudeOutOfRange { .. } => out_of_range_short(lift_deg),
             Caveat::SetRateDisagrees { heard } => format!("{heard} bph heard"),
             Caveat::OffStandardRate(_) => "not a standard rate".to_string(),
             Caveat::ShortSpan { span_s } => format!("{span_s:.0} s of beats"),
@@ -1094,6 +1159,9 @@ impl Caveat {
             Caveat::BeatErrorFromDrop { why } => why.sentence().to_string(),
             Caveat::CoaxialBeatError { why } => coaxial_beat_error_long(*why),
             Caveat::FaintSidesWithheld { sides, windows } => faint_sides_text(*sides, *windows),
+            Caveat::AmplitudeOutOfRange { sides, windows } => {
+                out_of_range_text(*sides, *windows, lift_deg)
+            }
             Caveat::SetRateDisagrees { heard } => format!("The beat rate set differs from the {heard} bph heard."),
             Caveat::OffStandardRate(o) => off_standard_text(o),
             Caveat::ShortSpan { span_s } => format!(
@@ -1234,6 +1302,7 @@ impl Caveat {
             Caveat::BeatErrorUnknownSource { .. } => 19,
             Caveat::ReadingWindows { .. } => 17,
             Caveat::FaintSidesWithheld { .. } => 17,
+            Caveat::AmplitudeOutOfRange { .. } => 17,
             Caveat::PeriodMayBeNoise { .. } => 19,
             Caveat::PeriodSearchUncalibrated { .. } => 19,
             Caveat::TimingModelMisfit { .. } => 19,
@@ -1601,6 +1670,11 @@ pub fn assess_in(
     let windows = faint.filter(|f| f.contains(&true)).count();
     if sides > 0 && c.watch_heard {
         caveats.push(Caveat::FaintSidesWithheld { sides, windows });
+    }
+    // Why no window gives an amplitude, where its sides read out of range
+    // (#2578).
+    if let Some(c) = out_of_range(amplitude_windows).filter(|_| c.watch_heard) {
+        caveats.push(c);
     }
     let confidence = c.watch_heard.then(|| Confidence {
         rate_pool_values: confidence::rate_pool_values(take.rate),

@@ -207,7 +207,10 @@ none, never the drop's (on a co-axial the two sides' last sounds are
 different events), the unlock's is found whatever the lift angle, and the
 amplitude, read with the Swiss lever's formula, carries the
 `coaxial_estimate` caveat. Each reading carries `coaxial_beat_error`, with
-`why` when it has no beat error. The app reads a take, and listens live,
+`why` when it has no beat error. A reading whose sides all read outside
+100° to 380° at its lift angle, as a co-axial read at the default 52° may,
+gives no amplitude and carries `amplitude_out_of_range` (`sides`,
+`windows`) to say why, for either escapement (#2578). The app reads a take, and listens live,
 for the escapement this key or the calibre gives, and saves the key back
 with a take that had it.
 
