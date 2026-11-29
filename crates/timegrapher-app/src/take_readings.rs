@@ -49,11 +49,14 @@ pub struct TakeReadings {
     /// The take being read now, whose sound is open: it can't be moved,
     /// renamed or deleted until it is done (Windows refuses to).
     now: Now,
+    /// How many times the clocks asked for were dropped
+    /// ([`Self::drop_clocks`]).
+    drops: u64,
 }
 
-/// The reading threads, while they run: readings are sent to the first,
-/// which answers a kept one at once and queues the rest; clocks are
-/// queued for the second straight away.
+/// The reading threads, while they run: every ask is sent to the first,
+/// which answers a kept reading at once and queues the rest, clocks
+/// included, for the second.
 struct Work {
     tx: mpsc::Sender<Job>,
     rx: mpsc::Receiver<Done>,
@@ -73,6 +76,9 @@ struct Queue {
 struct Waiting {
     readings: VecDeque<(PathBuf, ReadingsRevision)>,
     clocks: VecDeque<PathBuf>,
+    /// How many times the clocks waiting were dropped: a clock asked for
+    /// before the last drop, still on its way in, is dropped too.
+    drops: u64,
     /// The thread that sends to it, or the one that reads from it, has
     /// gone.
     closed: bool,
@@ -87,7 +93,8 @@ impl Queue {
         }
         match job {
             Job::Reading(dir, at) => w.readings.push_back((dir, at)),
-            Job::Clock(dir) => w.clocks.push_back(dir),
+            Job::Clock(dir, drops) if drops >= w.drops => w.clocks.push_back(dir),
+            Job::Clock(..) => {}
         }
         self.more.notify_one();
         true
@@ -105,15 +112,18 @@ impl Queue {
                 return Some(Job::Reading(dir, at));
             }
             if let Some(dir) = w.clocks.pop_front() {
-                return Some(Job::Clock(dir));
+                return Some(Job::Clock(dir, w.drops));
             }
             w = self.more.wait(w).unwrap();
         }
     }
 
-    /// Drop every clock waiting.
-    fn drop_clocks(&self) {
-        self.jobs.lock().unwrap().clocks.clear();
+    /// Drop every clock waiting, and every one asked for before now
+    /// still on its way in; `drops` is how many drops there have been.
+    fn drop_clocks(&self, drops: u64) {
+        let mut w = self.jobs.lock().unwrap();
+        w.clocks.clear();
+        w.drops = drops;
     }
 
     /// Close it: nothing more goes in, and the reading thread ends.
@@ -138,7 +148,8 @@ impl Drop for CloseOnEnd {
 /// `library::read_clock`).
 enum Job {
     Reading(PathBuf, ReadingsRevision),
-    Clock(PathBuf),
+    /// With how many times the clocks were dropped when it was asked for.
+    Clock(PathBuf, u64),
 }
 
 /// What the reading thread did: a take's folder with the revision it was
@@ -177,12 +188,10 @@ impl TakeReadings {
         let work = self
             .work
             .get_or_insert_with(|| start(ctx, self.now.clone()));
-        let sent = match job {
-            // A clock has no kept answer: it waits for the second thread
-            // at once, behind every reading.
-            Job::Clock(_) => work.queue.push(job),
-            Job::Reading(..) => work.tx.send(job).is_ok(),
-        };
+        // Clocks go the readings' way too, so the asks reach the queue in
+        // the order asked, and a clock never gets in ahead of a reading
+        // asked for before it.
+        let sent = work.tx.send(job).is_ok();
         if !sent {
             self.work = None;
             self.clocks.clear();
@@ -195,8 +204,9 @@ impl TakeReadings {
     /// Watches folder changes: the new library's clocks are asked for
     /// afresh, and its readings don't wait behind the old one's (#2593).
     pub fn drop_clocks(&mut self) {
+        self.drops += 1;
         if let Some(w) = &self.work {
-            w.queue.drop_clocks();
+            w.queue.drop_clocks(self.drops);
         }
         self.clocks.clear();
         self.clocks_pending.clear();
@@ -213,7 +223,7 @@ impl TakeReadings {
         // changed meanwhile) waits for that, so nothing is read in a loop.
         self.clocks.retain(|d| unread.contains(d));
         for d in unread {
-            if !self.clocks.contains(d) && self.send(Job::Clock(d.clone()), ctx) {
+            if !self.clocks.contains(d) && self.send(Job::Clock(d.clone(), self.drops), ctx) {
                 self.clocks.insert(d.clone());
                 self.clocks_pending.insert(d.clone());
             }
@@ -354,7 +364,8 @@ fn start(ctx: &egui::Context, now: Now) -> Work {
                     Some(r) => kept_done.send(Done::Reading(dir, at, Ok(r))).is_ok(),
                     None => to_read.push(Job::Reading(dir, at)),
                 },
-                job @ Job::Clock(_) => to_read.push(job),
+                // A clock has no kept answer.
+                job @ Job::Clock(..) => to_read.push(job),
             };
             if !sent {
                 break;
@@ -367,7 +378,7 @@ fn start(ctx: &egui::Context, now: Now) -> Work {
         let _end = CloseOnEnd(reads.clone());
         while let Some(job) = reads.next() {
             let dir = match &job {
-                Job::Reading(dir, _) | Job::Clock(dir) => dir.clone(),
+                Job::Reading(dir, _) | Job::Clock(dir, _) => dir.clone(),
             };
             *now.lock().unwrap() = Some(dir.clone());
             let d = match job {
@@ -375,7 +386,7 @@ fn start(ctx: &egui::Context, now: Now) -> Work {
                     let r = timegrapher_core::library::reading(&dir);
                     Done::Reading(dir, at, r)
                 }
-                Job::Clock(_) => {
+                Job::Clock(..) => {
                     timegrapher_core::library::read_clock(&dir);
                     Done::Clock(dir)
                 }
@@ -632,22 +643,27 @@ mod tests {
         let q = Queue::default();
         let at = ReadingsRevision::default();
         let (a, b, r) = (PathBuf::from("a"), PathBuf::from("b"), PathBuf::from("r"));
-        assert!(q.push(Job::Clock(a.clone())));
-        assert!(q.push(Job::Clock(b.clone())));
+        assert!(q.push(Job::Clock(a.clone(), 0)));
+        assert!(q.push(Job::Clock(b.clone(), 0)));
         assert!(q.push(Job::Reading(r.clone(), at.clone())));
         let dir = |j: Option<Job>| match j {
             Some(Job::Reading(d, _)) => ("reading", d),
-            Some(Job::Clock(d)) => ("clock", d),
+            Some(Job::Clock(d, _)) => ("clock", d),
             None => ("none", PathBuf::new()),
         };
         assert_eq!(dir(q.next()), ("reading", r.clone()));
         assert_eq!(dir(q.next()), ("clock", a));
-        q.drop_clocks();
+        q.drop_clocks(1);
         assert!(q.push(Job::Reading(r.clone(), at.clone())));
         assert_eq!(dir(q.next()), ("reading", r.clone()));
         assert!(q.jobs.lock().unwrap().clocks.is_empty(), "b dropped");
+        // One asked for before the drop, coming in after it, is dropped.
+        assert!(q.push(Job::Clock(b.clone(), 0)));
+        assert!(q.jobs.lock().unwrap().clocks.is_empty(), "late b dropped");
+        assert!(q.push(Job::Clock(b.clone(), 1)));
+        assert_eq!(dir(q.next()), ("clock", b.clone()));
         q.close();
-        assert!(!q.push(Job::Clock(b)));
+        assert!(!q.push(Job::Clock(b, 1)));
         assert_eq!(dir(q.next()), ("none", PathBuf::new()));
     }
 
@@ -692,6 +708,46 @@ mod tests {
             )
             .collect();
         assert_eq!(order, [first, r, a, b]);
+    }
+
+    /// Dropping the takes' readings closes the queue, so the reading
+    /// thread waiting on it ends.
+    #[test]
+    fn dropping_the_readings_ends_the_reading_thread() {
+        let ctx = egui::Context::default();
+        let mut x = TakeReadings::default();
+        x.want(
+            &PathBuf::from("no take"),
+            &ReadingsRevision::default(),
+            &ctx,
+        );
+        x.wait();
+        let q = x.work.as_ref().unwrap().queue.clone();
+        assert!(!q.jobs.lock().unwrap().closed);
+        drop(x);
+        for _ in 0..500 {
+            if q.jobs.lock().unwrap().closed {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the queue was never closed");
+    }
+
+    /// A thread holding the queue that panics closes it, so the other
+    /// thread ends and the pair is started again on the next ask.
+    #[test]
+    fn a_thread_that_panics_closes_the_queue() {
+        let q = Arc::new(Queue::default());
+        let held = q.clone();
+        let r = std::thread::spawn(move || {
+            let _end = CloseOnEnd(held);
+            panic!("a reading went wrong");
+        })
+        .join();
+        assert!(r.is_err());
+        assert!(q.jobs.lock().unwrap().closed);
+        assert!(q.next().is_none());
     }
 
     /// Dropped clocks aren't waited for, and one already being read when
