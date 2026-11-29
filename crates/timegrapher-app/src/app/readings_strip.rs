@@ -231,16 +231,15 @@ impl TimegrapherApp {
     /// the Calibre card writes it, "Auto 28800", and the rate alone,
     /// "28800" (`bph_parts`).
     pub(super) fn watch_facts(&self) -> (String, String, String) {
-        let heard = self.bph_heard();
-        let set = self.bph_set_by_calibre();
+        let auto = self.auto_rate();
         let angle = format!("{}°", fields::plain(self.bench.take.lift_deg));
-        let (how, rate) = self.bph_parts(set, heard);
+        let (how, rate) = self.bph_parts(auto);
         let bare = if rate.is_empty() {
             how.unwrap_or_default().to_string()
         } else {
             rate
         };
-        (angle, self.bph_shown(set, heard), bare)
+        (angle, self.bph_shown(auto), bare)
     }
 
     /// The watch cell's calibre, lift angle and beat rate in full:

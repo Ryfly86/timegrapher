@@ -673,10 +673,11 @@ fn record_and_reopen_glitching(
                     rec.sound_lost(0.0);
                 }
             }
-            // As the app takes a glitch: a break of no time lost.
+            // As the app takes a glitch: a break of the time its blocks'
+            // arrival shows lost (#2605).
             breaks::Live::Glitch => {
                 live.push((written as f64 / 8000.0, 0.0));
-                rec.sound_lost(0.0);
+                rec.sound_glitched();
             }
         }
     }

@@ -2100,13 +2100,14 @@ impl TimegrapherApp {
             Live::Block(b) => b,
             Live::Break(_) | Live::Dropped(_) | Live::Cut | Live::Glitch => {
                 // The computer slept or the input stalled: carry on, as
-                // after a pause, with the time between out.
-                if let Ok(Err(e)) = self.session.pause(live.duration_s()) {
+                // after a pause, with the time between out, in the same
+                // file (#2605).
+                if let Ok(Err(e)) = self.session.pause_here(live.duration_s()) {
                     return Err(CaptureFailure::Recording(e.to_string()));
                 }
                 if self.session.resume(&cap.label).is_ok() {
                     if let Some(r) = self.session.recorder.as_mut() {
-                        r.sound_lost(gap);
+                        r.lost_at(&l);
                     }
                     live.skip(gap);
                     self.session.resumed_at(live.duration_s());

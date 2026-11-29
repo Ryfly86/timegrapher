@@ -1584,8 +1584,8 @@ mod tests {
 
     /// A calibre with an escapement Timegrapher does not measure yet says
     /// which one, from the fixed list, with a source that starts with its
-    /// address (#1872); the Omega 2500, 3861, 8500 and 8900 are co-axial
-    /// (#2313).
+    /// address (#1872); the Omega 2500, 3861, 8500, 8900 (#2313) and the
+    /// 8806, 9900 and 9906 (#2617) are co-axial.
     #[test]
     fn non_lever_escapements_are_named_and_sourced() {
         let mut flagged = 0;
@@ -1600,7 +1600,7 @@ mod tests {
             );
             assert!(e.source.starts_with("https://"), "{}", c.calibre);
         }
-        assert_eq!(flagged, 8);
+        assert_eq!(flagged, 11);
         let coaxial = [
             "Omega 2500",
             "Omega 2500A",
@@ -1611,14 +1611,26 @@ mod tests {
             "Omega 8500",
             "Omega 8501",
             "Omega 8900",
+            "Omega 8806",
+            "Omega 9900",
+            "Omega 9906",
         ];
         for n in coaxial {
             let e = find(n).unwrap().escapement.as_ref().unwrap();
             assert_eq!(e.kind, "co-axial", "{n}");
         }
-        // The co-axial rows added for #2313 carry their makers' beat rates.
-        for (n, bph) in [("Omega 3861", 21600), ("Omega 8900", 25200)] {
-            assert_eq!(find(n).unwrap().bph, Some(bph), "{n}");
+        // The co-axial rows added for #2313 and #2617 carry their makers' beat
+        // rates and no lift angle (no checked source gives one).
+        for (n, bph) in [
+            ("Omega 3861", 21600),
+            ("Omega 8900", 25200),
+            ("Omega 8806", 25200),
+            ("Omega 9900", 28800),
+            ("Omega 9906", 28800),
+        ] {
+            let c = find(n).unwrap();
+            assert_eq!(c.bph, Some(bph), "{n}");
+            assert!(c.lift_angle_deg.is_none(), "{n}");
         }
         assert!(find("ETA 2824-2").unwrap().escapement.is_none());
         let e = find("Omega 2500").unwrap().escapement.clone().unwrap();

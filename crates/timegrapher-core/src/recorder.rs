@@ -33,6 +33,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 mod claim;
 mod closed_hour;
+mod glitch_gap;
 #[cfg(test)]
 mod no_sound_tests;
 mod on_disk;
@@ -42,11 +43,14 @@ mod recorded;
 mod released;
 #[cfg(test)]
 mod released_tests;
+#[cfg(test)]
+mod sample_tests;
 mod saved_flac;
 #[cfg(test)]
 mod session_file_tests;
 mod settle;
 use closed_hour::{open_closed_hour, open_in_place};
+pub use glitch_gap::{GLITCH_GAP_MIN_S, GLITCH_SPAN_S};
 pub use on_disk::{mend_stopped, sound_on_disk_s};
 pub use recorded::{recorded_setup, saved_ranges, Moved, RecordedSetup, SavedRange, MOVED_TO};
 use released::HeldWhole;
@@ -146,12 +150,16 @@ pub struct Break {
     pub audio_s: f64,
     /// Frames in the whole take before it; readers key on this.
     pub frame: u64,
-    /// The first file after it: each resume starts a new one.
+    /// The file the sound after it starts in: a new one after a pause,
+    /// usually the one being written where sound was lost and listening ran
+    /// on (#2605; the next, at a break exactly where an hour ends). Readers
+    /// key on `frame`, never on this.
     pub segment: String,
     /// Host time of the first frame after it.
     pub utc: String,
     /// Host time from the last frame before it to the first after it, from
-    /// the clock log's lines either side.
+    /// the clock log's lines either side; at a glitch, the step in the
+    /// blocks' arrival across it ([`GLITCH_SPAN_S`]).
     pub gap_s: f64,
     /// The input listened to after it (another card has its own clock
     /// error).
@@ -246,6 +254,7 @@ pub struct Recorder {
     paused_at: Option<SystemTime>,
     /// Sound lost before the next block ([`Recorder::sound_lost`]).
     lost_s: Option<f64>,
+    glitch: glitch_gap::GlitchGap,
     /// The input listened to after the pause, when it was named.
     resumed_on: Option<String>,
     breaks: Vec<Break>,
@@ -361,6 +370,7 @@ impl Recorder {
             last_block: None,
             paused_at: None,
             lost_s: None,
+            glitch: Default::default(),
             resumed_on: None,
             breaks: Vec::new(),
             notes: Vec::new(),
@@ -433,8 +443,7 @@ impl Recorder {
         if self.frames == 0 {
             return Ok(());
         }
-        if self.sound {
-            self.close_segment()?;
+        if self.sound && self.writer.is_none() {
             self.open_segment()?;
         }
         let fs = self.info.sample_rate as f64;
@@ -448,6 +457,7 @@ impl Recorder {
             Ok(d) => d.as_secs_f64(),
             Err(e) => -e.duration().as_secs_f64(),
         };
+        self.glitch.broke(self.breaks.len(), self.frames, gap_s);
         self.breaks.push(Break {
             audio_s: self.frames as f64 / fs,
             frame: self.frames,
@@ -548,6 +558,9 @@ impl Recorder {
             self.seg_frames += 1;
         }
         self.frames += b.samples.len() as u64;
+        if let Some((i, gap)) = self.glitch.block(b.at, self.frames, self.info.sample_rate) {
+            self.breaks[i].gap_s = gap;
+        }
         let due = clock_line_due(self.duration_s(), self.last_clock, b.at);
         self.last_block = Some((b.at, self.frames));
         if due {
@@ -682,6 +695,17 @@ impl Recorder {
     /// sides of the gap are measured; audio written after [`Recorder::resume`]
     /// starts a new file and a [`Break`].
     pub fn pause(&mut self) -> io::Result<()> {
+        self.pause_here()?;
+        // Listening again starts a new hour, so this one is done: it is
+        // kept as FLAC while paused, and a save then holds it so. A pause
+        // that could not be noted leaves the hour as it is, for recovery.
+        self.close_segment()
+    }
+
+    /// [`Recorder::pause`] where sound was lost and listening runs on: the
+    /// hour being written stays open, so the sound after the break goes
+    /// on in the same file (#2605).
+    pub fn pause_here(&mut self) -> io::Result<()> {
         self.log_last_block()?;
         if let Some((at, _)) = self.last_block {
             self.paused_at = Some(at);
@@ -690,11 +714,7 @@ impl Recorder {
         if let Some(w) = self.writer.as_mut() {
             w.flush().map_err(io_err)?;
         }
-        self.note("paused")?;
-        // Listening again starts a new hour, so this one is done: it is
-        // kept as FLAC while paused, and a save then holds it so. A pause
-        // that could not be noted leaves the hour as it is, for recovery.
-        self.close_segment()
+        self.note("paused")
     }
 
     /// Note sound lost from a live input, `gap_s` true seconds of it, as
@@ -705,6 +725,26 @@ impl Recorder {
     pub fn sound_lost(&mut self, gap_s: f64) {
         self.lost_s = Some(self.lost_s.unwrap_or(0.0) + gap_s);
         self.last_clock = None;
+    }
+
+    /// [`Recorder::sound_lost`] at a glitch, its loss not known: unless a
+    /// gap found with it says how much, the break lists the step in the
+    /// blocks' arrival across it ([`GLITCH_SPAN_S`], #2605).
+    pub fn sound_glitched(&mut self) {
+        self.sound_lost(0.0);
+        self.glitch.glitched();
+    }
+
+    /// Note the sound lost at `l`, a break the gap rule gave back
+    /// ([`crate::breaks::GapWatch`]): at a glitch as
+    /// [`Recorder::sound_glitched`], any other as [`Recorder::sound_lost`]
+    /// of its gap. Nothing at a block.
+    pub fn lost_at(&mut self, l: &crate::breaks::Live) {
+        match l {
+            crate::breaks::Live::Block(_) => {}
+            crate::breaks::Live::Glitch => self.sound_glitched(),
+            other => self.sound_lost(other.lost_s()),
+        }
     }
 
     /// Carry on after [`Recorder::pause`], listening to `device` at the
@@ -1553,71 +1593,6 @@ pub fn utc(t: SystemTime) -> String {
 mod tests {
     use super::*;
     use std::time::Duration;
-
-    #[test]
-    fn utc_dates() {
-        let t = UNIX_EPOCH + Duration::from_millis(1_791_493_065_123);
-        assert_eq!(utc(t), "2026-10-08T20:57:45.123Z");
-        assert_eq!(utc(UNIX_EPOCH), "1970-01-01T00:00:00.000Z");
-        let leap = UNIX_EPOCH + Duration::from_secs(951_782_400);
-        assert_eq!(&utc(leap)[..10], "2000-02-29");
-    }
-
-    /// A wider integer sample keeps at 16 bits rounded half away from
-    /// zero, the top in range; 16 bits or fewer keep as they are.
-    #[test]
-    fn a_wide_sample_rounds_to_the_nearest_16_bit_step() {
-        assert_eq!(stored_int(127, 24), 0);
-        assert_eq!(stored_int(128, 24), 1);
-        assert_eq!(stored_int(-128, 24), -1);
-        assert_eq!(stored_int(-129, 24), -1);
-        assert_eq!(stored_int(0x7f_ff_ff, 24), 32_767);
-        assert_eq!(stored_int(-0x80_00_00, 24), -32_768);
-        assert_eq!(stored_int(i32::MAX, 32), 32_767);
-        assert_eq!(stored_int(i32::MIN, 32), -32_768);
-        assert_eq!(stored_int(0x12_34 << 8, 24), 0x12_34);
-        assert_eq!(stored_int(-5, 16), -5);
-        assert_eq!(stored_int(100, 8), 100);
-    }
-
-    /// A 24-bit microphone's take is kept at 16 bits, each sample the
-    /// sound rounded to the nearest 16-bit step (#1176).
-    #[test]
-    fn a_24_bit_microphone_is_kept_at_16_bits() {
-        let parent = std::env::temp_dir().join(format!("tg-rec-16-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&parent);
-        let info = SessionInfo {
-            watch: "Depth".into(),
-            position: "DU".into(),
-            lift_deg: 52.0,
-            bph: None,
-            device: "24-bit".into(),
-            sample_rate: 8000,
-            bits: 24,
-            software: "test".into(),
-            calibre: String::new(),
-            escapement: None,
-        };
-        let mut r = Recorder::start(&parent, info).unwrap();
-        let samples = vec![0.0, 0.5, -0.5, 1.0, -1.0, 1.4e-5, -2.0e-5, 0.123_456];
-        r.write(&Block {
-            samples: samples.clone(),
-            at: SystemTime::now(),
-        })
-        .unwrap();
-        let wav = r.dir().join("audio-001.wav");
-        r.flush().unwrap();
-        let mut read = hound::WavReader::open(&wav).unwrap();
-        assert_eq!(read.spec().bits_per_sample, 16);
-        let kept: Vec<i32> = read.samples::<i32>().map(Result::unwrap).collect();
-        let want: Vec<i32> = samples
-            .iter()
-            .map(|s| (s * 32_767.0).round() as i32)
-            .collect();
-        assert_eq!(kept, want);
-        drop(r);
-        let _ = fs::remove_dir_all(&parent);
-    }
 
     /// A folder being recorded into reads as in use, to this process and
     /// any other; once finished, or its recorder gone without finishing,

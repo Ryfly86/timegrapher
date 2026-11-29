@@ -89,6 +89,7 @@ fn session_files(
         lift_known: true,
         lift_from: timegrapher_core::take::SettingFrom::Given,
         settle_s: None,
+        escapement: timegrapher_core::escapement::Escapement::SwissLever,
     };
     let dial_up = timegrapher_core::session::Position::parse("DU").expect("DU is a position");
     crate::record_cmd::write_take_manifest(out, dial_up, &set, None)?;

@@ -468,15 +468,9 @@ pub fn keep_as_flac(wav: &Path) -> Result<PathBuf, AudioError> {
     Ok(flac)
 }
 
-/// Whether the FLAC `flac` holds exactly the samples the WAV `wav` is
-/// kept as ([`kept_samples`]), in the same format, read side by side a
-/// sample at a time.
-pub fn same_samples(wav: &Path, flac: &Path) -> Result<bool, AudioError> {
-    let own = crate::audio::recorded(wav);
-    same_samples_as(&File::open(wav).map_err(AudioError::Io)?, flac, own)
-}
-
-/// [`same_samples`] for a WAV already open, read from its start.
+/// Whether the FLAC `flac` holds exactly the samples the WAV `wav`,
+/// already open, is kept as ([`kept_samples`]), in the same format, read
+/// side by side a sample at a time from its start.
 /// The WAV is one of a take's own sound files, as for [`encode_wav_file`].
 pub fn same_samples_file(wav: &File, flac: &Path) -> Result<bool, AudioError> {
     same_samples_as(wav, flac, true)
@@ -522,6 +516,13 @@ pub(crate) fn write_bloated(path: &Path) -> Vec<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whether the FLAC `flac` checks against the WAV `wav`, by the check
+    /// [`encode_wav`] makes before it keeps a FLAC.
+    fn same_samples(wav: &Path, flac: &Path) -> Result<bool, AudioError> {
+        let own = crate::audio::recorded(wav);
+        same_samples_as(&File::open(wav).map_err(AudioError::Io)?, flac, own)
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("tg-flac-{name}-{}", std::process::id()));

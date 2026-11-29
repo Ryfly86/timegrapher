@@ -70,23 +70,76 @@ pub fn read_at_text(bph: Option<u32>, from: Option<BphFrom>) -> String {
     }
 }
 
-/// The beat rate a session's header gives for reading `r` (#2432): the
-/// rate set, "17280 bph"; on Auto, the standard rate the lock was read at,
-/// "Auto, 28800 bph found", or, where the lock was judged off every
+/// How a reading on Auto came by its beat rate (#2432): the standard
+/// rate its lock is on, found, or, where the lock was judged off every
 /// standard rate ([`crate::measure::Caveat::OffStandardRate`]), the beat
-/// rate heard, "Auto, 17571 bph heard"; "Auto" alone with no watch heard.
+/// rate heard ([`crate::timing::OffStandard::bph_measured`]). The one rule
+/// for the session header ([`header_text`]) and the app's Calibre card.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AutoRate {
+    /// The standard rate the lock is on, bph.
+    Found(u32),
+    /// The beat rate heard off every standard rate, bph.
+    Heard(f64),
+}
+
+impl AutoRate {
+    /// A reading on Auto's beat rate, from its `caveats`, whether it
+    /// heard a watch (`watch_heard`) and its lock's `bph`: heard where a
+    /// caveat says the lock is off every standard rate, else found where a
+    /// watch is heard; none with no watch heard.
+    pub fn of(
+        caveats: &[crate::measure::Caveat],
+        watch_heard: bool,
+        bph: Option<u32>,
+    ) -> Option<Self> {
+        if let Some(o) = crate::measure::off_standard(caveats) {
+            return Some(Self::Heard(o.bph_measured));
+        }
+        bph.filter(|_| watch_heard).map(Self::Found)
+    }
+
+    /// The rate alone, "28800", or the rate heard to its place
+    /// ([`crate::figure_text::base_digits::BEAT_RATE_HEARD`]), "17571".
+    pub fn figure(&self) -> String {
+        match *self {
+            Self::Found(b) => b.to_string(),
+            Self::Heard(h) => {
+                crate::figure_text::fixed_text(h, crate::figure_text::base_digits::BEAT_RATE_HEARD)
+            }
+        }
+    }
+
+    /// How the rate was come by: "found" or "heard".
+    pub fn word(&self) -> &'static str {
+        match self {
+            Self::Found(_) => "found",
+            Self::Heard(_) => "heard",
+        }
+    }
+
+    /// The rate with its unit and how it was come by: "28800 bph found",
+    /// "17571 bph heard".
+    pub fn text(&self) -> String {
+        match *self {
+            Self::Found(b) => format!("{b} bph found"),
+            Self::Heard(h) => format!("{} heard", crate::figure_text::beat_rate_heard_text(h)),
+        }
+    }
+}
+
+/// The beat rate a session's header gives for reading `r` (#2432): the
+/// rate set, "17280 bph"; on Auto, [`AutoRate`] after "Auto, ":
+/// "Auto, 28800 bph found" or "Auto, 17571 bph heard"; "Auto" alone with
+/// no watch heard.
 pub fn header_text(r: &crate::session::Reading) -> String {
     if let Some(b) = r.bph_set {
         return format!("{b} bph");
     }
-    if let Some(o) = crate::measure::off_standard(&r.measurement.caveats) {
-        let heard = crate::figure_text::beat_rate_heard_text(o.bph_measured);
-        return format!("Auto, {heard} heard");
-    }
-    if r.measurement.watch_heard {
-        format!("Auto, {} bph found", r.bph)
-    } else {
-        "Auto".into()
+    let m = &r.measurement;
+    match AutoRate::of(&m.caveats, m.watch_heard, Some(r.bph)) {
+        Some(a) => format!("Auto, {}", a.text()),
+        None => "Auto".into(),
     }
 }
 
@@ -250,6 +303,35 @@ mod tests {
             (Some(21_600), Some(BphFrom::Calibre))
         );
         assert_eq!(set(&none, Some(&cal(None)), None), (None, None));
+    }
+
+    /// A reading on Auto's beat rate (#2432, Hugh 65): heard where the
+    /// lock is off every standard rate, to 0 decimals, else found where a
+    /// watch is heard, else none. The session header's words are held by
+    /// the CLI's `session_auto_header` tests.
+    #[test]
+    fn a_rate_on_auto_is_found_or_heard() {
+        use crate::measure::Caveat;
+        use crate::timing::OffStandard;
+        let off = Caveat::OffStandardRate(OffStandard {
+            bph_measured: 17_571.4,
+            bph_measured_se: Some(0.2),
+            below: None,
+            above: None,
+        });
+        let heard = AutoRate::of(std::slice::from_ref(&off), true, Some(17_280)).unwrap();
+        assert_eq!(heard, AutoRate::Heard(17_571.4));
+        assert_eq!(
+            (heard.figure(), heard.word(), heard.text()),
+            ("17571".to_string(), "heard", "17571 bph heard".to_string())
+        );
+        let found = AutoRate::of(&[], true, Some(18_000)).unwrap();
+        assert_eq!(
+            (found.figure(), found.word(), found.text()),
+            ("18000".to_string(), "found", "18000 bph found".to_string())
+        );
+        assert_eq!(AutoRate::of(&[], false, Some(18_000)), None);
+        assert_eq!(AutoRate::of(&[], true, None), None);
     }
 
     /// A calibre whose rate is outside the range, the table's IWC 9520 at
