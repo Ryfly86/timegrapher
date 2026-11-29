@@ -666,22 +666,8 @@ pub(crate) fn drop_offset(template: &[f32], fs: f64, origin: usize) -> Option<f6
 }
 
 /// Find every beat by correlating with a given template, on sound that
-/// starts `off` seconds into the take ([`detect_after_at`]). Long
-/// recordings are processed in chunks with one template throughout, so the
-/// beat's reference point cannot shift from one chunk to the next.
-pub fn detect_with_template_at(
-    env: &[f32],
-    fs: f64,
-    bph: u32,
-    template: &[f32],
-    sides: Option<&crate::templates::Sides>,
-    off: f64,
-) -> Vec<Beat> {
-    detect_after_at(env, fs, bph, template, sides, None, off).0
-}
-
-/// [`detect_with_template_at`] on sound that follows sound already tracked,
-/// whose typical beat matched the template at `level`: returns the beats
+/// follows sound already tracked, whose typical beat matched the template
+/// at `level`: returns the beats
 /// and the level to carry on to the sound after. A stretch heard as
 /// silence then gives no beats, rather than the noise's peaks (#609).
 pub fn detect_after(
