@@ -172,8 +172,11 @@ impl Recorder {
     /// Delete here each hour its copy holds whole, once no thread is
     /// keeping it as FLAC, and read it from the copy from then on. An hour
     /// the copy no longer holds as the save left it, or whose file here
-    /// can't be deleted, stays here, read from here as before.
+    /// can't be deleted, stays here, read from here as before. The copy's
+    /// folder must name this take ([`Folders::saving`]), each folder read
+    /// once.
     pub(super) fn release_due(&mut self) {
+        let mut folders = Folders::saving(&self.started_utc);
         let mut i = 0;
         while i < self.releasing.len() {
             let h = &self.releasing[i];
@@ -185,7 +188,7 @@ impl Recorder {
             let Some(name) = self.segments.iter().find(|s| h.is(s)).cloned() else {
                 continue;
             };
-            if self.is_open(&name) || !Folders::saving(&self.started_utc).holds(&h) {
+            if self.is_open(&name) || !folders.holds(&h) {
                 continue;
             }
             if fs::remove_file(self.dir.join(&name)).is_ok() {

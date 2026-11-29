@@ -672,3 +672,49 @@ fn a_session_file_held_open_for_a_moment_still_names_this_take() {
     let_go.join().unwrap();
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A kept take stopped and saved again: its closed hour checked in the
+/// copy, waiting here to be let go once kept as FLAC here.
+fn waiting_to_go(name: &str) -> (Recorder, PathBuf, PathBuf) {
+    let (mut r, base) = fixture(name);
+    append_second(&mut r, 2);
+    let take = stream(&mut r, &base.join("unsorted"));
+    r.pause().unwrap();
+    assert_eq!(stream(&mut r, &base.join("unsorted")), take);
+    assert!(r.releasing(), "checked in the copy, not let go yet");
+    (r, base, take)
+}
+
+/// Trevor 146 on #2671: an hour here is deleted only once its copy's
+/// folder names this take. Another take put in the copy's place, or the
+/// copy's `session.json` not there (as while a save puts the next in
+/// place), and the hour stays here, read from here.
+#[test]
+fn an_hour_goes_from_here_only_while_its_copy_names_this_take() {
+    let (mut r, base, take) = waiting_to_go("release-swapped");
+    let kept = base.join("kept");
+    put_another_take_in_place_of(&take, &kept);
+    tidy_all(&mut r);
+    assert_eq!(sound_in(r.dir()), ["audio-001.flac"], "another take there");
+    assert_eq!(r.segment_paths(), [r.dir().join("audio-001.flac")]);
+    clean_up(r, &base);
+    let (mut r, base, take) = waiting_to_go("release-no-session");
+    let record = take.join(crate::take::RECORD);
+    let aside = base.join("session.json.backup");
+    fs::rename(&record, &aside).unwrap();
+    tidy_all(&mut r);
+    fs::rename(&aside, &record).unwrap();
+    assert_eq!(
+        sound_in(r.dir()),
+        ["audio-001.flac"],
+        "no session.json there"
+    );
+    assert_eq!(r.segment_paths(), [r.dir().join("audio-001.flac")]);
+    clean_up(r, &base);
+    // Its copy naming it: the hour goes, and is read from there.
+    let (mut r, base, take) = waiting_to_go("release-ours");
+    tidy_all(&mut r);
+    assert_eq!(sound_in(r.dir()), Vec::<String>::new());
+    assert_eq!(r.segment_paths(), [take.join("audio-001.flac")]);
+    clean_up(r, &base);
+}
