@@ -50,16 +50,16 @@ class Script(unittest.TestCase):
             picks = dict(line.split("=", 1) for line in out.read_text().split())
             return picks, called
 
-    def picks(self, test, regress, quick):
-        return {"test": test, "regress": regress, "quick": quick}
+    def picks(self, test, regress, quick, heavy=HOSTED):
+        return {"test": test, "regress": regress, "heavy": heavy, "quick": quick}
 
     def test_groups_go_to_the_workstation_only_when_they_fit_on_idle_runners(self):
         cases = {
             "5": self.picks(SELF, SELF, SELF),
-            "4": self.picks(HOSTED, SELF, SELF),
-            "3": self.picks(HOSTED, SELF, SELF),
+            "4": self.picks(SELF, SELF, SELF),
+            "3": self.picks(SELF, SELF, SELF),
             "2": self.picks(SELF, HOSTED, SELF),
-            "1": self.picks(HOSTED, HOSTED, SELF),
+            "1": self.picks(HOSTED, SELF, SELF),
             "0": self.picks(HOSTED, HOSTED, HOSTED),
         }
         for idle, want in cases.items():
@@ -68,14 +68,31 @@ class Script(unittest.TestCase):
                 self.assertEqual(got, want)
                 self.assertIn("repos/peterhudson/timegrapher/actions/runners", called)
 
+    def test_arm_a_puts_all_three_regress_checks_on_the_workstation_together(self):
+        cases = {
+            "5": self.picks(SELF, SELF, SELF, heavy=SELF),
+            "4": self.picks(HOSTED, SELF, SELF, heavy=SELF),
+            "3": self.picks(HOSTED, SELF, SELF, heavy=SELF),
+            "2": self.picks(SELF, HOSTED, SELF),
+            "1": self.picks(HOSTED, HOSTED, SELF),
+            "0": self.picks(HOSTED, HOSTED, HOSTED),
+        }
+        for idle, want in cases.items():
+            with self.subTest(idle=idle):
+                got, _ = self.run_script(gh_output=f"{idle} 0", REGRESS="all")
+                self.assertEqual(got, want)
+        # Anything but "all" is arm B.
+        got, _ = self.run_script(gh_output="5 0", REGRESS="mcp")
+        self.assertEqual(got, self.picks(SELF, SELF, SELF))
+
     def test_runners_still_named_tg_linux_take_the_jobs_until_moved(self):
         # The fake gh prints "<idle otg-linux> <idle tg-linux>".
         cases = {
             "0 5": self.picks(OLD, OLD, OLD),
-            "0 3": self.picks(HOSTED, OLD, OLD),
-            "2 3": self.picks(HOSTED, OLD, OLD),
-            "3 3": self.picks(HOSTED, SELF, SELF),
-            "1 0": self.picks(HOSTED, HOSTED, SELF),
+            "0 3": self.picks(OLD, OLD, OLD),
+            "2 3": self.picks(OLD, OLD, OLD),
+            "3 3": self.picks(SELF, SELF, SELF),
+            "1 0": self.picks(HOSTED, SELF, SELF),
             "0 0": self.picks(HOSTED, HOSTED, HOSTED),
         }
         for counts, want in cases.items():
@@ -158,7 +175,13 @@ class Workflow(unittest.TestCase):
         found = jobs()
         for name, text in found.items():
             with self.subTest(job=name):
-                if name in PICKS:
+                if name == "regress":
+                    # Engine and app always on GitHub's runners; only MCP picks.
+                    self.assertIn("runs-on: ${{ fromJSON(matrix.check == 'mcp' && needs.mode.outputs."
+                                  "linux_regress || needs.mode.outputs.linux_regress_heavy) }}", text)
+                    self.assertIn("check: [engine, app, mcp]", text)
+                    self.assertIn("permissions:\n      contents: read\n", text)
+                elif name in PICKS:
                     self.assertIn(f"runs-on: ${{{{ fromJSON(needs.mode.outputs.{PICKS[name]}) }}}}", text)
                     self.assertIn("permissions:\n      contents: read\n", text)
                 else:
@@ -172,6 +195,8 @@ class Workflow(unittest.TestCase):
         self.assertIn("github.event.pull_request.user.login != 'dependabot[bot]'", mode)
         for group in ("test", "regress", "quick"):
             self.assertIn(f"linux_{group}: ${{{{ steps.runner.outputs.{group} }}}}", mode)
+        self.assertIn("linux_regress_heavy: ${{ steps.runner.outputs.heavy }}", mode)
+        self.assertIn("REGRESS: ${{ vars.SELF_HOSTED_REGRESS }}", mode)
         self.assertIn(".github/ci/linux_runner.sh", mode)
 
     def test_github_runner_only_steps_are_skipped_on_the_workstation(self):
