@@ -720,6 +720,9 @@ pub(crate) struct Seen<'a> {
     pub sided: &'a [f64],
     /// [`BeatLog::lock_template_kept`] so far.
     pub lock_template_kept: bool,
+    /// [`BeatLog::rate_guessed`] so far: on Auto, no window has locked on
+    /// at `bph` yet. It turns false once one does.
+    pub rate_guessed: bool,
 }
 
 /// [`analyze_fed`], with `seen` shown each chunk once it is analysed, in
@@ -916,6 +919,7 @@ fn in_order(
                 jumps: &st.jumps,
                 sided: st.sides.sided(),
                 lock_template_kept: st.lock_template_kept,
+                rate_guessed: st.rate_guessed(),
             });
             // The last chunk's end is reported once, by the caller.
             if c.core_b.is_finite() {
@@ -1059,8 +1063,14 @@ impl State {
         }
     }
 
+    /// [`BeatLog::rate_guessed`] as far as the chunks analysed reach.
+    fn rate_guessed(&self) -> bool {
+        self.cfg.analysis.bph.is_none() && !self.locks.heard(self.bph)
+    }
+
     /// The log of a recording of `total` samples, every chunk analysed.
     fn finish(self, sample_rate: u32, total: usize) -> BeatLog {
+        let rate_guessed = self.rate_guessed();
         BeatLog {
             sample_rate,
             duration_s: total as f64 / self.fs,
@@ -1086,7 +1096,7 @@ impl State {
             sided: self.sides.sided().to_vec(),
             snippets: self.snippets.into_items(),
             lock_template_kept: self.lock_template_kept,
-            rate_guessed: self.cfg.analysis.bph.is_none() && !self.locks.heard(self.bph),
+            rate_guessed,
         }
     }
 }
