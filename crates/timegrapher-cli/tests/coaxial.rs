@@ -173,3 +173,92 @@ fn long_reads_a_co_axial_take_as_one() {
     assert!(line.contains("from the unlock"), "{line}");
     assert!(!line.contains("drop"), "{line}");
 }
+
+/// `record` reads a co-axial calibre's take as one while it records and
+/// in its check, as `session` reads the saved take (#2345): its live
+/// readings and trend carry no drop beat error, and the check's beat
+/// error is the one `session` gives.
+#[test]
+fn record_reads_a_co_axial_calibre_as_one() {
+    let (d, wav) = take("record", None);
+    let folder = d.join("session");
+    let live = d.join("live.json");
+    let out = run(
+        &d,
+        &[
+            "record",
+            folder.to_str().unwrap(),
+            "--position",
+            "DU",
+            "--seconds",
+            "14",
+            "--calibre",
+            "3861",
+            &format!("--file={}", wav.display()),
+            &format!("--live={}", live.display()),
+            "--json",
+        ],
+    );
+    let recorded = json(&out);
+    let doc: Value = serde_json::from_str(&std::fs::read_to_string(&live).unwrap()).unwrap();
+    assert_eq!(doc["done"], true, "{doc}");
+    let reading = &doc["reading"];
+    assert!(reading["beat_error_ms"].is_null(), "{reading}");
+    assert_eq!(reading["beat_error_source"], "unlock", "{reading}");
+    assert!(reading["beat_error_unlock_ms"].is_number(), "{reading}");
+    let codes: Vec<&str> = reading["caveats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["code"].as_str())
+        .collect();
+    assert!(codes.contains(&"coaxial_beat_error"), "{codes:?}");
+    assert!(!codes.contains(&"beat_error_from_drop"), "{codes:?}");
+    let sources = doc["trend"]["beat_error_source"].as_array().unwrap();
+    assert!(
+        sources.iter().any(|s| s == "unlock") && sources.iter().all(|s| s != "drop"),
+        "{sources:?}"
+    );
+    // The check's beat error is the saved take's, as `session` reads it.
+    let session = json(&run(&d, &["session", folder.to_str().unwrap(), "--json"]));
+    let m = &session["readings"][0]["measurement"];
+    assert_eq!(m["beat_error_source"], "unlock", "{m}");
+    let checked = recorded["check"]["beat_error_ms"].as_f64();
+    assert!(checked.is_some(), "{}", recorded["check"]);
+    assert_eq!(checked, m["beat_error_unlock_ms"].as_f64(), "{m}");
+}
+
+/// A Power Reserve Test of a co-axial calibre reads its hours as one
+/// (#2345): each hour's beat error is the unlock's, with its caveat.
+#[test]
+fn record_reads_a_co_axial_power_reserve_test_as_one() {
+    let (d, wav) = take("reserve", None);
+    let folder = d.join("session");
+    run(
+        &d,
+        &[
+            "record",
+            folder.to_str().unwrap(),
+            "--position",
+            "DU",
+            "--power-reserve",
+            "--calibre",
+            "3861",
+            &format!("--file={}", wav.display()),
+            "--json",
+        ],
+    );
+    let text = std::fs::read_to_string(folder.join("power-reserve.json")).unwrap();
+    let results: Value = serde_json::from_str(&text).unwrap();
+    let hour = &results["hours"][0];
+    assert_eq!(hour["beat_error_source"], "unlock", "{hour}");
+    assert!(hour["beat_error_ms"].is_number(), "{hour}");
+    assert!(
+        hour["caveats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["code"] == "coaxial_beat_error"),
+        "{hour}"
+    );
+}
