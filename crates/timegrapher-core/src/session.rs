@@ -446,9 +446,26 @@ pub struct Measurement {
     pub confidence: Option<crate::confidence::Confidence>,
     /// What limits how far the readings can be trusted.
     pub caveats: Vec<crate::measure::Caveat>,
+    /// Whether the verdict still waits, under
+    /// [`crate::measure::SHORT_SPAN_S`] of sound heard
+    /// ([`crate::measure::verdict_heard`]): no watch is heard yet, however
+    /// `watch_heard` reads (#2333).
+    #[serde(skip)]
+    pub awaiting: bool,
+    /// On Auto, whether the log's beat rate was only guessed
+    /// ([`BeatLog::rate_guessed`], Norm on #2548).
+    #[serde(skip)]
+    pub rate_guessed: bool,
 }
 
 impl Measurement {
+    /// Whether the rate this measurement was read at was heard or set
+    /// ([`crate::measure::rate_heard`]), never only guessed from noise
+    /// (#2566).
+    pub fn rate_heard(&self) -> bool {
+        crate::measure::rate_heard(self.rate_guessed, self.watch_heard && !self.awaiting)
+    }
+
     /// The beat rate heard over this measurement where it is read against
     /// `bph` (#2223): from its rate, on its clock, and the rate's ±. None
     /// when no rate is read.
@@ -1221,6 +1238,8 @@ pub fn measure_reading(
         },
         confidence: None,
         caveats: Vec::new(),
+        awaiting,
+        rate_guessed: log.rate_guessed,
     };
     // The take's windows nearest the stretch, to borrow the ±'s noise
     // from where it holds too few values (#1470).
@@ -1511,6 +1530,13 @@ impl Reading {
     /// its `bph` (#2223); none when the measurement has no rate.
     pub fn measured(&self) -> Option<crate::timing::MeasuredRate> {
         self.measurement.measured(self.bph)
+    }
+
+    /// The beat rate set or heard for this reading, none where it was
+    /// only guessed from noise ([`Measurement::rate_heard`], Norm on
+    /// #2548): what its JSON's `bph` and a session's header give (#2566).
+    pub fn rate(&self) -> Option<u32> {
+        (self.bph_set.is_some() || self.measurement.rate_heard()).then_some(self.bph)
     }
 }
 

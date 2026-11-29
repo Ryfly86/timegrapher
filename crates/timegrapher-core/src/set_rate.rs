@@ -131,13 +131,14 @@ impl AutoRate {
 /// The beat rate a session's header gives for reading `r` (#2432): the
 /// rate set, "17280 bph"; on Auto, [`AutoRate`] after "Auto, ":
 /// "Auto, 28800 bph found" or "Auto, 17571 bph heard"; "Auto" alone with
-/// no watch heard.
+/// no watch heard, or a rate only guessed ([`crate::session::Reading::rate`],
+/// #2566).
 pub fn header_text(r: &crate::session::Reading) -> String {
     if let Some(b) = r.bph_set {
         return format!("{b} bph");
     }
     let m = &r.measurement;
-    match AutoRate::of(&m.caveats, m.watch_heard, Some(r.bph)) {
+    match AutoRate::of(&m.caveats, m.watch_heard, r.rate()) {
         Some(a) => format!("Auto, {}", a.text()),
         None => "Auto".into(),
     }

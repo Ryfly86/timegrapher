@@ -1,5 +1,6 @@
-//! How a session reading is written: its fields in order, with the beat
-//! rate heard after its measurement.
+//! How a session reading is written: its fields in order, its `bph` the
+//! rate set or heard ([`Reading::rate`], null where only guessed, #2566),
+//! with the beat rate heard after its measurement.
 
 use super::{Cycle, Measurement, Position, Reading, Reference, ShapeSummary};
 use serde::Serialize;
@@ -16,7 +17,7 @@ impl Serialize for Reading {
             date: &'a Option<String>,
             notes: &'a Option<String>,
             duration_s: &'a f64,
-            bph: &'a u32,
+            bph: Option<u32>,
             bph_set: &'a Option<u32>,
             #[serde(skip_serializing_if = "Option::is_none")]
             bph_set_from: Option<crate::set_rate::BphFrom>,
@@ -35,7 +36,7 @@ impl Serialize for Reading {
             date,
             notes,
             duration_s,
-            bph,
+            bph: _,
             bph_set,
             bph_set_from,
             measurement,
@@ -50,7 +51,7 @@ impl Serialize for Reading {
             date,
             notes,
             duration_s,
-            bph,
+            bph: self.rate(),
             bph_set,
             bph_set_from: bph_set.and(*bph_set_from),
             measurement,

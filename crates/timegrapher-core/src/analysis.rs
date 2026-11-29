@@ -182,7 +182,7 @@ impl Summary {
     /// ([`Self::heard_as_watch`]), as a reading opened from the log gives
     /// none (Norm on #2548).
     pub fn rate(&self) -> Option<u32> {
-        (!self.rate_guessed || self.heard_as_watch()).then_some(self.bph)
+        crate::measure::rate_heard(self.rate_guessed, self.heard_as_watch()).then_some(self.bph)
     }
 
     /// Whether a watch is heard: its verdict says so and is not still
