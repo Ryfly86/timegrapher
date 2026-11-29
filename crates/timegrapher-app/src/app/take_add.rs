@@ -308,7 +308,8 @@ mod tests {
         // Nor can the Watches folder move under it (Trevor on #2020).
         let root = app.library_root().unwrap();
         app.move_library(root.clone(), base.join("Elsewhere"));
-        let m = app.message.clone().unwrap().0;
+        // Said under Move Watches…, not in the status bar (#2640).
+        let m = app.move_refusal().unwrap();
         assert!(
             m.starts_with("The Watches folder can't move while a take is still being copied in"),
             "{m}"

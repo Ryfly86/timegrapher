@@ -180,7 +180,8 @@ fn count(n: usize, one: &str, many: &str) -> String {
 /// `Ok(None)` when none is at `root` yet. `moving` names where it is being
 /// moved to, while it is. `chosen` is true when the user picked the
 /// location (not the default). `writing` is the take the Bench is
-/// recording into.
+/// recording into. `refused` is why Move Watches… was just refused, shown
+/// under its button while the cause lasts (#2640).
 pub fn library_section(
     ui: &mut egui::Ui,
     root: Option<&Path>,
@@ -188,6 +189,7 @@ pub fn library_section(
     moving: Option<&Path>,
     chosen: bool,
     writing: Option<&Path>,
+    refused: Option<&str>,
 ) -> Option<LibraryAction> {
     let pal = theme::pal(ui);
     let mut act = None;
@@ -264,6 +266,11 @@ pub fn library_section(
         }
         if let Some(a) = library_buttons(g, lib, chosen) {
             act = Some(a);
+        }
+        if let Some(why) = refused {
+            g.whole(|ui| {
+                theme::alert_label(ui, theme::Alert::Warning, why, false);
+            });
         }
     });
     act
