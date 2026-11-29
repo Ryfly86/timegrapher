@@ -1756,4 +1756,43 @@ mod tests {
             assert!(near * 100 >= q.len() * 99, "{r}: {near} of {}", q.len());
         }
     }
+
+    /// Each chunk shows whether the rate is only guessed so far, as the
+    /// finished log says it (#2583): on Auto, hiss is still a guess at its
+    /// last chunk, and a watch is heard by then. The take's parts keep it
+    /// from there ([`crate::checkpoint`]).
+    #[test]
+    fn each_chunk_shows_whether_the_rate_is_guessed() {
+        let watch = generate(
+            &SynthConfig {
+                duration_s: 15.0,
+                ..Default::default()
+            },
+            |_| 280.0,
+            |_| 0.0,
+        );
+        for (what, x, guessed) in [
+            ("hiss", crate::live::guessed_rate_tests::hiss(15.0), true),
+            ("a watch", watch.samples, false),
+        ] {
+            let fed = |push: &mut dyn FnMut(&[f32]) -> bool| {
+                x.chunks(1 << 16).all(push);
+                Ok(())
+            };
+            let mut last = None;
+            let cfg = StreamConfig::default();
+            let log = analyze_fed_seen(
+                48_000,
+                &cfg,
+                1,
+                fed,
+                |_| {},
+                |s| last = Some(s.rate_guessed),
+                false,
+            )
+            .unwrap();
+            assert_eq!(log.rate_guessed, guessed, "{what}");
+            assert_eq!(last, Some(guessed), "{what}: the last chunk");
+        }
+    }
 }
