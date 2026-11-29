@@ -70,10 +70,11 @@ it plainly: the stand is empty or the watch has stopped. Tell them: *"I
 couldn't hear the watch; is it running, and pressed against the
 microphone?"*
 
-For `too_short`, the watch was heard, but a pause, a cut or the
-recording's start broke its beats into runs under 10 s. Ask them to
+For `too_short`, regular beats were heard, but a pause, a cut, or the
+recording's start or end broke them into runs under 10 s. Stand noise can
+be regular too, so this alone does not say a watch was heard. Ask them to
 record again with the watch held against the microphone for 10 s or more
-without lifting it. Tell them: *"I heard the watch, but not for 10
+without lifting it. Tell them: *"I heard a regular beat, but not for 10
 seconds in one go; let's record it again for longer."*
 
 ## How good is the measurement?
@@ -85,7 +86,7 @@ judgement, and say what limits it.
 | Fact | Where | Rule of thumb, and its evidence | What to do |
 | --- | --- | --- | --- |
 | The ± of each reading | `confidence.rate.se`, `.amplitude.se`, `.beat_error.se` (one standard error, in the reading's unit, from the spread between 10 s windows for the rate and 2 s windows for the others; null until the recording holds 30 of them, so a recording of a minute or two has no rate ±) | Tight: within 0.5 s/d, 2° or 0.05 ms. Usable: within 2 s/d, 5° or 0.1 ms. Wider: don't judge on it. The tight band sits a little above what the project's regression check counts as a real change (0.3 s/d, 1.5°, 0.03 ms; docs/developer/regress.md). | Quote the ± with the figure ("about 250°, give or take 2°"). A wide ± on amplitude next to a tight one on rate is common on a weak signal: the rate can still be used. A null rate ± on a short recording is not a fault: say the rate has no ± yet, and offer a recording of 5 minutes or more when the rate decides the answer. |
-| The signal | `doctor`'s and the app's `signal_x`: how many times louder the typical beat is than the background between beats | 10× and up: every reading. 5 to 10×: the rate; amplitude and beat error may be off on some watches. 3 to 5×: the rate only. Under 3×: no watch (pure noise reads about 2×). The project's rule of thumb, from its own added-noise tests of 2026-10-09 (not yet published). | Below 10×: press the watch more firmly against the pickup, check the cable, raise the level a little (ask first). The signal measures loudness, not the shape of the tick: a holder that smears the sound can read 10× and still mislead (`profile` shows it). |
+| The signal | `doctor`'s and the app's `signal_x`: how many times louder the typical beat is than the background between beats | 10× and up: every reading. 5 to 10×: the rate; amplitude and beat error may be off on some watches. 3 to 5×: the rate only. Under 3×: no watch. An empty stand can read up to about 3.5×, so trust `watch_heard`, not the figure, for whether a watch is there. The project's rule of thumb, from its own added-noise tests of 2026-10-09 (not yet published). | Below 10×: press the watch more firmly against the pickup, check the cable, raise the level a little (ask first). The signal measures loudness, not the shape of the tick: a holder that smears the sound can read 10× and still mislead (`profile` shows it). |
 | Clipping | `clipping.beat_fraction` (`analyze`), the `clipped` caveat's `fraction` | Over 1% of beats with a clipped sample: amplitude and beat error may be off; the rate is not (`session` lists it as a `clipping` finding; docs/reference/sessions.md). | Hold neither amplitude nor beat error to a tolerance. Lower the input level (`doctor`, ask first) and record again. |
 | Beats found | `beats_found` against duration × bph ÷ 3600; the `beats_missing` caveat | Under 95% of the beats expected: every reading is less sure. | First the beat rate (run `analyze` again without `--bph`), then the level and the clamp. A forced wrong beat rate finds a fraction of the beats and gives a meaningless amplitude. |
 | Span | `short_span` caveat (`span_s`); a `session` reading's measured time | Under 10 s of beats: quote no reading. In a session, the program lists under 40 s measured in a position as `measurement_short`, after Witschi's testing methods D40e ("≥40 s measurement time", about p. 34). For comparison, Witschi's training course (p. 53) sets about 15 s to stabilise and at least 20 s to measure per position; Sellita's SW200-1 sheet 20 s and 40 s; Seiko's NH35 and 6R35 guides at least 20 s each. | Record that position again: `record` takes 2 minutes. |
@@ -117,7 +118,7 @@ and say the ones that apply in plain words.
 
 | Code | Means | Do | Tell them |
 | --- | --- | --- | --- |
-| `no_watch` | No regular beat found; the readings are withheld. `reason` says how: `scatter`, `no_beat_sound`, or `too_short`, the beats came in regular runs, but none that began after a pause, a cut or the recording's start lasted the 10 s a reading needs. | As [above](#was-a-regular-beat-found). | "I couldn't hear the watch." For `too_short`: "I heard the watch, but not for 10 seconds in one go." |
+| `no_watch` | No regular beat found; the readings are withheld. `reason` says how: `scatter`, `no_beat_sound`, or `too_short`, the beats came in regular runs, but none that began after a pause, a cut or the recording's start lasted the 10 s a reading needs. | As [above](#was-a-regular-beat-found). | "I couldn't hear the watch." For `too_short`: "I heard a regular beat, but not for 10 seconds in one go." |
 | `set_rate_disagrees` | The beat rate given (`--bph` or the calibre's) is not the one the recording runs at; `heard` is the one it does. | Quote no reading. Check the calibre; run `analyze` again without `--bph`. | "The watch isn't beating at the rate I was told; let me check which movement it is." |
 | `short_span` | Under 10 s of beats (`span_s`). | Quote no reading. Record longer. | "That was too short to judge; let's record it longer." |
 | `clipped` | A share of beats clipped (`fraction`). | Over 1%: hold neither amplitude nor beat error to a tolerance; lower the level and record again. | "The microphone was too loud, so the amplitude may be off; the rate is fine." |

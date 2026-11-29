@@ -16,8 +16,8 @@ The [watchmaker skill](../../skills/watchmaker/SKILL.md) builds on it.
   renamed, removed or changed in type fails the tests (a null matches any type).
 - Exit codes: `0` success, `1` error (message on stderr), `2` a usage
   error: an unknown flag, a missing argument, or a value its flag can't
-  parse, before anything is read (a few range checks, such as `doctor
-  --seconds 0`, exit `1`), `3` from
+  parse, before anything is read (a few range checks still exit
+  `1`), `3` from
   `regress` when the engine moved away from tg ([regress](../developer/regress.md)).
   `record` exits 0 for every take it adds to its test. If the session file
   changed while the take recorded (another `record` into the same folder, or an
@@ -368,7 +368,8 @@ for each fact worth seeing there ("No regular beat found (timing scatter
 X ms, Y% of a beat)", "N% of beats clipped"); the exit code is 0. If the session file changed while the take
 recorded and now gives another beat rate or lift, the take is not added: it is
 kept on its own, and `record` exits 1 with an error naming the take's folder
-(#2407). Whether
+(#2407); a Power Reserve Test's `power-reserve.json` is then written in that
+folder, beside its own `session.toml`, not in FOLDER (#2596). Whether
 to record a position again is the agent's call from those facts.
 `timegrapher session FOLDER` then reads every take in the session.
 
@@ -405,9 +406,12 @@ same holds for a FOLDER that is one of a library watch's takes.
 `--power-reserve` makes the run a Power Reserve Test, in place of
 `--seconds`: it records in the one position until the watch stops (the
 last beat heard before 10 minutes with none, as the app's Power Reserve
-pane finds it) or 80 hours pass, then reads the take's sound as `session`
-reads it, on the take's clock log, and writes the run to the session
-folder's `power-reserve.json` (see [app.md](app.md), Power Reserve: the
+pane finds it) or 80 hours pass, then reads the take's sound on the take's
+clock log at the rate the test held (the rate given, else the one the watch
+was heard at last, core `power_reserve::TestRate`), checks a stop against
+the take read as `session` reads it (core `power_reserve::of_test`,
+`confirmed`), and writes the run to the session folder's `power-reserve.json` (in the
+take's own folder instead when the session file doesn't list the take; see [app.md](app.md), Power Reserve: the
 start, position, `ending` (`stopped`, `by_hand` for a recording that ended
 while the watch still ran, `limit`, `stop_not_confirmed` for a stop the
 live check found that the saved reading doesn't show (its last beat less
@@ -489,7 +493,7 @@ the id or name from `devices`), or reads `--file`, and reports in `check`:
 | `clipped_samples` | samples at full scale, plus flat tops below it (clipping before the converter) |
 | `bph`, `beats_expected`, `beats_found` | the beat rate used and the peaks the check found; where `watch_heard` is false they are noise, not a watch's beats |
 | `tick_level_dbfs`, `noise_level_dbfs`, `tick_to_noise_db` | ticks against the background between them (high-passed at 1.5 kHz); where `watch_heard` is false the tick level is the noise's peaks |
-| `signal_x` | median beat peak over the median envelope, the desktop app's "signal N×"; pure noise reads about 2× (see [validation.md](../research/validation.md#signal-above-noise-signal_x-what-the-added-noise-tests-showed)) |
+| `signal_x` | median beat peak over the median envelope, the desktop app's "signal N×"; white noise reads about 1.6×, a real empty stand up to about 3.5×, so an empty stand is told by `watch_heard`, not this figure (see [validation.md](../research/validation.md#signal-above-noise-signal_x-what-the-added-noise-tests-showed)) |
 | `gap_rise_db` | background late in the gap over early in it, dB |
 | `watch_heard` | whether a watch is heard, as `analyze` decides it; false where no regular beat is found, as on an empty stand |
 | `rate_s_per_day`, `rate_corrected_s_per_day` | `analyze`'s rate on the sound card's clock, and corrected for it where the recording's USB lines apply (else null); both null where `analyze` gives no rate |

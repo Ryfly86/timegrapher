@@ -53,6 +53,12 @@ const COPYING_INSIDE: &str = "The Watches folder can't move while a take is stil
      copied in or having its sound removed. Wait for that to finish, then choose Move Watches… \
      again.";
 
+/// Move Watches… while a take's sound is open to be read for the Watches
+/// list: on Windows its folder can't be renamed, so a move on the same
+/// disk would turn into a full copy (#2576).
+pub(super) const READING_INSIDE: &str = "The Watches folder can't move while takes in it are \
+     being read for the Watches list. Wait for that to finish, then choose Move Watches… again.";
+
 /// Move Library… while saved takes are being kept as FLAC.
 pub(super) const WAV_KEEP_WAIT: &str =
     "The library moves once its saved takes are kept as FLAC: try again when the status bar \
@@ -73,6 +79,10 @@ impl TimegrapherApp {
     /// Read the library afresh: none yet where its folder holds no
     /// `library.toml`.
     pub(super) fn read_library(&mut self) {
+        let was = match &self.library {
+            Ok(Some(l)) => Some(l.root.clone()),
+            _ => None,
+        };
         // Let go of this copy's own lock first, or the new one finds it
         // held and reads as another copy's.
         self.library = Ok(None);
@@ -84,6 +94,15 @@ impl TimegrapherApp {
             }
             _ => Ok(None),
         };
+        // Another Watches folder: the old one's clocks waiting to be read
+        // are dropped, so its readings don't wait behind them (#2593).
+        let now = match &self.library {
+            Ok(Some(l)) => Some(&l.root),
+            _ => None,
+        };
+        if was.is_some() && was.as_ref() != now {
+            self.watches_view.take_readings.drop_clocks();
+        }
     }
 
     /// At start-up: keep as FLAC every saved hour in the library still kept
@@ -354,7 +373,8 @@ impl TimegrapherApp {
     /// Why the library at `root` can't be moved now, if it can't: a take
     /// still growing inside it, or a save being written, would be copied
     /// half written, and the save would note the old place after the
-    /// move (Vernon on #1667).
+    /// move (Vernon on #1667); nor while a take in it is being read for
+    /// the Watches list (#2576).
     fn move_refused(&self, root: &Path) -> Option<&'static str> {
         let recording =
             self.running() && self.session.saved_to().is_some_and(|p| p.starts_with(root));
@@ -363,7 +383,13 @@ impl TimegrapherApp {
         if self.bench.keeping.take_add.is_some() || self.bench.keeping.take_keep.is_some() {
             return Some(COPYING_INSIDE);
         }
-        (recording || saving).then_some(RECORDING_INSIDE)
+        if recording || saving {
+            return Some(RECORDING_INSIDE);
+        }
+        self.watches_view
+            .take_readings
+            .being_read(root)
+            .then_some(READING_INSIDE)
     }
 
     /// The move's outcome, once it is done.
@@ -449,6 +475,44 @@ mod tests {
         let rate = corrected(&app).expect("corrected on a later frame");
         assert!((rate - 3.5).abs() > 4.0, "{rate}");
         assert!(unread(&app).is_empty());
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Another Watches folder drops the old one's clocks waiting to be
+    /// read, so the new one's readings don't wait behind them; the same
+    /// folder read again keeps them (#2593).
+    #[test]
+    fn another_watches_folder_drops_the_old_ones_clocks() {
+        let base = std::env::temp_dir().join(format!("tg-app-clock-drop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (one, two) = (base.join("one"), base.join("two"));
+        drop(library::Library::create(&one).unwrap());
+        drop(library::Library::create(&two).unwrap());
+        let dir = one.join(library::UNSORTED).join(library::TAKES).join("t");
+        crate::take_readings::clock_take(&dir, 8000);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(one.clone()));
+        let ctx = egui::Context::default();
+        let held = app.watches_view.take_readings.now();
+        let now = held.lock().unwrap();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            app.read_clocks_but(None, ctx)
+        });
+        assert_eq!(app.watches_view.take_readings.clocks_waiting(), 1);
+        app.read_library();
+        assert_eq!(
+            app.watches_view.take_readings.clocks_waiting(),
+            1,
+            "same folder"
+        );
+        app.use_library(Some(two));
+        assert_eq!(
+            app.watches_view.take_readings.clocks_waiting(),
+            0,
+            "dropped"
+        );
+        drop(now);
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
     }

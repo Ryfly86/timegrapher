@@ -2006,6 +2006,38 @@ fn a_card_waits_for_more_beats_only_on_a_short_stretch() {
     );
 }
 
+/// A finished take whose every amplitude side read out of range at the
+/// lift in use says so on the Amplitude card, in core's words, and never
+/// that it waits for more beats (Walter 78, #2578).
+#[test]
+fn an_amplitude_out_of_range_is_said_not_waited_for() {
+    use super::readouts::{amplitude_out_words as words, amplitude_said as said, card_wait};
+    use timegrapher_core::measure::{OutOfRange, Wait};
+    let mut r = synthetic(30.0, 5.0).reading().expect("a reading");
+    let (sides, windows, two_sided, windows_in_span) = (6, 3, 0, 5);
+    let out = Caveat::AmplitudeOutOfRange(OutOfRange {
+        sides,
+        windows,
+        two_sided,
+        windows_in_span,
+    });
+    let short = Caveat::ShortSpan { span_s: 6.0 };
+    r.caveats = vec![short, out];
+    assert!(said(&r.caveats) && !said(&[short]));
+    assert_eq!(card_wait(None, Some(&r), false, said(&r.caveats)), None);
+    // In the figure's place, core's title with the caveat's sentence.
+    let long = out.long(Some(52.0)).unwrap();
+    assert_eq!(
+        words(&r.caveats, true, 52.0),
+        Some((Wait::OutOfRange.title(), long))
+    );
+    assert_eq!(Wait::OutOfRange.title(), "Out of Range");
+    assert_eq!(words(&r.caveats, false, 52.0), None, "a figure");
+    assert_eq!(words(&[short], true, 52.0), None);
+    // Its scope is the Amplitude card's: the Rate card never chips it.
+    assert!(super::readouts::reading_limits("Rate", &r.caveats, 52.0, 100, true).is_empty());
+}
+
 /// After New Session while stopped nothing is listened to: every reading
 /// card says "Not Listening", with why in its hover, never that it waits
 /// for beats. Once Listen runs on silence, they say "Waiting for Beats"

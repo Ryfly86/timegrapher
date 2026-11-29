@@ -105,3 +105,57 @@ fn numeric_inputs_report_settings_reject_before_bundle_analysis_work() {
         assert!(String::from_utf8_lossy(&out.stderr).contains("invalid value"));
     }
 }
+
+/// Range refusals for `doctor --seconds` and `excerpt --from`/`--to` are
+/// usage errors, exit 2, before any input is read or output made (#2574).
+#[test]
+fn numeric_inputs_doctor_and_excerpt_ranges_exit_2() {
+    let f = Fixture::new("ranges");
+    let missing = f.0.join("must-not-read.wav");
+    let out_flac = f.0.join("must-not-write.flac");
+    for value in ["0", "-1", "NaN", "inf", "1e300", "1e-300"] {
+        let out = f
+            .command()
+            .arg("doctor")
+            .arg(format!("--file={}", missing.display()))
+            .arg(format!("--seconds={value}"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "--seconds={value}: {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("--seconds"), "{err}");
+        assert!(!err.contains("must-not-read"), "{err}");
+    }
+    for span in [
+        &["--from=-1"][..],
+        &["--from=NaN"],
+        &["--from=10", "--to=10"],
+        &["--from=10", "--to=5"],
+        &["--to=inf"],
+    ] {
+        let out = f
+            .command()
+            .arg("excerpt")
+            .arg(&missing)
+            .arg("--out")
+            .arg(&out_flac)
+            .args(span)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{span:?}: {out:?}");
+        assert!(!out_flac.exists(), "{span:?} wrote the excerpt");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!err.contains("No such file"), "{span:?}: {err}");
+    }
+    // A span that holds reaches the ordinary missing-file error, exit 1.
+    let out = f
+        .command()
+        .arg("excerpt")
+        .arg(&missing)
+        .arg("--out")
+        .arg(&out_flac)
+        .args(["--from=1", "--to=5"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+}

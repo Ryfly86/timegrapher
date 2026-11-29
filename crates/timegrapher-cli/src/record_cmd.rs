@@ -382,28 +382,34 @@ fn record_in(
         None => dir,
     };
     write_take_manifest(&dir, pos, &set, Some("clock.csv"))?;
-    // The run's results go beside the session file that lists the take:
-    // the take's own when it is the whole test.
-    let results_dir = if reserve_take.is_some() {
-        &dir
-    } else {
-        o.dir()
-    };
     let reserve = if o.power_reserve {
-        let ending = ending.unwrap_or(power_reserve::Ending::ByHand);
-        let r = reserve_results(&dir, &started, pos, (set.bph, set.escapement), ending)?;
-        power_reserve::write(results_dir, &r)
-            .map_err(|e| format!("{}: {e}", results_dir.join(power_reserve::FILE).display()))?;
-        Some(r)
+        let (ending, test_bph) = ending.unwrap_or((power_reserve::Ending::ByHand, set.bph));
+        let rates = (set.bph, test_bph, set.escapement);
+        Some(reserve_results(&dir, &started, pos, rates, ending)?)
     } else {
         None
     };
 
-    let check = check(&dir, &set)?;
-    let session_file = if reserve_take.is_some() {
-        dir.join(MANIFEST)
+    let (check, session_file) = if reserve_take.is_some() {
+        // The take is the whole test: it keeps its run itself.
+        write_reserve(&dir, reserve.as_ref())?;
+        (check(&dir, &set)?, dir.join(MANIFEST))
     } else {
-        add_to_session(o, pos, &set, &dir, &started, &check)?
+        let listed = check(&dir, &set).and_then(|c| {
+            let file = add_to_session(o, pos, &set, &dir, &started, &c)?;
+            Ok((c, file))
+        });
+        // The run goes beside the session file once that file lists the
+        // take; a take it doesn't list keeps its run itself, beside its
+        // own session file (#2596).
+        let to = if listed.is_ok() { o.dir() } else { &dir };
+        if let Err(e) = write_reserve(to, reserve.as_ref()) {
+            return Err(match listed {
+                Err(why) => format!("{why}\n{e}"),
+                Ok(_) => e,
+            });
+        }
+        listed?
     };
 
     let rep = Report {
@@ -576,9 +582,15 @@ fn resolved(
 /// Record into a new take folder under the session folder.
 /// A take recorded: its recorder, where the sound came from, its sample
 /// rate, and for a Power Reserve Test how it ended.
-/// The take, its source, its sample rate, how a Power Reserve Test ended,
-/// and whether `--stop-file` ended it early.
-type Captured = (Recorder, String, u32, Option<power_reserve::Ending>, bool);
+/// The take, its source, its sample rate, how a Power Reserve Test ended
+/// and the rate it read its beats at ([`StopWatch::ended`]), and whether
+/// `--stop-file` ended it early.
+type Captured = (Recorder, String, u32, Option<TestEnd>, bool);
+
+/// How a Power Reserve Test ended, and the rate it read its beats at:
+/// the rate given, else the one the watch was heard at last
+/// ([`power_reserve::TestRate`]).
+type TestEnd = (power_reserve::Ending, Option<u32>);
 
 fn capture(o: &Options, pos: Position, set: &Settings) -> Result<Captured, String> {
     let info = |device: String, sample_rate: u32, bits: u16| SessionInfo {
@@ -728,27 +740,32 @@ impl StopWatch {
         heard.ending(self.live.duration_s(), 0.0)
     }
 
-    /// How the test ended when the recording did: by hand unless the
-    /// watch had stopped or the limit was reached.
-    fn ended(&mut self) -> power_reserve::Ending {
-        self.ending().unwrap_or(power_reserve::Ending::ByHand)
+    /// How the test ended when the recording did (by hand unless the
+    /// watch had stopped or the limit was reached), and the rate it read
+    /// its beats at: what its results are read at (#2543).
+    fn ended(&mut self) -> TestEnd {
+        let ending = self.ending().unwrap_or(power_reserve::Ending::ByHand);
+        (ending, self.bph)
     }
 }
 
 /// A Power Reserve Test's results from its take `dir`, read from the
 /// sound as `session` reads it, on the take's clock log: the stop, the run
-/// time and each hour. It ended as `ending` says, as decided while it
-/// listened, unless the saved reading contradicts a stop
-/// ([`power_reserve::confirmed`], #2502). Its hours are read for
-/// `escapement`, the take's ([`Settings::escapement`], #2345).
+/// time and each hour. `bph` is the rate given (`None` on Auto) and
+/// `test_bph` the rate the test read its beats at
+/// ([`power_reserve::TestRate`]): the run and its hours are read at it,
+/// as the live check and the app read them (#2543). It ended as `ending`
+/// says, as decided while it listened, unless the take read at its own
+/// rate contradicts a stop ([`power_reserve::of_test`], #2502). Its hours
+/// are read for `escapement`, the take's ([`Settings::escapement`],
+/// #2345).
 fn reserve_results(
     dir: &Path,
     started: &str,
     pos: Position,
-    (bph, escapement): (Option<u32>, Escapement),
+    (bph, test_bph, escapement): (Option<u32>, Option<u32>, Escapement),
     ending: power_reserve::Ending,
 ) -> Result<power_reserve::Results, String> {
-    use power_reserve::Results;
     // Opened as every command opens a take (core's `TakeContext::open` on
     // its own session file): its beats, clock log and breaks. A take with
     // no session file is read as its sound alone.
@@ -757,44 +774,50 @@ fn reserve_results(
         true => crate::session_cmd::load_manifest_file(&manifest)?.0,
         false => Manifest::default(),
     };
-    let given = take::Given {
-        bph,
-        lift_deg: None,
+    let open = |bph: Option<u32>| {
+        let given = take::Given {
+            bph,
+            lift_deg: None,
+        };
+        let mut stream = take::stream_settings(&m, None, given);
+        stream.analysis.amplitude.escapement = escapement;
+        let settings = take::EntrySettings {
+            stream,
+            card_clock: false,
+            settle_s: None,
+        };
+        timegrapher_core::take_context::TakeContext::open(
+            dir,
+            &m,
+            settings,
+            timegrapher_core::take_context::Masks::Cut,
+            take::usb,
+            |first| take::correction_for(&m, first, None, None),
+            |_, _| {},
+        )
+        .map_err(|e| format!("{}: {e}", dir.display()))
     };
-    let mut stream = take::stream_settings(&m, None, given);
-    stream.analysis.amplitude.escapement = escapement;
-    let settings = take::EntrySettings {
-        stream,
-        card_clock: false,
-        settle_s: None,
+    let (ctx, own) = open(bph)?;
+    // Read again at the test's rate only where the take picks another.
+    let again = match test_bph {
+        Some(r) if r != own.bph => Some(open(Some(r))?),
+        _ => None,
     };
-    let (ctx, log) = timegrapher_core::take_context::TakeContext::open(
-        dir,
-        &m,
-        settings,
-        timegrapher_core::take_context::Masks::Cut,
-        take::usb,
-        |first| take::correction_for(&m, first, None, None),
-        |_, _| {},
+    let (ctx, at_rate) = match &again {
+        Some((c, l)) => (c, l),
+        None => (&ctx, &own),
+    };
+    power_reserve::of_test(
+        at_rate,
+        &own,
+        ctx.clock.as_ref(),
+        &ctx.breaks,
+        ending,
+        started,
+        pos.common(),
+        true,
     )
-    .map_err(|e| format!("{}: {e}", dir.display()))?;
-    let (clock, breaks) = (ctx.clock, ctx.breaks);
-    let beat_s = power_reserve::beat_s(Some(log.bph));
-    let heard = power_reserve::heard(&log.beats, beat_s);
-    let ending = power_reserve::confirmed(ending, &heard, log.duration_s);
-    let mut r = Results::of(&heard, ending, started, pos.common(), true, |s| {
-        clock.as_ref().map_or(s, |c| c.map(s))
-    })
-    .ok_or("no beat was heard in the take")?;
-    r.hours = power_reserve::hours(
-        &log,
-        clock.as_ref(),
-        &breaks,
-        &[],
-        r.first_beat_s,
-        r.last_beat_s,
-    );
-    Ok(r)
+    .ok_or_else(|| "no beat was heard in the take".to_string())
 }
 
 /// Seconds of beats on the live strip: the app's default.
@@ -1194,6 +1217,16 @@ fn header(set: &Settings) -> String {
         set.lift_known
     );
     t
+}
+
+/// Write a Power Reserve Test's run `r`, if there is one, to
+/// `power-reserve.json` in `dir`.
+fn write_reserve(dir: &Path, r: Option<&power_reserve::Results>) -> Result<(), String> {
+    let Some(r) = r else {
+        return Ok(());
+    };
+    power_reserve::write(dir, r)
+        .map_err(|e| format!("{}: {e}", dir.join(power_reserve::FILE).display()))
 }
 
 /// Rename the finished recording `dir` to its Power Reserve take folder
@@ -1966,7 +1999,7 @@ mod tests {
             &dir,
             "2026-10-27T18:00:00Z",
             Position::parse("DU").unwrap(),
-            (Some(28800), Escapement::SwissLever),
+            (Some(28800), Some(28800), Escapement::SwissLever),
             power_reserve::Ending::ByHand,
         )
         .unwrap();
@@ -1989,7 +2022,7 @@ mod tests {
             &dir,
             "2026-10-27T18:00:00Z",
             Position::parse("DU").unwrap(),
-            (Some(28800), Escapement::SwissLever),
+            (Some(28800), Some(28800), Escapement::SwissLever),
             power_reserve::Ending::ByHand,
         )
         .unwrap();
@@ -2566,7 +2599,7 @@ mod tests {
             dir,
             "2026-11-28T09:00:00Z",
             du,
-            (None, Escapement::SwissLever),
+            (None, None, Escapement::SwissLever),
             ending,
         )
         .unwrap()
