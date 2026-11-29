@@ -1506,6 +1506,32 @@ fn a_listed_pause_the_clock_log_did_not_see_is_said() {
     assert!(!m.caveats.contains(&unseen), "{:?}", m.caveats);
 }
 
+/// A listed gap shorter than a step the clock log can show (sound a
+/// glitch lost, #2605) counts where the log spans it, and is not said to
+/// be unseen; one the log could show and doesn't still is (#646).
+#[test]
+fn a_listed_gap_too_short_for_the_clock_log_to_show_counts() {
+    let lines: Vec<(f64, f64)> = (0..=24)
+        .map(|i| (i as f64 * 10.0, i as f64 * 10.0))
+        .collect();
+    let clock = timegrapher_core::clock::ClockFit::new(&lines).unwrap();
+    let at = |gap_s: f64| timegrapher_core::breaks::Break {
+        audio_s: 100.0,
+        gap_s,
+    };
+    let short = at(0.011);
+    assert!(clock.keeps_gap(&short));
+    assert_eq!(clock.unseen(&[short]), 0);
+    let kept = timegrapher_core::breaks::as_kept(&[short], Some(&clock));
+    assert_eq!(kept[0].gap_s, 0.011);
+    let shown = at(timegrapher_core::breaks::MIN_GAP_S);
+    assert!(!clock.keeps_gap(&shown));
+    assert_eq!(clock.unseen(&[shown]), 1);
+    // A negative gap (a clock stepped back) is judged by the log as
+    // before: not kept where it spans it.
+    assert!(!clock.keeps_gap(&at(-0.011)));
+}
+
 /// A hole in a run read in stretches is left out as a mask is: its beats
 /// and every window reaching into it, merged with the masks by hand, and
 /// each stretch left out cut at both ends (#1156).

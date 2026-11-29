@@ -268,6 +268,89 @@ fn a_glitch_is_a_break_not_a_stop() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// A busy computer starves the input's reader, and the input glitches,
+/// losing a read of sound (#2605): the take lists the break with the
+/// sound lost, measured from the blocks' arrival either side, and the
+/// sound after it goes on in the same file. Here 11 ms are lost three
+/// times, a second apart, as under a build running beside the take.
+#[test]
+fn a_starved_input_lists_the_sound_it_lost_in_the_same_file() {
+    let (mut app, base, tx, heard) = listened("starved");
+    let files = |a: &TimegrapherApp| a.session.recorder.as_ref().unwrap().segment_paths();
+    let before = files(&app);
+    let mut late = 0;
+    for k in 0..3u64 {
+        late += 11;
+        tx.send(Event::Glitch).unwrap();
+        let woke = 2000 + 20 * 50 + 1000 * k + late;
+        for j in 0..50 {
+            tx.send(block(woke + 20 * j)).unwrap();
+        }
+    }
+    while app.poll_for(Duration::from_secs(60)) > 0 {}
+    assert!(app.running());
+    let breaks = app.session.recorder.as_ref().unwrap().breaks().to_vec();
+    assert_eq!(breaks.len(), 3, "{breaks:?}");
+    for b in &breaks {
+        assert!((b.gap_s - 0.011).abs() < 1e-6, "{breaks:?}");
+    }
+    assert_eq!(files(&app), before, "no file of its own for each break");
+    assert!(
+        (app.heard_s() - heard - 3.0).abs() < 1e-6,
+        "{}",
+        app.heard_s()
+    );
+    drop(tx);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// Only a block of sound counts as heard for the stall check: an input
+/// that sends nothing but glitches and dropped-sound notes past the 3 s
+/// of quiet is still silent, so listening stops and says why (#2506).
+#[test]
+fn glitches_alone_are_still_quiet() {
+    let (mut app, base, tx, _) = listened("glitch-quiet");
+    // The last block heard long enough ago that silence stops listening.
+    app.bench.recording.audio_at = Some(Instant::now() - Duration::from_secs(10));
+    tx.send(Event::Glitch).unwrap();
+    tx.send(Event::Lost(1_440)).unwrap();
+    tx.send(Event::Glitch).unwrap();
+    assert_eq!(app.poll_for(Duration::from_secs(60)), 0);
+    let running = app.running();
+    let fault = app.bench.recording.input_fault.clone();
+    let message = app.message.clone();
+    drop(app);
+    drop(tx);
+    let _ = std::fs::remove_dir_all(base);
+    assert!(!running, "listening carried on with no sound arriving");
+    assert_eq!(
+        fault.as_deref(),
+        Some("No sound is arriving from this input.")
+    );
+    let (m, error) = message.expect("a message");
+    assert!(
+        error && m.contains("No sound is arriving from this input."),
+        "{m}"
+    );
+}
+
+/// `poll_for` counts the blocks of sound it took, never the glitches or
+/// dropped-sound notes between them: the frame budget rests on it (#2506).
+#[test]
+fn poll_for_counts_only_blocks() {
+    let (mut app, base, tx, _) = listened("count-blocks");
+    tx.send(Event::Glitch).unwrap();
+    tx.send(Event::Glitch).unwrap();
+    tx.send(Event::Lost(1_440)).unwrap();
+    // The next block 30 ms after the last one's end, as the drop left it.
+    send_after(&tx, 30, 25);
+    let taken = app.poll_for(Duration::from_secs(60));
+    drop(app);
+    drop(tx);
+    let _ = std::fs::remove_dir_all(base);
+    assert_eq!(taken, 25, "25 blocks and 3 other events were sent");
+}
+
 /// Sound held by core's gap rule after a jump counts as heard, so the
 /// input isn't taken for silent ("No sound is arriving") while the rule
 /// waits on it (#689).
