@@ -661,12 +661,14 @@ jobs:
           set -o pipefail
           ./target/release/timegrapher regress corpus --fetch --smoke --baseline regress/baseline.json --quiet | tee regress.txt
       # The engine check fetches any audio the cache did not hold. On a cache
-      # miss (a new corpus revision) the app and MCP checks fetch it the same
-      # way, by running the engine check with its report discarded, so this
-      # step fails there too if the engine check does.
+      # miss (a new corpus revision), and always on the workstation, where
+      # there is no Actions cache and its own copy was linked in above, the
+      # app and MCP checks fetch the same files and check each one's SHA-256,
+      # reading no take (--fetch-only): the engine check's full read took
+      # about 9 min there (agents#47).
       - name: Fetch the corpus audio
         if: matrix.check != 'engine' && steps.changes.outputs.full != 'false' && steps.audio.outputs.cache-hit != 'true'
-        run: ./target/release/timegrapher regress corpus --fetch --smoke --baseline regress/baseline.json --quiet > /dev/null
+        run: ./target/release/timegrapher regress corpus --fetch-only --smoke --baseline regress/baseline.json --quiet
       # On a pull request the app and MCP checks read a cut of the corpus:
       # each take's first three sound files and its last (about 8 h of
       # audio in all, not 31). Every push to main reads every file, and the CI

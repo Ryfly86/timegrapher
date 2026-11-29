@@ -653,6 +653,10 @@ enum Command {
         /// SHA-256.
         #[arg(long)]
         fetch: bool,
+        /// Only download and check the audio --fetch would, then stop
+        /// without reading a take (CI's other regress checks).
+        #[arg(long)]
+        fetch_only: bool,
         /// Also run the corpus's smoke takes (no tg reference) through the
         /// engine; they fail only if it panics.
         #[arg(long)]
@@ -942,12 +946,14 @@ fn main() -> ExitCode {
             json,
             quiet,
             fetch,
+            fetch_only,
             smoke,
             holdout,
             reveal,
         } => {
             let o = regress_cmd::Options {
                 fetch,
+                fetch_only,
                 smoke,
                 holdout,
                 reveal,

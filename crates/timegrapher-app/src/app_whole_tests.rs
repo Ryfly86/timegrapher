@@ -497,6 +497,70 @@ fn a_take_recorded_on_auto_opens_on_auto() {
     assert!(w.m.rate_s_per_day.is_some_and(|r| r > 1_000.0), "{:?}", w.m);
 }
 
+/// A take recorded on Auto whose session file names a calibre with a
+/// beat rate, the Audemars Piguet 2121 at 19,800, and no `bph` line, is
+/// read on Auto (#2357), and its Calibre card says so (Hugh 65 on #2432):
+/// the Beat Rate pop-up, not the calibre's rate, with the rate heard off
+/// every standard rate, and the chip's hover names it. Picking the
+/// calibre again reads the take at its rate.
+#[test]
+fn a_take_on_auto_over_its_calibre_says_auto_on_the_calibre_card() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let take = std::env::temp_dir().join(format!("tg-auto-calibre-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&take);
+    std::fs::create_dir_all(&take).unwrap();
+    let cfg = SynthConfig {
+        bph: 17_570,
+        duration_s: 40.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    timegrapher_core::audio::write_wav(&take.join("off.wav"), &audio).unwrap();
+    std::fs::write(
+        take.join("session.toml"),
+        "calibre = 'Audemars Piguet 2121'\n\n[[recording]]\nfile = 'off.wav'\nposition = 'DU'\n",
+    )
+    .unwrap();
+    let json = r#"{"watch": "", "position": "DU", "lift_deg": 52.0, "bph": null}"#;
+    std::fs::write(take.join(timegrapher_core::take::RECORD), json).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.open_recording(&take, false);
+    let t = std::time::Instant::now();
+    while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+        app.poll();
+    }
+    let _ = std::fs::remove_dir_all(&take);
+    assert!(app.bench.recording.batch.is_none(), "{:?}", app.message);
+    assert_eq!(app.bench.take.calibre, "Audemars Piguet 2121");
+    assert_eq!(app.bench.take.bph, None);
+    assert!(!app.bph_set_by_calibre());
+    let auto = app.auto_rate();
+    assert_eq!(app.bph_shown(auto), "Auto 17571 heard");
+    assert_eq!(app.watch_facts().2, "17571 heard", "the strip's bare rate");
+    assert_eq!(
+        app.calibre_chips(),
+        vec![(
+            "Audemars Piguet 2121 is 19800 bph".to_string(),
+            "The Audemars Piguet 2121 beats at 19800 bph. This take is read on Auto: 17571 bph \
+             heard. Pick the calibre again to read the take at 19800 bph."
+                .to_string()
+        )]
+    );
+    // Picked again, the calibre sets the rate.
+    app.pick_calibre("Audemars Piguet 2121".into());
+    let t = std::time::Instant::now();
+    while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+        app.poll();
+    }
+    assert!(app.bench.recording.batch.is_none(), "{:?}", app.message);
+    assert_eq!(app.bench.take.bph, Some(19800));
+    let r = app.card_reading().expect("the take read again");
+    assert_eq!(r.bph_set, Some(19800), "the reading shown is read at 19800");
+    assert!(!r.watch_heard, "a 17,570 watch read at 19,800");
+    assert!(app.bph_set_by_calibre());
+    assert!(app.calibre_chips().is_empty());
+}
+
 /// A take's Positions Test table, its six and its upright stops, read by
 /// `take_reads::read_table` (#2253): on Auto, in a lock off every
 /// standard rate, no row of either and no value over them is in s/d, and
