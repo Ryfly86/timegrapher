@@ -492,3 +492,50 @@ fn an_hour_held_alone_follows_a_save_elsewhere_only_once_checked_there() {
     assert!(gone(&mut r), "its hour gone with the first take");
     clean_up(r, &base);
 }
+
+/// The probe from #2560: an hour kept in its copy alone, the copy deleted
+/// and another take of that name put in its place, with a sound file of
+/// the same name and length. A save never reads the hour from that take:
+/// it is refused, saying so, and makes no copy, and the other take is
+/// left as it was. A take put back there with its own start (the copy
+/// itself, moved back) is still read from.
+#[test]
+fn a_save_never_reads_an_hour_from_a_take_put_in_place_of_its_copy() {
+    let (mut r, base) = fixture("released-replaced");
+    let unsorted = base.join("unsorted");
+    append_second(&mut r, 2);
+    r.pause().unwrap();
+    let take = stream(&mut r, &unsorted);
+    tidy_all(&mut r);
+    assert_eq!(sound_in(r.dir()), Vec::<String>::new());
+    let hour = take.join("audio-001.flac");
+    let mine = fs::read(&hour).unwrap();
+    let kept = base.join("kept");
+    fs::rename(&take, &kept).unwrap();
+    fs::create_dir(&take).unwrap();
+    let other: Vec<u8> = mine.iter().map(|b| b ^ 0x5a).collect();
+    fs::write(&hour, &other).unwrap();
+    let session = br#"{"started_utc": "2026-11-26T05:30:40Z"}"#;
+    fs::write(take.join("session.json"), session).unwrap();
+    let before = fs::read_dir(&unsorted).unwrap().count();
+    let refused = r.save_copy(&unsorted, "", None).unwrap_err().to_string();
+    assert_eq!(
+        refused,
+        format!(
+            "{} is no longer the hour this recording kept there, so the \
+             recording no longer holds that hour and can't be saved whole",
+            hour.display()
+        )
+    );
+    assert_eq!(fs::read_dir(&unsorted).unwrap().count(), before);
+    assert_eq!(fs::read(&hour).unwrap(), other);
+    // Its own copy put back: read from there again.
+    fs::remove_dir_all(&take).unwrap();
+    fs::rename(&kept, &take).unwrap();
+    let again = r.save_copy(&unsorted, "", None).unwrap();
+    assert_eq!(fs::read(again.join("audio-001.flac")).unwrap(), mine);
+    // Its own copy's hour no longer at the length checked: refused too.
+    fs::write(&hour, &mine[..mine.len() - 1]).unwrap();
+    assert!(r.save_copy(&unsorted, "", None).is_err());
+    clean_up(r, &base);
+}

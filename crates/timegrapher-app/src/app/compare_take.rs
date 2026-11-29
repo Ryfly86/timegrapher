@@ -18,12 +18,19 @@ pub(super) struct Reading {
 /// another file of, when that holds a session file. None for a file
 /// outside a take, such as a saved Positions Test's results on their own.
 pub(super) fn take_dir_of(path: &Path) -> Option<PathBuf> {
-    let dir = if path.is_dir() {
-        path.to_path_buf()
+    folder_of(path).filter(|dir| dir.join(take::MANIFEST).is_file())
+}
+
+/// The folder `path` names: itself when it is one, else the folder it
+/// is in. The folder whose `session.json` speaks for a take opened from
+/// `path`, as its breaks are read ([`timegrapher_core::breaks::of_files`]),
+/// with or without a session file (#2558).
+pub(super) fn folder_of(path: &Path) -> Option<PathBuf> {
+    if path.is_dir() {
+        Some(path.to_path_buf())
     } else {
-        path.parent()?.to_path_buf()
-    };
-    dir.join(take::MANIFEST).is_file().then_some(dir)
+        path.parent().map(Path::to_path_buf)
+    }
 }
 
 /// The take in `dir` read as the results of a Positions Test begun when
