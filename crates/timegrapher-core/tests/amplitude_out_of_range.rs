@@ -254,3 +254,73 @@ fn a_few_two_sided_windows_under_the_floor_still_say_why() {
     let floor = floor.expect("an amplitude from some count");
     assert!(floor >= 2, "{floor} of {n}");
 }
+
+/// `analyze`, which the CLI and MCP print, says it at the floor as the
+/// saved take's reading does (Vernon 123 on #2625): the watch runs at
+/// 200° (289° at 52°, in range) for its first `low_s`, then at 300°
+/// (433°, out of range). Every read with no amplitude says why, with the
+/// same counts as the saved take's reading of the same sound; one under
+/// the floor with some two-sided windows is among them, and from the
+/// floor up nothing is said.
+#[test]
+fn analyze_says_it_at_the_floor_as_a_saved_take_does() {
+    let (mut under, mut given) = (false, false);
+    for low_s in [0.0, 2.0, 3.0, 4.0, 6.0, 10.0] {
+        let cfg = SynthConfig {
+            duration_s: 40.0,
+            bph: 21_600,
+            lift_deg: LIFT_DEG,
+            ..Default::default()
+        };
+        let audio = generate(&cfg, |t| if t < low_s { 200.0 } else { 300.0 }, |_| 0.0);
+        let stream = stream_cfg(52.0, Escapement::SwissLever);
+        let s = analyze(&audio, &stream.analysis).summary;
+        let said = out_of_range(&s.caveats);
+        let log = analyze_samples(&audio.samples, cfg.sample_rate, &stream);
+        let m = session::measure(&log, None, 0.0, log.duration_s);
+        match s.amplitude_deg {
+            None => {
+                let [Caveat::AmplitudeOutOfRange(c)] = said[..] else {
+                    panic!("{low_s} s at 200°: no amplitude, but {said:?}");
+                };
+                assert_eq!(said, out_of_range(&m.caveats), "{low_s} s");
+                assert!(c.windows_in_span > 0, "{c:?}");
+                under |= c.two_sided > 0;
+            }
+            Some(_) => {
+                assert!(said.is_empty(), "{low_s} s: {said:?}");
+                given = true;
+            }
+        }
+    }
+    assert!(
+        under && given,
+        "under the floor {under}, an amplitude {given}"
+    );
+}
+
+/// A reading still waiting for its verdict gives no readings and says
+/// nothing of a range, though its windows' sides read out of range: the
+/// saved take's reading and `analyze` alike (Vernon 123 on #2625).
+#[test]
+fn a_reading_awaiting_its_verdict_says_nothing_of_a_range() {
+    let cfg = SynthConfig {
+        duration_s: 8.0,
+        bph: 21_600,
+        lift_deg: LIFT_DEG,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| AMPLITUDE_DEG, |_| 0.0);
+    let stream = stream_cfg(52.0, Escapement::SwissLever);
+    let log = analyze_samples(&audio.samples, cfg.sample_rate, &stream);
+    assert!(
+        log.amplitude_windows.iter().any(|w| w.has_culled()),
+        "its sides read out of range"
+    );
+    let m = session::measure(&log, None, 0.0, log.duration_s);
+    assert_eq!(m.amplitude_deg, None);
+    assert!(out_of_range(&m.caveats).is_empty(), "{:?}", m.caveats);
+    let s = analyze(&audio, &stream.analysis).summary;
+    assert_eq!(s.amplitude_deg, None);
+    assert!(out_of_range(&s.caveats).is_empty(), "{:?}", s.caveats);
+}

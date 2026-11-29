@@ -756,13 +756,17 @@ fn assess_take(
             crate::measure::Caveat::UsbLinesNotUsed { ppm: c.ppm },
         );
     }
-    // Why its amplitude is withheld, where the sides read out of range:
-    // by its own figure, after the window-share floor (Norm 60 on #2625).
+    // Why its amplitude is withheld, where the sides read out of range,
+    // as a saved take's reading says it (#2625).
     let clear: Vec<&AmplitudeWindow> = fits.clear.iter().collect();
-    let given = fits.figures.amplitude_deg.is_some();
-    let out = crate::measure::out_of_range(&clear, given, fits.cells);
-    let out = out.filter(|_| heard.no_watch.is_none() && !heard.awaiting);
-    crate::measure::say_out_of_range(&mut assessment.caveats, out);
+    let read = heard.no_watch.is_none() && !heard.awaiting;
+    crate::session::say_out_of_range_floored(
+        &mut assessment.caveats,
+        &clear,
+        &fits.figures,
+        fits.cells,
+        read,
+    );
     assessment
 }
 
