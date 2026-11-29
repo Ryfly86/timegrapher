@@ -263,6 +263,14 @@ fn session_takes() -> Vec<EdgeTake> {
     ]
 }
 
+/// What `edge_no_unlock` carries: the unlocks found on noise read out of
+/// range, which is said, as it has no amplitude (#2578).
+const NO_UNLOCK: &[&str] = &[
+    "beat_error_from_drop",
+    "reading_windows",
+    "amplitude_out_of_range",
+];
+
 /// Takes that test the clock sources and the lift, a silent unlock, and the later short and pause takes.
 fn clock_and_lift_takes() -> Vec<EdgeTake> {
     vec![
@@ -330,7 +338,7 @@ fn clock_and_lift_takes() -> Vec<EdgeTake> {
             id: "edge_no_unlock",
             summary: "120 s of a watch whose unlock makes no sound: rate and the drop are \
                       heard, amplitude and the unlock's beat error are not",
-            caveats: &[&["beat_error_from_drop", "reading_windows"]],
+            caveats: &[NO_UNLOCK],
             truth: Some(Truth {
                 amplitude: None,
                 beat_error: None,
