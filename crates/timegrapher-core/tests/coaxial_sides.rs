@@ -281,3 +281,39 @@ fn a_jump_reads_on_a_co_axial_as_on_a_lever() {
     assert!(off(&co_axial, false) < 1e-4, "{} s", off(&co_axial, false));
     assert!(off(&lever, true) < 1e-4, "{} s", off(&lever, true));
 }
+
+/// Live times a co-axial on its sides' own templates from when it locks
+/// on, before it has heard enough to build its template again from the
+/// first chunk (#1327): its lock-on template carries them too.
+#[test]
+fn live_locks_on_to_a_co_axial_with_its_own_sides() {
+    let (synth, samples) = sides_differ();
+    let c = cfg(Escapement::CoAxial);
+    let log = analyze_samples(&samples, synth.sample_rate, &c);
+    let mut l = LiveAnalyzer::new(
+        synth.sample_rate,
+        LiveConfig {
+            analysis: c.analysis.clone(),
+            ..Default::default()
+        },
+    );
+    let to = 30.0;
+    for x in samples[..(to * synth.sample_rate as f64) as usize].chunks(4800) {
+        l.push(x);
+    }
+    assert!(l.template_switch_s().is_none());
+    let early: Vec<Beat> = (l.beats().iter())
+        .filter(|b| b.time > 5.0 && b.time < to - 3.0)
+        .copied()
+        .collect();
+    assert!(early.len() > 100, "{} beats", early.len());
+    let far = (early.iter())
+        .filter(|b| {
+            (log.beats.iter())
+                .map(|x| (x.time - b.time).abs())
+                .fold(f64::INFINITY, f64::min)
+                > 0.001
+        })
+        .count();
+    assert!(far * 100 <= early.len(), "{far} of {}", early.len());
+}

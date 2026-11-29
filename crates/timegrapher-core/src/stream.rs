@@ -1391,6 +1391,51 @@ mod tests {
             .contains(&crate::measure::Caveat::LockTemplateKept));
     }
 
+    /// A co-axial's kept lock-on template carries its sides' own templates
+    /// too (#2616): read with it, a co-axial whose sides differ is timed as
+    /// with its first chunk's own, not with the shared template alone.
+    #[test]
+    fn a_kept_lock_on_template_reads_a_co_axial_on_its_own_sides() {
+        let mut synth = SynthConfig {
+            duration_s: 60.0,
+            bph: 21_600,
+            lift_deg: 36.0,
+            seed: 3,
+            impulse_at: 0.66,
+            odd_impulse_at: Some(0.3),
+            odd_gains: Some([0.3, 0.5, 1.0]),
+            gain_jitter: 0.15,
+            ..Default::default()
+        };
+        synth.sounds[1].gain = 0.95;
+        let audio = generate(&synth, |_| 300.0, |_| 0.0);
+        let mut cfg = StreamConfig::default();
+        cfg.analysis.bph = Some(21_600);
+        cfg.analysis.amplitude.lift_deg = 36.0;
+        cfg.analysis.amplitude.escapement = crate::escapement::Escapement::CoAxial;
+        let read = |spoil: bool| {
+            SPOIL_OWN.with(|s| s.set(spoil));
+            let log = analyze_samples(&audio.samples, synth.sample_rate, &cfg);
+            SPOIL_OWN.with(|s| s.set(false));
+            log
+        };
+        let (own, kept) = (read(false), read(true));
+        assert!(kept.lock_template_kept);
+        let off: Vec<f64> = (kept.beats.iter())
+            .map(|b| {
+                (own.beats.iter())
+                    .map(|x| (x.time - b.time).abs())
+                    .fold(f64::INFINITY, f64::min)
+            })
+            .collect();
+        let far = off.iter().filter(|&&d| d > 0.001).count();
+        assert!(
+            far * 100 <= kept.beats.len(),
+            "{far} of {}",
+            kept.beats.len()
+        );
+    }
+
     /// The chunks' envelopes and clipping found on several threads give
     /// the same log, to the bit, as one thread does: on
     /// a take with a dropout (a jump in the beats), a quiet stretch and

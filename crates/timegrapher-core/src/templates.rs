@@ -10,21 +10,19 @@
 //! 3861 about a quarter of the Tick's beats were timed on a sound 2.2 ms
 //! before the rest. So on a co-axial each side is also given a template of
 //! its own, cut from that side's beats where the shared one is built
-//! ([`side_templates`]). In each block, the
-//! side's drop is where its own template puts it ([`onto_own_side`]), in
-//! place of `onto_the_drop`'s re-pick by loudness ([`crate::beats`]), so a
-//! block never decides again which sound is a side's drop. Only a beat on
-//! another sound of its side is moved onto the drop, keeping its own
-//! deviation; a beat whose whole sound is early or late (a real excursion,
-//! a jump) is left as found. A lever is read with the shared template
+//! ([`side_templates`]). Each beat is then tested against its own side's
+//! template ([`onto_own_side`]): on the drop, or on the side's other sound,
+//! read once from the template, before it? Only a beat whose own template
+//! matches better on the drop is moved, by exactly that sound's distance
+//! from it; a beat whose whole sound is early or late (a real excursion, a
+//! jump) is left as found. A lever is read with the shared template
 //! alone, exactly as before.
 
 use crate::beats::{
-    detect_after, detect_after_at, drop_match, drop_offset, lined_as_a_watch, median_template,
-    median_window, side_line, side_sounds, track_peaks, Beat, DROP_BLOCK_S, DROP_SNAP_S,
-    DROP_SUM_SNR, PASS1_GATE_S, PRE_S, SIDE_SOUND_GAP_S,
+    detect_after, detect_after_at, drop_offset, median_template, median_window, track_peaks, Beat,
+    DROP_BLOCK_S, DROP_SNAP_S, PASS1_GATE_S, PRE_S,
 };
-use crate::dsp::{correlate, parabolic};
+use crate::dsp::correlate;
 use crate::escapement::Escapement;
 
 /// The two sides' templates, by the parity of the beat index in the read
@@ -33,12 +31,10 @@ use crate::escapement::Escapement;
 /// in each block ([`onto_own_side`]).
 pub type Sides = [Vec<f32>; 2];
 
-/// How far from a block's line of a side's beats its own template may put
-/// the side's drop, seconds ([`onto_own_side`]): the 3861's
-/// Tick and Tock lay 2.2 and 3.4 ms from their stray sound, and a beat's
-/// sounds are a few ms apart. It bounds where the drop is looked for, not
-/// how far a beat moves: only a beat on another sound of its side moves,
-/// onto the drop.
+/// How far before a side's drop its other sound may lie, seconds
+/// ([`onto_own_side`]): the 3861's Tick lay 2.2 ms from its stray sound,
+/// and a beat's sounds are a few ms apart. It bounds where the other sound
+/// is looked for on the side's template, and so how far a beat can move.
 pub const SIDE_REACH_S: f64 = 0.005;
 
 /// The fewest good beats of a side to cut its template from.
@@ -212,34 +208,29 @@ fn unit_match(env: &[f32], t: &[f32]) -> Vec<f32> {
 }
 
 /// Each beat on another sound of its side put on the side's drop, as its
-/// own side's template places it (#2616): `onto_the_drop` with the drop
-/// picked by the side's own template, not by loudness.
+/// own side's template places it (#2616, Norm's per-beat test).
 ///
-/// `template` is the shared template the beats were tracked on. The beats
-/// are taken in blocks of [`DROP_BLOCK_S`] on the take's own clock (the
-/// sound starts `off` seconds into the take), as `onto_the_drop` takes
-/// them, so a saved read and live, which cut the sound into reads
+/// The beats are taken in blocks of [`DROP_BLOCK_S`] on the take's own
+/// clock (the sound starts `off` seconds into the take), as `onto_the_drop`
+/// takes them, so a saved read and live, which cut the sound into reads
 /// differently, decide alike. In each block the two templates go with the
 /// block's two sides in whichever pairing their matches at the beats, as
 /// the beats lie, add up higher: a later read numbers its beats afresh.
-/// Each side's beats in the block are then put on its drop
-/// ([`onto_own_drop`]).
-pub fn onto_own_side(
-    env: &[f32],
-    fs: f64,
-    template: &[f32],
-    sides: &Sides,
-    beats: &mut [Beat],
-    off: f64,
-) {
+/// Then each beat is tested on its own ([`other_sound`]): on its drop, or
+/// on its side's other sound, `Δ` before the drop? It moves by exactly `Δ`
+/// when its own template's match is higher `Δ` later than where it lies,
+/// and is otherwise left as found, so a real excursion or a jump stays.
+pub fn onto_own_side(env: &[f32], fs: f64, sides: &Sides, beats: &mut [Beat], off: f64) {
     if beats.is_empty() {
         return;
     }
-    let Some((drop, lead)) = drop_match(env, fs, template) else {
-        return;
-    };
     let own = [unit_match(env, &sides[0]), unit_match(env, &sides[1])];
-    let at = Samples::new(fs, own[0].len(), drop.len(), lead);
+    let gap = [other_sound(&sides[0], fs), other_sound(&sides[1], fs)];
+    let snap = (DROP_SNAP_S * fs).round() as usize;
+    let at = |t: f64, len: usize| {
+        let i = (t * fs - PRE_S * fs).round();
+        (i >= 1.0 && (i as usize) + 1 < len).then_some(i as usize)
+    };
     let block = |t: f64| ((t + off) / DROP_BLOCK_S).floor() as i64;
     let mut start = 0;
     while start < beats.len() {
@@ -254,7 +245,7 @@ pub fn onto_own_side(
         // Which template goes with which side in this block.
         let mut sum = [[0f64; 2]; 2];
         for b in run.iter() {
-            if let Some(c) = at.own(b.time) {
+            if let Some(c) = at(b.time, own[0].len()) {
                 let p = b.index.rem_euclid(2) as usize;
                 for (v, m) in sum[p].iter_mut().zip(&own) {
                     *v += f64::from(m[c]);
@@ -262,158 +253,44 @@ pub fn onto_own_side(
             }
         }
         let straight = sum[0][0] + sum[1][1] >= sum[0][1] + sum[1][0];
-        for p in 0..2 {
-            let m = &own[if straight { p } else { 1 - p }];
-            onto_own_drop(&at, &drop, m, run, p as i64);
+        for b in run.iter_mut() {
+            let p = b.index.rem_euclid(2) as usize;
+            let q = if straight { p } else { 1 - p };
+            let (m, Some(d)) = (&own[q], gap[q]) else {
+                continue;
+            };
+            let Some(c) = at(b.time, m.len()) else {
+                continue;
+            };
+            if c + d + snap + 1 >= m.len() {
+                continue;
+            }
+            if best_near(m, c + d, snap) > best_near(m, c, snap) {
+                b.time += d as f64 / fs;
+            }
         }
     }
 }
 
-/// Where beat times lie on the matches of a sound at `fs`: its matches
-/// with whole templates, `len` samples long, and its match with the
-/// shared template's drop alone, `drop_len` long, which starts `lead`
-/// samples before the drop ([`drop_match`]).
-struct Samples {
-    fs: f64,
-    len: usize,
-    drop_len: usize,
-    lead: f64,
-    /// [`SIDE_REACH_S`], [`DROP_SNAP_S`], [`PRE_S`] and half
-    /// [`SIDE_SOUND_GAP_S`] in samples, as `onto_the_drop` takes them.
-    reach: usize,
-    snap: usize,
-    span: usize,
-    half: usize,
+/// How many samples before a side's drop its other sound lies, read once
+/// from the side's own template `t`: its highest peak from twice
+/// [`DROP_SNAP_S`] to [`SIDE_REACH_S`] before the drop (where the template
+/// is cut, [`PRE_S`] into it). None where it has no peak there.
+fn other_sound(t: &[f32], fs: f64) -> Option<usize> {
+    let origin = (PRE_S * fs).round() as usize;
+    let near = 2 * (DROP_SNAP_S * fs).round() as usize;
+    let reach = (SIDE_REACH_S * fs).round() as usize;
+    (origin.saturating_sub(reach).max(1)..origin.saturating_sub(near))
+        .filter(|&j| j + 1 < t.len() && t[j] >= t[j - 1] && t[j] > t[j + 1])
+        .max_by(|&x, &y| t[x].total_cmp(&t[y]))
+        .map(|j| origin - j)
 }
 
-impl Samples {
-    fn new(fs: f64, len: usize, drop_len: usize, lead: f64) -> Self {
-        Samples {
-            fs,
-            len,
-            drop_len,
-            lead,
-            reach: (SIDE_REACH_S * fs).round() as usize,
-            snap: (DROP_SNAP_S * fs).round() as usize,
-            span: (PRE_S * fs).round() as usize,
-            half: (SIDE_SOUND_GAP_S * fs / 2.0) as usize,
-        }
-    }
-
-    /// The sample a beat at time `t` lies on in a whole template's match,
-    /// if inside it.
-    fn own(&self, t: f64) -> Option<usize> {
-        let i = (t * self.fs - PRE_S * self.fs).round();
-        (i >= 1.0 && (i as usize) + 1 < self.len).then_some(i as usize)
-    }
-
-    /// The sample a beat at time `t` lies on in the drop's match, if
-    /// [`PRE_S`] either side of it lies in the match, as `onto_the_drop`
-    /// asks.
-    fn drop(&self, t: f64) -> Option<usize> {
-        let c = (t * self.fs - self.lead).round();
-        (c >= (self.span + 1) as f64 && (c as usize) + self.span + 1 < self.drop_len)
-            .then_some(c as usize)
-    }
-}
-
-/// The highest peak of `corr` within `w` of sample `c`.
-fn peak_near(corr: &[f32], c: usize, w: usize) -> Option<usize> {
-    (c.saturating_sub(w).max(1)..(c + w + 1).min(corr.len() - 1))
-        .filter(|&j| corr[j] >= corr[j - 1] && corr[j] > corr[j + 1])
-        .max_by(|&x, &y| corr[x].total_cmp(&corr[y]))
-}
-
-/// The beats of side `p` (by index parity) in a block, `run`, put on the
-/// side's drop as `onto_the_drop` puts a lever's, on the same match with
-/// the shared template's drop alone (`drop`, [`drop_match`]) and with the
-/// same guards, but with the drop the sound the side's own template's
-/// match `m` puts it on, not the one picked by loudness.
-///
-/// The side's beats must lie along their line as a watch's do
-/// ([`lined_as_a_watch`]). Where the side's drop lies: where `m`, added up
-/// along the line, peaks within [`SIDE_REACH_S`] of it. One beat's match
-/// is too noisy to tell two sounds that its template matches about as well
-/// apart, as on the 3861's Tick; the block's beats together are not. The
-/// side's sounds: the peaks of `drop` added up [`PRE_S`] either side of the
-/// line over the beats on it ([`side_sounds`]), as in `onto_the_drop`. The
-/// drop must be one of them, within [`DROP_SNAP_S`] of where `m` puts it,
-/// and stand `DROP_SUM_SNR` times over the sum's median, as noise taken for
-/// beats doesn't. Unlike in `onto_the_drop`, another sound may lie as near
-/// the drop as twice [`DROP_SNAP_S`], with no dip between, since the own
-/// template, not the sum's shape, tells which is the drop: the 3861's Tick
-/// sound lay 2.2 ms before its drop, under `onto_the_drop`'s
-/// [`SIDE_SOUND_GAP_S`]. A beat whose own peak lies within [`DROP_SNAP_S`]
-/// of another of those sounds, and nearer it than the drop, moves by that
-/// sound's distance from the drop, to the peak of `drop` there, so it keeps
-/// its own deviation. Every other beat, on the drop or on no sound of the
-/// side (a real excursion, the beats after a jump), is left as found.
-fn onto_own_drop(at: &Samples, drop: &[f32], m: &[f32], run: &mut [Beat], p: i64) {
-    let (snap, span, half) = (at.snap, at.span, at.half);
-    let on: Vec<(i64, f64)> = (run.iter())
-        .filter(|b| b.index.rem_euclid(2) == p)
-        .map(|b| (b.index, b.time))
-        .collect();
-    let Some(line) = side_line(&on) else {
-        return;
-    };
-    if !lined_as_a_watch(&on, &line) {
-        return;
-    }
-    let lined: Vec<usize> = on.iter().filter_map(|&(n, _)| at.own(line(n))).collect();
-    let matched = |d: i64| -> f64 {
-        (lined.iter())
-            .filter_map(|&c| m.get(usize::try_from(c as i64 + d).ok()?))
-            .map(|&v| f64::from(v))
-            .sum()
-    };
-    let r = at.reach as i64;
-    let Some(d) = (-r..=r).max_by(|&x, &y| matched(x).total_cmp(&matched(y))) else {
-        return;
-    };
-    let mut sum = vec![0f32; 2 * span + 1];
-    for &(n, t) in &on {
-        let (Some(c), Some(l)) = (at.drop(t), at.drop(line(n))) else {
-            continue;
-        };
-        if peak_near(drop, c, half).is_some_and(|w| w.abs_diff(l) <= half) {
-            (sum.iter_mut())
-                .zip(&drop[l - span..=l + span])
-                .for_each(|(v, c)| *v += c);
-        }
-    }
-    let pick = Some((span.saturating_add_signed(d as isize), snap));
-    let Some((to, others)) = side_sounds(&sum, half, 2 * snap, pick) else {
-        return;
-    };
-    let mut level: Vec<f64> = sum.iter().map(|v| f64::from(v.abs())).collect();
-    if f64::from(sum[to]) < DROP_SUM_SNR * crate::dsp::median(&mut level) {
-        return;
-    }
-    for b in run.iter_mut().filter(|b| b.index.rem_euclid(2) == p) {
-        let (Some(c), Some(l)) = (at.drop(b.time), at.drop(line(b.index))) else {
-            continue;
-        };
-        let Some(was) = peak_near(drop, c, half) else {
-            continue;
-        };
-        // The other sound of the side the beat is on, if any, as in
-        // `onto_the_drop`.
-        let near = |s: &usize| was.abs_diff(l + s - span);
-        let Some(from) = (others.iter())
-            .filter(|s| near(s) <= snap && near(s) < near(&to))
-            .min_by_key(|s| near(s))
-        else {
-            continue;
-        };
-        let Some(now) = (was + to)
-            .checked_sub(*from)
-            .and_then(|e| peak_near(drop, e, snap))
-        else {
-            continue;
-        };
-        if now != was {
-            b.time += (parabolic(drop, now) - parabolic(drop, was)) / at.fs;
-        }
-    }
+/// The highest value of `m` within `w` of sample `c`: a beat's own peak on
+/// a match, which lies a sample or two from where the shared one put it.
+fn best_near(m: &[f32], c: usize, w: usize) -> f32 {
+    m[c.saturating_sub(w)..(c + w + 1).min(m.len())]
+        .iter()
+        .copied()
+        .fold(f32::NEG_INFINITY, f32::max)
 }
