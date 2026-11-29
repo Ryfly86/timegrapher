@@ -1,6 +1,7 @@
 //! The Listen card: the position card, Listen and Stop, the Save menu, the watch and calibre lines, rate and lift, and getting a new take ready.
 
 use super::*;
+use timegrapher_core::set_rate::AutoRate;
 
 /// The gap between the 10 card's rows: its title, name and wind, and its
 /// two rows of buttons, points (Hugh on #1745).
@@ -1170,6 +1171,7 @@ impl TimegrapherApp {
             return;
         }
         let heard = self.bph_heard();
+        let auto = self.auto_rate();
         // The rate Manage Calibres… starts its table at.
         let rate = match self.bench.take.bph {
             Some(b) => Some((b, "the beat rate set on the Calibre card")),
@@ -1185,11 +1187,7 @@ impl TimegrapherApp {
             // finds the lift, and the beat rates go in a submenu here.
             let how = self.bph_hint();
             let mut first = |ui: &mut egui::Ui| {
-                let found = match (bph, heard) {
-                    (None, Some(h)) => format!("Beat Rate: Auto, {h} found"),
-                    (Some(b), _) => format!("Beat Rate: {b} bph"),
-                    _ => "Beat Rate: Auto".to_string(),
-                };
+                let found = rate_row_words(bph, auto);
                 // One row under the search, its rates in a submenu, so the
                 // field and the calibres keep the menu's room at 800 wide.
                 ui.separator();
@@ -1208,16 +1206,70 @@ impl TimegrapherApp {
                 .picker_with(ui, &current, rate, "Not Set", Some(&mut first))
         };
         if let Some(p) = picked {
-            self.set_calibre(p);
+            self.pick_calibre(p);
         } else if bph != self.bench.take.bph {
             self.change_bph(bph);
         }
     }
 
+    /// A calibre picked on the Calibre card. The one already named,
+    /// picked again over a take read on Auto or at another rate, reads the
+    /// take at its beat rate, as its chip says (Hugh 65 on #2432).
+    pub(super) fn pick_calibre(&mut self, name: String) {
+        let again = self.cal.current_name(&name) == self.bench.take.calibre;
+        let rate = self.cal.bph(&self.bench.take.calibre);
+        match rate.filter(|_| again && !self.read_at_calibre_rate()) {
+            Some(cb) => {
+                self.cal.remember(&self.bench.take.calibre.clone());
+                self.change_bph(Some(cb));
+                self.note_settings();
+            }
+            None => self.set_calibre(name),
+        }
+    }
+
     /// Whether the calibre sets the beat rate: a watch's calibre the
-    /// table knows, or a calibre picked whose beat rate it gives.
+    /// table knows, or a calibre picked whose beat rate it gives, where
+    /// the take is read at that rate. A take read on Auto, or at another
+    /// rate, over a calibre picked shows the Beat Rate pop-up (Hugh 65 on
+    /// #2432).
     pub(super) fn bph_set_by_calibre(&self) -> bool {
-        !self.take_shows_rate_and_lift() || self.cal.bph(&self.bench.take.calibre).is_some()
+        !self.take_shows_rate_and_lift() || self.read_at_calibre_rate()
+    }
+
+    /// Whether the take is read at its calibre's beat rate: the calibre
+    /// gives one, and it is the rate set.
+    pub(super) fn read_at_calibre_rate(&self) -> bool {
+        self.cal
+            .bph(&self.bench.take.calibre)
+            .is_some_and(|cb| self.bench.take.bph == Some(cb))
+    }
+
+    /// How the reading shown came by its beat rate on Auto, in core's one
+    /// rule ([`AutoRate::of`], as the session header has it): found, or
+    /// heard off every standard rate; none with no watch heard.
+    pub(super) fn auto_rate(&self) -> Option<AutoRate> {
+        self.card_reading()
+            .and_then(|r| AutoRate::of(&r.caveats, r.watch_heard, r.bph))
+    }
+
+    /// What a take read on Auto says of its beat rate (Hugh 65 on #2432):
+    /// the calibre's rate where it gives one, then "This take is read on
+    /// Auto", with the rate found or heard. None where a rate is set.
+    pub(super) fn read_on_auto_words(&self) -> Option<String> {
+        if self.bench.take.bph.is_some() {
+            return None;
+        }
+        let calibre = &self.bench.take.calibre;
+        let beats = self
+            .cal
+            .bph(calibre)
+            .map(|cb| format!("The {calibre} beats at {cb} bph. "))
+            .unwrap_or_default();
+        Some(match self.auto_rate() {
+            Some(a) => format!("{beats}This take is read on Auto: {}.", a.text()),
+            None => format!("{beats}This take is read on Auto."),
+        })
     }
 
     /// What the beat rate's pop-up is, for its hover.
@@ -1251,10 +1303,10 @@ impl TimegrapherApp {
     }
 
     /// The beat rate in the Calibre card's row, in words that say whether
-    /// it was found or set (`bph_set`, by the calibre); `heard` is the rate
-    /// heard.
-    pub(super) fn bph_shown(&self, bph_set: bool, heard: Option<u32>) -> String {
-        match self.bph_parts(bph_set, heard) {
+    /// it was found or set (`bph_set`, by the calibre); `auto` is how Auto
+    /// came by it ([`Self::auto_rate`]).
+    pub(super) fn bph_shown(&self, bph_set: bool, auto: Option<AutoRate>) -> String {
+        match self.bph_parts(bph_set, auto) {
             (Some(how), rate) if rate.is_empty() => how.to_string(),
             (Some(how), rate) => format!("{how} {rate}"),
             (None, rate) => rate,
@@ -1262,31 +1314,24 @@ impl TimegrapherApp {
     }
 
     /// [`Self::bph_shown`] in its two parts: how the rate was come by,
-    /// "Auto" for one found by listening, and the rate itself, "28800",
-    /// "18000 bph" or "Found When Heard" (empty while Auto has heard
-    /// none). The readings strip writes the rate alone where it is narrow
-    /// (#1526).
+    /// "Auto" for one found by listening, and the rate itself: "28800"
+    /// found, "17571 heard" off every standard rate, "18000 bph" set, or
+    /// "Found When Heard" where the watch's calibre sets it and nothing is
+    /// heard yet (empty on Auto with no watch heard). A take on Auto says
+    /// Auto, whatever its calibre (Hugh 65 on #2432). The readings strip
+    /// writes the rate alone where it is narrow (#1526).
     pub(super) fn bph_parts(
         &self,
         bph_set: bool,
-        heard: Option<u32>,
+        auto: Option<AutoRate>,
     ) -> (Option<&'static str>, String) {
         const AUTO: &str = "Auto";
-        if bph_set {
-            let rate = self
-                .bench
-                .take
-                .bph
-                .or_else(|| self.cal.bph(&self.bench.take.calibre))
-                .or(heard)
-                .map_or_else(|| "Found When Heard".to_string(), |b| format!("{b} bph"));
-            (None, rate)
-        } else {
-            match (self.bench.take.bph, heard) {
-                (Some(b), _) => (None, format!("{b} bph")),
-                (None, Some(h)) => (Some(AUTO), h.to_string()),
-                _ => (Some(AUTO), String::new()),
-            }
+        match (self.bench.take.bph, auto) {
+            (Some(b), _) => (None, format!("{b} bph")),
+            (None, Some(AutoRate::Found(b))) => (Some(AUTO), b.to_string()),
+            (None, Some(a)) => (Some(AUTO), format!("{} {}", a.figure(), a.word())),
+            (None, None) if bph_set => (None, "Found When Heard".to_string()),
+            (None, None) => (Some(AUTO), String::new()),
         }
     }
 
@@ -1296,7 +1341,7 @@ impl TimegrapherApp {
     /// the beat rate), the beat rates in a submenu of the Calibre menu.
     pub(super) fn rate_and_lift(&mut self, ui: &mut egui::Ui) {
         let pal = theme::pal(ui);
-        let heard = self.bph_heard();
+        let auto = self.auto_rate();
         let both = ui.available_width() >= TWO_FIELDS_W;
         let watch_sets = !self.take_shows_rate_and_lift();
         let calibre = self.bench.take.calibre.clone();
@@ -1323,7 +1368,7 @@ impl TimegrapherApp {
         // The beat rate in words that say whether it was found or set, and
         // the room it takes at the end of the row: as wide as its words.
         let bph_set = self.bph_set_by_calibre();
-        let shown = self.bph_shown(bph_set, heard);
+        let shown = self.bph_shown(bph_set, auto);
         let text_w = words_w(ui, &shown);
         let sp = ui.spacing();
         // ComboBox's width leaves out its padding and ▾.
@@ -1369,7 +1414,11 @@ impl TimegrapherApp {
             return;
         }
         if bph_set {
-            card_fact(ui, "", shown, &set_by("beat rate"), ui.available_width());
+            // A watch's calibre on Auto doesn't set the rate (#2432).
+            let hover = self
+                .read_on_auto_words()
+                .unwrap_or_else(|| set_by("beat rate"));
+            card_fact(ui, "", shown, &hover, ui.available_width());
             return;
         }
         let mut bph = self.bench.take.bph;
@@ -1842,39 +1891,51 @@ impl TimegrapherApp {
     /// the lift angle.
     fn calibre_line(&mut self, ui: &mut egui::Ui) {
         let pal = theme::pal(ui);
-        let heard = self.bph_heard();
-        let bph = match (self.bench.take.bph, heard) {
-            (Some(b), _) => format!("{b} bph"),
-            (None, Some(b)) => format!("{b} bph, found"),
-            (None, None) => "beat rate found when heard".to_string(),
-        };
+        let (line, hover) = self.calibre_line_words();
+        calibre_figure(ui, &line, pal.text).on_hover_text(hover);
+    }
+
+    /// [`Self::calibre_line`]'s line and hover.
+    pub(super) fn calibre_line_words(&self) -> (String, String) {
+        let calibre = &self.bench.take.calibre;
         // The beat rate and lift show on their own cards: the name is enough,
         // on one line cut short where the card is narrow, so the card keeps
         // its height. A calibre whose beat rate isn't the one heard says its
         // own beside the name, the whole sentence in the hover.
-        let other = heard
-            .zip(self.cal.bph(&self.bench.take.calibre))
+        let other = self
+            .bph_heard()
+            .zip(self.cal.bph(calibre))
             .filter(|&(b, cb)| b != cb);
         let line = match other {
-            Some((_, cb)) => format!("{} is {cb} bph", self.bench.take.calibre),
-            None => self.bench.take.calibre.clone(),
+            Some((_, cb)) => format!("{calibre} is {cb} bph"),
+            None => calibre.clone(),
         };
-        let mut hover = format!(
-            "{}: {bph}, lift {}°. The watch's calibre sets the beat rate and lift angle. \
-             Edit… on the watch changes them.",
-            self.bench.take.calibre,
-            fields::plain(self.bench.take.lift_deg)
-        );
-        if let Some((b, cb)) = other {
-            hover = format!(
-                "The {} beats at {cb} bph, but this watch beats at {b}.\n\n{hover}",
-                self.bench.take.calibre
-            );
-        }
+        let lift = fields::plain(self.bench.take.lift_deg);
+        let mut hover = match (self.bench.take.bph, self.read_on_auto_words()) {
+            (Some(b), _) => {
+                let set = format!(
+                    "{calibre}: {b} bph, lift {lift}°. The watch's calibre sets the beat rate \
+                     and lift angle. Edit… on the watch changes them."
+                );
+                match other {
+                    Some((h, cb)) => format!(
+                        "The {calibre} beats at {cb} bph, but this watch beats at {h}.\n\n{set}"
+                    ),
+                    None => set,
+                }
+            }
+            // On Auto the calibre sets the lift angle alone (Hugh 65 on
+            // #2432).
+            (None, auto) => format!(
+                "{}\n\nThe watch's calibre sets the lift angle: {lift}°. Edit… on the watch \
+                 changes it.",
+                auto.unwrap_or_default()
+            ),
+        };
         if let Some((sentence, _)) = self.escapement_said() {
             hover = format!("{sentence}\n\n{hover}");
         }
-        calibre_figure(ui, &line, pal.text).on_hover_text(hover);
+        (line, hover)
     }
 
     /// The position picked: a new stretch, noted in the recording.
@@ -2088,6 +2149,17 @@ impl TimegrapherApp {
         }
         // Into the take's session.json, for sound never saved (#2396).
         self.note_settings();
+    }
+}
+
+/// The Beat Rate row heading the Calibre menu where the card is narrow:
+/// the rate set, "Beat Rate: 18000 bph", or on Auto how it was come by
+/// ([`AutoRate`]), "Beat Rate: Auto, 17571 heard" (Hugh 65 on #2432).
+pub(super) fn rate_row_words(bph: Option<u32>, auto: Option<AutoRate>) -> String {
+    match (bph, auto) {
+        (Some(b), _) => format!("Beat Rate: {b} bph"),
+        (None, Some(a)) => format!("Beat Rate: Auto, {} {}", a.figure(), a.word()),
+        (None, None) => "Beat Rate: Auto".to_string(),
     }
 }
 
