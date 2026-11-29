@@ -684,7 +684,7 @@ pub fn detect_after(
 /// that each beat is put on its drop on the take's own grid of
 /// [`DROP_BLOCK_S`] ([`onto_the_drop`]), the same however the sound is
 /// cut into reads; with a co-axial's `sides`, on the sound its own side's
-/// template matches best instead ([`crate::templates::onto_own_side`]).
+/// template puts its drop instead ([`crate::templates::onto_own_side`]).
 pub fn detect_after_at(
     env: &[f32],
     fs: f64,
@@ -718,7 +718,7 @@ pub fn detect_after_at(
     }
     keep_sides_on_one_sound(&corr, fs, typical, &mut beats);
     match sides {
-        Some(s) => crate::templates::onto_own_side(env, fs, &corr, s, &mut beats, off),
+        Some(s) => crate::templates::onto_own_side(env, fs, template, s, &mut beats, off),
         None => onto_the_drop(env, fs, template, &mut beats, off),
     }
     (beats, level)
@@ -728,6 +728,22 @@ pub fn detect_after_at(
 const DROP_PRE_S: f64 = 0.002;
 /// ... to this long after: the drop and its ring, not the sounds before.
 const DROP_POST_S: f64 = 0.003;
+
+/// The match of `env` with `template`'s drop alone ([`DROP_PRE_S`] before
+/// it to [`DROP_POST_S`] after, made zero-mean), and how many samples
+/// before the drop it starts, to put a beat time on it. None where the
+/// template is too short to hold it.
+pub(crate) fn drop_match(env: &[f32], fs: f64, template: &[f32]) -> Option<(Vec<f32>, f64)> {
+    let origin = (PRE_S * fs).round() as usize;
+    let a = origin.saturating_sub((DROP_PRE_S * fs).round() as usize);
+    let b = (origin + (DROP_POST_S * fs).round() as usize).min(template.len());
+    if b <= a + 2 {
+        return None;
+    }
+    let mean = template[a..b].iter().sum::<f32>() / (b - a) as f32;
+    let zm: Vec<f32> = template[a..b].iter().map(|v| v - mean).collect();
+    Some((correlate(env, &zm), (origin - a) as f64))
+}
 
 /// Each beat moved onto its drop, where the whole template matched it on
 /// an earlier sound of the beat (#1819). The template is built on the drop
@@ -757,16 +773,12 @@ const DROP_POST_S: f64 = 0.003;
 /// [`DROP_LINE_SCATTER_S`], or whose drop stands under [`DROP_SUM_SNR`]
 /// times the sum's median, as noise taken for beats does.
 fn onto_the_drop(env: &[f32], fs: f64, template: &[f32], beats: &mut [Beat], off: f64) {
-    let origin = (PRE_S * fs).round() as usize;
-    let a = origin.saturating_sub((DROP_PRE_S * fs).round() as usize);
-    let b = (origin + (DROP_POST_S * fs).round() as usize).min(template.len());
-    if b <= a + 2 || beats.is_empty() {
+    if beats.is_empty() {
         return;
     }
-    let mean = template[a..b].iter().sum::<f32>() / (b - a) as f32;
-    let zm: Vec<f32> = template[a..b].iter().map(|v| v - mean).collect();
-    let corr = correlate(env, &zm);
-    let lead = (origin - a) as f64;
+    let Some((corr, lead)) = drop_match(env, fs, template) else {
+        return;
+    };
     let reach = (PRE_S * fs).round() as usize;
     let span = 2 * reach + 1;
     let half = (SIDE_SOUND_GAP_S * fs / 2.0) as usize;
@@ -816,20 +828,10 @@ fn onto_the_drop(env: &[f32], fs: f64, template: &[f32], beats: &mut [Beat], off
             }
         }
         let apart = (SIDE_SOUND_GAP_S * fs).round() as usize;
-        let Some((drop, others)) = side_sounds(&sum, half, apart) else {
+        let Some((drop, others)) = side_sounds(&sum, half, apart, None) else {
             continue;
         };
-        // A watch's beats on its line keep to it within a tenth of a ms or
-        // so; noise taken for beats doesn't, and is left as found rather
-        // than lined up on a sound of its own.
-        let mut off_line: Vec<f64> = (run.iter())
-            .map(|&(n, t)| (t - line(n)).abs())
-            .filter(|&d| d <= SIDE_SOUND_GAP_S / 2.0)
-            .collect();
-        if run.len() < DROP_BLOCK_MIN
-            || off_line.len() < DROP_LINED_MIN
-            || crate::dsp::median(&mut off_line) > DROP_LINE_SCATTER_S
-        {
+        if !lined_as_a_watch(&run, &line) {
             continue;
         }
         // A watch's drop stands far above the rest of the sum; noise
@@ -904,13 +906,28 @@ const DROP_LINED_MIN: usize = 3;
 /// `edge_all_silence` makes it reached 7 at the most, the near-tie
 /// synthetic at 20% noise 12 at the least, and the DayDate 36 run-down
 /// (hour 084) 16.7 at the least (#1819).
-const DROP_SUM_SNR: f64 = 10.0;
+pub(crate) const DROP_SUM_SNR: f64 = 10.0;
 
 /// Fewer of a side's beats than this in a block, and they are left as
 /// found ([`onto_the_drop`]): a line through two or three beats fits
 /// them whatever they are. A block holds 4 or 5 of a side's beats at
 /// 14,400 bph, so slower watches are left as found.
 pub(crate) const DROP_BLOCK_MIN: usize = 4;
+
+/// Whether a block's beats of a side, `run` (index, time), lie along their
+/// `line` as a watch's do: at least [`DROP_BLOCK_MIN`] of them, and those on
+/// the line keep to it within [`DROP_LINE_SCATTER_S`] (their median), as a
+/// watch's do within a tenth of a ms or so. Noise taken for beats doesn't,
+/// and is left as found rather than lined up on a sound of its own.
+pub(crate) fn lined_as_a_watch(run: &[(i64, f64)], line: &impl Fn(i64) -> f64) -> bool {
+    let mut off_line: Vec<f64> = (run.iter())
+        .map(|&(n, t)| (t - line(n)).abs())
+        .filter(|&d| d <= SIDE_SOUND_GAP_S / 2.0)
+        .collect();
+    run.len() >= DROP_BLOCK_MIN
+        && off_line.len() >= DROP_LINED_MIN
+        && crate::dsp::median(&mut off_line) <= DROP_LINE_SCATTER_S
+}
 
 /// A side's line through `run`, its beats' (index, time): the time a beat
 /// of each index would have, the median step between the beats on and
@@ -941,8 +958,16 @@ pub(crate) fn side_line(run: &[(i64, f64)]) -> Option<impl Fn(i64) -> f64> {
 /// [`drop_offset`], each dip is measured from the highest peak, not from
 /// the drop picked so far; it is returned with the sounds that
 /// are another sound of the beat: at least `apart` from the drop and
-/// [`DROP_DIP`] apart from it.
-fn side_sounds(sum: &[f32], gap: usize, apart: usize) -> Option<(usize, Vec<usize>)> {
+/// [`DROP_DIP`] apart from it. With `pick`, a sample and a reach, the drop
+/// is instead the sound nearest that sample within the reach, and there is
+/// none where no sound lies there (a co-axial's own template picks it,
+/// #2616).
+pub(crate) fn side_sounds(
+    sum: &[f32],
+    gap: usize,
+    apart: usize,
+    pick: Option<(usize, usize)>,
+) -> Option<(usize, Vec<usize>)> {
     let peaks: Vec<(usize, f32)> = (1..sum.len() - 1)
         .filter(|&j| sum[j] > 0.0 && sum[j] >= sum[j - 1] && sum[j] > sum[j + 1])
         .map(|j| (j, sum[j]))
@@ -957,9 +982,14 @@ fn side_sounds(sum: &[f32], gap: usize, apart: usize) -> Option<(usize, Vec<usiz
         let (a, b) = (p.0.min(q.0), p.0.max(q.0));
         sum[a..=b].iter().copied().fold(f32::INFINITY, f32::min)
     };
-    let drop = *(sounds.iter().rev())
-        .find(|p| p.0 > top.0 && dip(p, &top) <= DROP_DIP * p.1)
-        .unwrap_or(&top);
+    let drop = *match pick {
+        Some((at, within)) => (sounds.iter())
+            .filter(|p| p.0.abs_diff(at) <= within)
+            .min_by_key(|p| p.0.abs_diff(at))?,
+        None => (sounds.iter().rev())
+            .find(|p| p.0 > top.0 && dip(p, &top) <= DROP_DIP * p.1)
+            .unwrap_or(&top),
+    };
     // Another sound of the side is one the drop is not part of: as far
     // from it as two sounds of a beat lie apart, and with the sum falling
     // between them as [`DROP_DIP`] asks of two sounds, not a lumpy one.
@@ -982,7 +1012,7 @@ const SIDE_RUN_GAP: i64 = 4;
 /// How far off its side's line a beat must be to have landed on another
 /// sound, seconds. A watch's beats sit within a millisecond of their line
 /// (see [`NO_WATCH_JITTER_FRACTION`]); a beat's sounds are a few ms apart.
-const SIDE_SOUND_GAP_S: f64 = 0.003;
+pub(crate) const SIDE_SOUND_GAP_S: f64 = 0.003;
 
 /// Put each beat back on the sound the rest of its side is on.
 ///

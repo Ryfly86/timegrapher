@@ -162,3 +162,122 @@ fn a_resumed_co_axial_read_is_a_full_reads_to_the_bit() {
         from = next;
     }
 }
+
+/// Each beat of `log` matched to the beat of `of` nearest in time: the
+/// time it lies later by.
+fn later_than(log: &BeatLog, of: &BeatLog) -> Vec<(Beat, f64)> {
+    (log.beats.iter())
+        .map(|b| {
+            let x = (of.beats.iter())
+                .min_by(|x, y| (x.time - b.time).abs().total_cmp(&(y.time - b.time).abs()))
+                .expect("beats");
+            (*b, b.time - x.time)
+        })
+        .collect()
+}
+
+/// The sound with the samples from `from` to `to` played `by` samples
+/// late: a beat heard late or, to the end, a jump.
+fn played_late(samples: &[f32], from: usize, to: usize, by: usize) -> Vec<f32> {
+    let mut x = samples.to_vec();
+    for i in (from..to.min(x.len())).rev() {
+        x[i] = samples[i - by];
+    }
+    x
+}
+
+/// A beat whose whole sound is heard 1.5 ms late, one a side, is read 1.5
+/// ms late on a co-axial as on a lever: its own templates time a side's
+/// beats on its drop, and leave a real excursion as found (Trevor on
+/// #2616).
+#[test]
+fn an_excursion_reads_on_a_co_axial_as_on_a_lever() {
+    let (synth, samples) = sides_differ();
+    let fs = synth.sample_rate as f64;
+    let by = (0.0015 * fs).round() as usize;
+    let c = cfg(Escapement::CoAxial);
+    let clean = analyze_samples(&samples, synth.sample_rate, &c);
+    let at = |t: f64| {
+        *(clean.beats.iter())
+            .find(|b| b.time > t && b.is_good())
+            .expect("a beat")
+    };
+    let first = at(60.0);
+    let shifted = [first, at(first.time + 0.1)];
+    assert_ne!(shifted[0].index % 2, shifted[1].index % 2);
+    let mut x = samples.clone();
+    for b in shifted {
+        let mid = (b.time * fs) as usize;
+        x = played_late(
+            &x,
+            mid - (0.025 * fs) as usize,
+            mid + (0.025 * fs) as usize,
+            by,
+        );
+    }
+    let late = |e| {
+        let c = cfg(e);
+        let full = analyze_samples(&samples, synth.sample_rate, &c);
+        let log = analyze_samples(&x, synth.sample_rate, &c);
+        later_than(&log, &full)
+    };
+    let (co_axial, lever) = (late(Escapement::CoAxial), late(Escapement::SwissLever));
+    for b in shifted {
+        let of = |l: &[(Beat, f64)]| {
+            (l.iter())
+                .min_by(|x, y| {
+                    (x.0.time - b.time)
+                        .abs()
+                        .total_cmp(&(y.0.time - b.time).abs())
+                })
+                .expect("beat")
+                .1
+        };
+        let (co, le) = (of(&co_axial), of(&lever));
+        assert!((co - 0.0015).abs() < 1e-4, "beat {}: {co} s late", b.index);
+        if b.index % 2 == 1 {
+            assert!(
+                (co - le).abs() < 1e-4,
+                "beat {}: {co} s, lever {le} s",
+                b.index
+            );
+        }
+    }
+    let others = (co_axial.iter())
+        .filter(|(b, _)| shifted.iter().all(|s| (s.time - b.time).abs() > 0.1))
+        .map(|(_, d)| d.abs())
+        .fold(0.0, f64::max);
+    assert!(others < 5e-5, "{others} s");
+}
+
+/// A watch that jumps 2 ms late is read on a co-axial, as on a lever, 2 ms
+/// late from the jump on: its beats are moved onto its drop as before the
+/// jump, not back onto where the jump left them.
+#[test]
+fn a_jump_reads_on_a_co_axial_as_on_a_lever() {
+    let (synth, samples) = sides_differ();
+    let fs = synth.sample_rate as f64;
+    let c = cfg(Escapement::CoAxial);
+    let clean = analyze_samples(&samples, synth.sample_rate, &c);
+    let after = *(clean.beats.iter())
+        .find(|b| b.time > 61.0)
+        .expect("a beat");
+    let from = ((after.time - 0.04) * fs) as usize;
+    let x = played_late(&samples, from, samples.len(), (0.002 * fs).round() as usize);
+    let late = |e| {
+        let c = cfg(e);
+        let full = analyze_samples(&samples, synth.sample_rate, &c);
+        let log = analyze_samples(&x, synth.sample_rate, &c);
+        later_than(&log, &full)
+    };
+    let (co_axial, lever) = (late(Escapement::CoAxial), late(Escapement::SwissLever));
+    let off = |l: &[(Beat, f64)], odd_only: bool| {
+        (l.iter())
+            .filter(|(b, _)| b.time > after.time && b.time < 117.0)
+            .filter(|(b, _)| !odd_only || b.index % 2 == 1)
+            .map(|(_, d)| (d - 0.002).abs())
+            .fold(0.0, f64::max)
+    };
+    assert!(off(&co_axial, false) < 1e-4, "{} s", off(&co_axial, false));
+    assert!(off(&lever, true) < 1e-4, "{} s", off(&lever, true));
+}
