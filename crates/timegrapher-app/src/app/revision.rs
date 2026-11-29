@@ -12,7 +12,8 @@
 /// part). Any other write to `rev` is a defect.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Revision {
-    /// The lift angle, the calibre and the beat rate.
+    /// The lift angle, the calibre, the beat rate and the escapement read
+    /// for.
     pub(super) settings: u64,
     /// The take's own clock and the clock kept for the input.
     pub(super) clock: u64,

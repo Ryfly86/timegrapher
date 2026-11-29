@@ -829,11 +829,17 @@ impl TimegrapherApp {
     /// The engine listening, or holding the take on show, read for
     /// [`Self::escapement`] (#2313): a co-axial calibre picked, or put
     /// back, while listening reads every reading for it. Each frame, as
-    /// what the readings rest on is.
+    /// what the readings rest on is. A change is a change of what the
+    /// readings rest on, so every result kept from the engine's old
+    /// escapement, the whole take beside the cards included, is read
+    /// again (#2600).
     pub(super) fn keep_escapement(&mut self) {
         let escapement = self.escapement();
         if let Some(l) = &mut self.bench.recording.live {
-            l.set_escapement(escapement);
+            if l.config().analysis.amplitude.escapement != escapement {
+                l.set_escapement(escapement);
+                self.bench.take.rev.settings += 1;
+            }
         }
     }
 

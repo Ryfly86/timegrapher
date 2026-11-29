@@ -282,3 +282,85 @@ fn a_custom_co_axial_calibre_is_listened_to_as_one() {
     app.cal.user.custom[0].escapement = None;
     assert_eq!(app.escapement(), SwissLever);
 }
+
+/// A take opened as a lever's and read again for the co-axial calibre
+/// picked over it: the whole take beside the Beat Error card is read for
+/// the co-axial too, as its card is, never kept from the lever's read
+/// (#2600). The pick reads the take again at the calibre's beat rate, and
+/// the frame that reading lands in reads the whole take before the next
+/// frame sets the engine's escapement, so the frames run as the window
+/// runs them: escapement, poll, then the panes.
+#[test]
+fn a_co_axial_picked_over_an_opened_take_reads_its_whole_take_again() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("tg-coax-whole-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let audio = generate(
+        &SynthConfig {
+            bph: 21_600,
+            duration_s: 40.0,
+            beat_error_ms: 0.6,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let path = base.join("coaxial_DU.wav");
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 48_000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut w = hound::WavWriter::create(&path, spec).unwrap();
+    for s in &audio.samples {
+        w.write_sample((s * 20_000.0) as i16).unwrap();
+    }
+    w.finalize().unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.open_recording(&path, false);
+    let ctx = super::tests::themed();
+    // The window's frames until the take is read and its whole take has
+    // come from the background, then 50 more, as a hover read a while
+    // after the pick sees it.
+    let settled = |app: &mut TimegrapherApp| {
+        let start = std::time::Instant::now();
+        let mut after = None::<usize>;
+        loop {
+            app.keep_escapement();
+            app.poll();
+            super::tests::frames(app, &ctx, 1);
+            let read = app.bench.recording.batch.is_none();
+            if let Some(w) = app.whole_take_shown(&ctx).filter(|_| read) {
+                let n = after.get_or_insert(0);
+                *n += 1;
+                if *n > 50 {
+                    return w;
+                }
+            }
+            assert!(start.elapsed().as_secs() < 300, "never read");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    let lever = settled(&mut app);
+    assert_eq!(app.escapement(), SwissLever);
+    let drop = lever.m.beat_error().expect("a lever's beat error");
+    assert!((drop - 0.6).abs() < 0.1, "{drop}");
+    app.pick_calibre("Omega 3861".into());
+    assert_eq!(app.escapement(), CoAxial);
+    let shown = settled(&mut app);
+    // What reading the whole take afresh gives now, for the co-axial.
+    *app.bench.results.whole_take.borrow_mut() = None;
+    let afresh = app.whole_take().expect("the whole take");
+    assert_eq!(
+        afresh.m.beat_error_ms, None,
+        "a co-axial has no drop figure"
+    );
+    assert_eq!(
+        (shown.m.beat_error(), shown.m.beat_error_ms),
+        (afresh.m.beat_error(), afresh.m.beat_error_ms),
+        "the whole take shown is read for the co-axial"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
