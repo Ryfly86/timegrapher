@@ -21,7 +21,8 @@
 //! one position until the watch stops (the last beat heard before ten
 //! minutes with none, core `power_reserve`) or 80 hours pass, then keeps
 //! the run's results, hour by hour, in the session folder's
-//! `power-reserve.json`, as the app's Power Reserve pane does. In the
+//! `power-reserve.json`, as the app's Power Reserve pane does; a session
+//! folder keeps one test's run, so a second is refused (#2654). In the
 //! library the test is one take, as the app files it (#1732): the
 //! recording itself, in a folder named by the date and time and "Power
 //! Reserve" ([`library::power_reserve_take_dir`]), with its own session
@@ -322,6 +323,17 @@ fn record(o: &Options) -> Result<(Options, Report, serde_json::Value), String> {
     if o.wind_h.is_some_and(|w| !w.is_finite() || w < 0.0) {
         return Err("--wind-h must be 0 or more".into());
     }
+    // A session folder keeps one Power Reserve Test's run (#2654).
+    if o.power_reserve {
+        if let Some(run) = o.folder.as_deref().and_then(held_run) {
+            return Err(format!(
+                "{} already holds a Power Reserve Test's run ({}); a session folder \
+                 keeps one, so record this test into another folder",
+                o.dir().display(),
+                run.display()
+            ));
+        }
+    }
     let placed = place(&mut o)?;
     let aside = placed.bph_set_aside.as_deref();
     let (rep, settings) = record_in(&o, placed.watch, placed.reserve_take.as_deref(), aside)?;
@@ -395,21 +407,25 @@ fn record_in(
         write_reserve(&dir, reserve.as_ref())?;
         (check(&dir, &set)?, dir.join(MANIFEST))
     } else {
-        let listed = check(&dir, &set).and_then(|c| {
-            let file = add_to_session(o, pos, &set, &dir, &started, &c)?;
-            Ok((c, file))
-        });
         // The run goes beside the session file once that file lists the
-        // take; a take it doesn't list keeps its run itself, beside its
-        // own session file (#2596).
-        let to = if listed.is_ok() { o.dir() } else { &dir };
-        if let Err(e) = write_reserve(to, reserve.as_ref()) {
-            return Err(match listed {
-                Err(why) => format!("{why}\n{e}"),
-                Ok(_) => e,
-            });
+        // take, written while the file is held (#2654); a take it doesn't
+        // list keeps its run itself, beside its own session file (#2596).
+        let listed = check(&dir, &set).and_then(|c| {
+            let (file, wrote) = add_to_session(o, pos, &set, &dir, &started, &c, reserve.as_ref())?;
+            Ok((c, file, wrote))
+        });
+        match listed {
+            Ok((c, file, wrote)) => {
+                wrote?;
+                (c, file)
+            }
+            Err(why) => {
+                return Err(match write_reserve(&dir, reserve.as_ref()) {
+                    Ok(()) => why,
+                    Err(e) => format!("{why}\n{e}"),
+                })
+            }
         }
-        listed?
     };
 
     let rep = Report {
@@ -1229,6 +1245,13 @@ fn write_reserve(dir: &Path, r: Option<&power_reserve::Results>) -> Result<(), S
         .map_err(|e| format!("{}: {e}", dir.join(power_reserve::FILE).display()))
 }
 
+/// The Power Reserve Test's run the session folder `dir` already holds,
+/// if any: a session folder keeps one (#2654).
+fn held_run(dir: &Path) -> Option<PathBuf> {
+    let p = dir.join(power_reserve::FILE);
+    fs::symlink_metadata(&p).is_ok().then_some(p)
+}
+
 /// Rename the finished recording `dir` to its Power Reserve take folder
 /// `to`, waiting as every save does for a file another program has open
 /// ([`recorder::rename_settled`]). Should it still be refused, the
@@ -1362,7 +1385,8 @@ fn add_to_session(
     take: &Path,
     started: &str,
     c: &Check,
-) -> Result<PathBuf, String> {
+    reserve: Option<&power_reserve::Results>,
+) -> Result<(PathBuf, Result<(), String>), String> {
     let file = o.dir().join(MANIFEST);
     let lock = session_lock(o.dir())?;
     still_joins(o, set).map_err(|why| {
@@ -1373,6 +1397,18 @@ fn add_to_session(
             take.display()
         )
     })?;
+    // Another test into this folder finished while this one recorded: its
+    // run stays, and this take keeps its own (#2654).
+    if let Some(run) = reserve.and_then(|_| held_run(o.dir())) {
+        return Err(format!(
+            "{} was written by another Power Reserve Test while this one recorded, and a \
+             session folder keeps one test's run, so the take is not added to {}. \
+             The take is kept on its own at {}, with its run",
+            run.display(),
+            file.display(),
+            take.display()
+        ));
+    }
     let before = match fs::read_to_string(&file) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => format!(
@@ -1406,8 +1442,9 @@ fn add_to_session(
     toml::from_str::<Manifest>(&text)
         .map_err(|e| format!("adding the take would break {}: {e}", file.display()))?;
     library::write_atomic(&file, text.as_bytes())?;
+    let wrote = write_reserve(o.dir(), reserve);
     drop(lock);
-    Ok(file)
+    Ok((file, wrote))
 }
 
 /// The facts about the whole take worth stating beside its readings:

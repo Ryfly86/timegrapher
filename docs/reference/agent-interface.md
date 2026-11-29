@@ -369,7 +369,12 @@ X ms, Y% of a beat)", "N% of beats clipped"); the exit code is 0. If the session
 recorded and now gives another beat rate or lift, the take is not added: it is
 kept on its own, and `record` exits 1 with an error naming the take's folder
 (#2407); a Power Reserve Test's `power-reserve.json` is then written in that
-folder, beside its own `session.toml`, not in FOLDER (#2596). Whether
+folder, beside its own `session.toml`, not in FOLDER (#2596). A session
+folder keeps one Power Reserve Test's run: `--power-reserve` into a FOLDER
+that already holds `power-reserve.json` is refused (exit 1, before anything
+is made), and a test that finishes after another test into the same FOLDER
+wrote its run is not added either: it is kept on its own, with its run in
+its own folder, and `record` exits 1 naming that folder (#2654). Whether
 to record a position again is the agent's call from those facts.
 `timegrapher session FOLDER` then reads every take in the session.
 

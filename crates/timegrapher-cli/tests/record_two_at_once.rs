@@ -200,6 +200,88 @@ fn a_refused_power_reserve_take_keeps_its_run() {
     let _ = fs::remove_dir_all(session.parent().unwrap());
 }
 
+/// The position a folder's `power-reserve.json` holds the run of.
+fn run_position(dir: &Path) -> String {
+    let run: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("power-reserve.json")).unwrap()).unwrap();
+    run["position"].as_str().unwrap().to_string()
+}
+
+/// Two Power Reserve Tests into one folder at once, at one rate: the
+/// first to finish is listed and keeps its run in the session folder; the
+/// second is not added and keeps its own run in its own folder, so
+/// neither run is lost (#2654).
+#[test]
+fn a_second_power_reserve_take_keeps_its_own_run() {
+    let reserve = ["--bph", "28800", "--power-reserve"];
+    let (slow, quick, session) = race("reserve2", &reserve, &reserve);
+    assert!(ok(&quick), "{}", String::from_utf8_lossy(&quick.stderr));
+    assert!(!ok(&slow), "the second test to finish is refused");
+    let err = String::from_utf8_lossy(&slow.stderr);
+    let du = take_of(&session, "DU");
+    assert!(
+        err.contains("was written by another Power Reserve Test while this one recorded"),
+        "{err}"
+    );
+    assert!(
+        err.contains(&format!("The take is kept on its own at {}", du.display())),
+        "{err}"
+    );
+    let dd = take_of(&session, "DD");
+    assert_eq!(
+        listed(&session),
+        vec![dd.file_name().unwrap().to_string_lossy()]
+    );
+    assert_eq!(run_position(&session), "DD", "the listed test's run");
+    assert_eq!(run_position(&du), "DU", "the refused test's own run");
+    assert!(du.join("session.toml").is_file());
+    let _ = fs::remove_dir_all(session.parent().unwrap());
+}
+
+/// A folder that already holds a Power Reserve Test's run is refused for
+/// another, before anything is made, and its run is left as it was
+/// (#2654).
+#[test]
+fn a_folder_with_a_run_refuses_another_power_reserve_test() {
+    let dir = scratch("reserve-again");
+    let wav = dir.join("watch.wav");
+    assert!(bin()
+        .args(["synth", wav.to_str().unwrap(), "--duration", "20"])
+        .status()
+        .unwrap()
+        .success());
+    let session = dir.join("session");
+    let record = |pos: &str| {
+        bin()
+            .args(["record", session.to_str().unwrap(), "--position", pos])
+            .args(["--bph", "28800", "--power-reserve"])
+            .arg(format!("--file={}", wav.display()))
+            .output()
+            .unwrap()
+    };
+    let first = record("DU");
+    assert!(ok(&first), "{}", String::from_utf8_lossy(&first.stderr));
+    let before = fs::read(session.join("power-reserve.json")).unwrap();
+    let takes = fs::read_dir(&session).unwrap().count();
+    let second = record("DD");
+    assert_eq!(second.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&second.stderr);
+    assert!(
+        err.contains("already holds a Power Reserve Test's run"),
+        "{err}"
+    );
+    assert_eq!(
+        fs::read(session.join("power-reserve.json")).unwrap(),
+        before
+    );
+    assert_eq!(
+        fs::read_dir(&session).unwrap().count(),
+        takes,
+        "nothing made"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// The quick take gives another lift: the slow one, on the default lift,
 /// is refused, and its error names both.
 #[test]

@@ -1073,7 +1073,11 @@ impl Results {
 /// Write `r` into the take `dir` as [`FILE`], through a temporary file
 /// and a rename, so a reader never sees half of it.
 pub fn write(dir: &std::path::Path, r: &Results) -> std::io::Result<()> {
-    let tmp = dir.join(format!(".{FILE}.part"));
+    // A name of its own for each write, so two at once never share one
+    // (#2654).
+    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!(".{FILE}.{}-{n}.part", std::process::id()));
     std::fs::write(&tmp, r.to_json())?;
     crate::recorder::rename_settled(&tmp, &dir.join(FILE))
 }
