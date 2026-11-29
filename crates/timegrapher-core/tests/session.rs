@@ -2228,7 +2228,7 @@ fn the_rate_listening_locks_on_to_in_a_stretch() {
     let path = temp_wav("locked-quiet");
     write_wav(&path, &quiet).unwrap();
     assert_eq!(
-        rate_locked_in(&[path.clone()], (10.0, 30.0), &[], &a).unwrap(),
+        rate_locked_in(std::slice::from_ref(&path), (10.0, 30.0), &[], &a).unwrap(),
         None
     );
     std::fs::remove_file(&path).ok();
