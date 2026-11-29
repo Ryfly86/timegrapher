@@ -741,7 +741,9 @@ impl ClockFit {
     }
 
     /// Each of `known` (audio seconds) as a break of the fit's with its own
-    /// gap, beside the log's last entry before it, all in audio order.
+    /// gap, beside the log's last entry before it (an entry at its own
+    /// second counts as before it, as in [`ClockFit::fit_at`]), all in
+    /// audio order.
     fn add_known(&mut self, known: &[Break]) {
         let last_before = |a: f64| {
             self.entries
@@ -922,6 +924,15 @@ impl ClockFit {
                 b.audio_s = l.audio_s;
             }
         }
+        // A break moved back past a known step's second goes before it.
+        let mut all: Vec<(Break, f64)> = self
+            .breaks
+            .iter()
+            .copied()
+            .zip(self.entry_before.iter().copied())
+            .collect();
+        all.sort_by(|a, b| a.0.audio_s.total_cmp(&b.0.audio_s));
+        (self.breaks, self.entry_before) = all.into_iter().unzip();
     }
 
     /// Whether the clock log witnesses audio second `at`: it has an entry
@@ -2247,5 +2258,39 @@ unix_s,frames
         let span = |a: f64, b: f64| fit.map(b) - fit.map(a);
         assert!((span(50.0, 60.0) - (10.0 + 0.2) * k).abs() < 1e-6);
         assert!((span(50.0, 56.0) - (6.0 + 0.1) * k).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_known_step_and_a_cut_between_two_log_lines_keep_their_own_seconds() {
+        // A glitch's 0.1 s measured at 55 s and a listed break of no known
+        // length (an older take's glitch, or a cut) between the same two
+        // log lines, after it and before it: the step stays at 55 s with
+        // its gap, and the cut keeps its own second with none (Trevor 138).
+        let k = 1.0 + 20e-6;
+        let pairs: Vec<(f64, f64)> = (0..=60)
+            .map(|i| i as f64 * 10.0)
+            .map(|a| (a, 1.79e9 + (a + if a > 55.0 { 0.1 } else { 0.0 }) * k))
+            .collect();
+        for cut in [57.0, 53.0] {
+            let mut fit = ClockFit::for_rates(&pairs).unwrap();
+            let glitch = Break {
+                audio_s: 55.0,
+                gap_s: 0.1 * k,
+            };
+            let cut_break = Break {
+                audio_s: cut,
+                gap_s: 0.0,
+            };
+            fit.place_breaks(&[glitch, cut_break]);
+            let mut want = [(55.0, 0.1 * k), (cut, 0.0)];
+            want.sort_by(|a, b| a.0.total_cmp(&b.0));
+            assert_eq!(fit.breaks.len(), 2, "cut {cut}: {:?}", fit.breaks);
+            for (b, w) in fit.breaks.iter().zip(want) {
+                assert_eq!(b.audio_s, w.0, "cut {cut}: {:?}", fit.breaks);
+                assert!((b.gap_s - w.1).abs() < 1e-6, "cut {cut}: {:?}", fit.breaks);
+            }
+            assert!((fit.map(60.0) - fit.map(56.0) - 4.0 * k).abs() < 1e-6);
+            assert!((fit.map(54.0) - fit.map(50.0) - 4.0 * k).abs() < 1e-6);
+        }
     }
 }
