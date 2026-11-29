@@ -361,3 +361,36 @@ fn the_signal_help_holds_for_noise_and_the_floor() {
         assert!(read.iter().any(|&(_, b)| b > 0), "seed {seed}: {read:?}");
     }
 }
+
+/// While the Watches list's takes are being read from their sound, which
+/// Move Watches… waits for, the status bar says how many are left, and
+/// the fact goes once they are read (#2637).
+#[test]
+fn the_status_bar_says_while_watches_takes_are_read() {
+    let ctx = themed();
+    let app = TimegrapherApp::with_devices(Vec::new(), None);
+    let facts = |app: &TimegrapherApp| {
+        let out = ctx.run(super::tests::screen(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.horizontal(|ui| app.status_facts(ui));
+            });
+        });
+        super::tests::painted_text(&out)
+    };
+    let fact = "Reading takes for the Watches list";
+    assert!(!facts(&app).contains(fact), "nothing is being read");
+    let take = std::env::temp_dir()
+        .join("tg-watches-reading-fact")
+        .join("t");
+    app.watches_view.take_readings.set_now(Some(take));
+    let text = facts(&app);
+    let line = text.lines().find(|l| l.starts_with(fact));
+    assert_eq!(
+        line,
+        Some("Reading takes for the Watches list: 1 left"),
+        "{text}"
+    );
+    app.watches_view.take_readings.set_now(None);
+    let text = facts(&app);
+    assert!(!text.contains(fact), "{text}");
+}

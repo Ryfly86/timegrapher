@@ -756,6 +756,17 @@ fn assess_take(
             crate::measure::Caveat::UsbLinesNotUsed { ppm: c.ppm },
         );
     }
+    // Why its amplitude is withheld, where the sides read out of range,
+    // as a saved take's reading says it (#2625).
+    let clear: Vec<&AmplitudeWindow> = fits.clear.iter().collect();
+    let read = heard.no_watch.is_none() && !heard.awaiting;
+    crate::session::say_out_of_range_floored(
+        &mut assessment.caveats,
+        &clear,
+        &fits.figures,
+        fits.cells,
+        read,
+    );
     assessment
 }
 
@@ -763,6 +774,9 @@ fn assess_take(
 struct Fits {
     /// The amplitude windows clear of the jumps.
     clear: Vec<AmplitudeWindow>,
+    /// The nominal amplitude windows the figures' share floor counts
+    /// against ([`crate::session::floor_figures`]).
+    cells: usize,
     /// Rate and beat error over the whole take, fitted piece by piece,
     /// and the clear windows' figures, as every reading of a stretch takes
     /// them ([`crate::session::stretch_fits`]).
@@ -845,6 +859,7 @@ fn fit_take(
     );
     Fits {
         clear,
+        cells,
         overall,
         turned,
         figures,
