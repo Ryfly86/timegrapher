@@ -41,7 +41,7 @@ the Tock.
 Exit codes: **0** success, **1** error (message on stderr), **2** a
 usage error: an unknown flag, a missing argument, or a value its flag
 can't parse, before anything is read (a few range checks, such as
-`doctor --seconds 0`, exit **1**), **3**
+`record --seconds 0`, exit **1**), **3**
 `regress` found the engine moved away from tg.
 
 Input files: WAV or FLAC, any sample rate (44.1 or 48 kHz recommended),
