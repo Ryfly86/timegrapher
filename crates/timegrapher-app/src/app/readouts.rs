@@ -569,6 +569,11 @@ fn big_stretch(average_s: f64, floored: bool) -> String {
         .unwrap_or_else(|| "the stretch of Average Over".into())
 }
 
+/// The hover of the status bar's fact while the Watches list's takes are
+/// read from their sound (#2637).
+const TAKES_READING_HINT: &str = "Each take's Rate, Amplitude and Beat Error are read from its \
+     sound, one take at a time. Move Watches… waits until this has gone.";
+
 impl TimegrapherApp {
     /// Under 10 s of sound since Listen started or the latest break, no
     /// figures yet: a word saying what they wait for, and its hover
@@ -1879,6 +1884,18 @@ impl TimegrapherApp {
                 .request_repaint_after(std::time::Duration::from_millis(250));
             ui.label(RichText::new(k.words()).small().color(pal.text_secondary))
                 .on_hover_text(library_folder::WAV_KEEP_HINT);
+        }
+        // The Watches list's takes being read from their sound, which
+        // Move Watches… waits for: the fact goes when they are all read,
+        // the reading thread drawing the window again as each is (#2637).
+        let left = self.watches_view.take_readings.left();
+        if left > 0 {
+            ui.label(
+                RichText::new(format!("Reading takes for the Watches list: {left} left"))
+                    .small()
+                    .color(pal.text_secondary),
+            )
+            .on_hover_text(TAKES_READING_HINT);
         }
         // A take opened, its painting or masks changed: Save keeps them.
         if self.session.recorder.is_none() && self.marks_unsaved() {

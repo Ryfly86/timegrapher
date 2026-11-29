@@ -126,6 +126,12 @@ impl Queue {
         w.drops = drops;
     }
 
+    /// How many jobs wait for the reading thread, clocks included.
+    fn waiting(&self) -> usize {
+        let w = self.jobs.lock().unwrap();
+        w.readings.len() + w.clocks.len()
+    }
+
     /// Close it: nothing more goes in, and the reading thread ends.
     fn close(&self) {
         self.jobs.lock().unwrap().closed = true;
@@ -300,6 +306,16 @@ impl TakeReadings {
             .unwrap()
             .as_deref()
             .is_some_and(|p| p.starts_with(dir))
+    }
+
+    /// How many takes are left to read from their sound, clocks
+    /// included, the one being read now with them; none once the reading
+    /// thread has nothing to do. A reading kept from before comes back at
+    /// once, so it is never counted, and the status bar doesn't flash
+    /// for it (#2637).
+    pub fn left(&self) -> usize {
+        let queued = self.work.as_ref().map_or(0, |w| w.queue.waiting());
+        queued + usize::from(self.now.lock().unwrap().is_some())
     }
 
     /// Say the take in `dir` is being read now, or none.
@@ -708,6 +724,42 @@ mod tests {
             )
             .collect();
         assert_eq!(order, [first, r, a, b]);
+    }
+
+    /// What is left to read counts every job waiting for the reading
+    /// thread, clocks included, and the take being read now; with
+    /// nothing to do there is none, and every take asked for once read
+    /// leaves none (#2637).
+    #[test]
+    fn left_counts_the_jobs_waiting_and_the_take_being_read() {
+        let mut x = TakeReadings::default();
+        assert_eq!(x.left(), 0, "never asked");
+        let (tx, _jobs) = mpsc::channel();
+        let (_done, rx) = mpsc::channel();
+        let queue = Arc::new(Queue::default());
+        let at = ReadingsRevision::default();
+        assert!(queue.push(Job::Reading(PathBuf::from("r"), at)));
+        assert!(queue.push(Job::Clock(PathBuf::from("c"), 0)));
+        x.work = Some(Work { tx, rx, queue });
+        assert_eq!(x.left(), 2);
+        x.set_now(Some(PathBuf::from("now")));
+        assert_eq!(x.left(), 3);
+        x.work = None;
+        assert_eq!(x.left(), 1, "the take being read");
+        x.set_now(None);
+        assert_eq!(x.left(), 0);
+        // On the reading threads: once every take asked for is read, none.
+        let ctx = egui::Context::default();
+        let mut x = TakeReadings::default();
+        for d in ["a", "b", "c"] {
+            x.want(
+                &PathBuf::from(d).join("no take"),
+                &ReadingsRevision::default(),
+                &ctx,
+            );
+        }
+        x.wait();
+        assert_eq!(x.left(), 0);
     }
 
     /// Dropping the takes' readings closes the queue, so the reading
