@@ -977,7 +977,7 @@ pub enum Caveat {
     /// [`crate::amplitude::MAX_AMPLITUDE_DEG`] at the lift angle in use
     /// ([`crate::amplitude::side_deg`]): why the amplitude is missing, as
     /// on a co-axial read at a Swiss lever's lift (#2578). `two_sided` of
-    /// the `of` windows read both sides inside it: none, or too few for a
+    /// the `windows_in_span` windows read both sides inside it: none, or too few for a
     /// figure.
     AmplitudeOutOfRange(OutOfRange),
     /// Stretches of the take were masked out of the readings by hand;
