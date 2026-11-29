@@ -93,7 +93,7 @@ fn a_killed_takes_wav_is_read_to_the_end_of_its_sound() {
         // Kept as FLAC, it keeps the last seconds too, and checks.
         let kept = d.join(format!("audio-00{channels}.flac"));
         assert_eq!(flac::encode_wav(&wav, &kept).unwrap(), 18_000);
-        assert!(flac::same_samples(&wav, &kept).unwrap());
+        assert!(flac::same_samples_file(&File::open(&wav).unwrap(), &kept).unwrap());
         assert_eq!(audio::load(&kept).unwrap().samples, want);
     }
 }
@@ -132,7 +132,7 @@ fn a_wav_from_elsewhere_reads_as_its_header_says() {
     assert_eq!(audio::load(&stale).unwrap().samples, mono(12_000, 1));
     let kept = d.join("take.flac");
     assert_eq!(flac::encode_wav(&stale, &kept).unwrap(), 12_000);
-    assert!(flac::same_samples(&stale, &kept).unwrap());
+    assert_eq!(audio::load(&kept).unwrap().samples, mono(12_000, 1));
 
     let mut id3 = b"ID3\x03\x00\x00\x00\x00\x01\x0f".to_vec();
     id3.resize(10 + 143, 0x41);
