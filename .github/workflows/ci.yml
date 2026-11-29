@@ -69,6 +69,7 @@ jobs:
       quick: ${{ steps.mode.outputs.quick }}
       linux_test: ${{ steps.runner.outputs.test }}
       linux_regress: ${{ steps.runner.outputs.regress }}
+      linux_regress_heavy: ${{ steps.runner.outputs.heavy }}
       linux_quick: ${{ steps.runner.outputs.quick }}
     steps:
       # Only the scripts: release.yml's mode job runs pr_mode.sh too.
@@ -103,6 +104,7 @@ jobs:
           GH_TOKEN: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.head.repo.fork && github.event.pull_request.user.login != 'dependabot[bot]')) && secrets.RUNNER_STATUS_TOKEN || '' }}
           TRUSTED: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.head.repo.fork && github.event.pull_request.user.login != 'dependabot[bot]') }}
           SWITCH: ${{ vars.SELF_HOSTED_LINUX }}
+          REGRESS: ${{ vars.SELF_HOSTED_REGRESS }}
           REPO: ${{ github.repository }}
         run: bash .github/ci/linux_runner.sh
 
@@ -500,7 +502,9 @@ jobs:
         check: [engine, app, mcp]
     needs: mode
     if: *full-suite
-    runs-on: ${{ fromJSON(needs.mode.outputs.linux_regress) }}
+    # Engine and app follow their own pick, which keeps them on GitHub's
+    # runners unless SELF_HOSTED_REGRESS is "all" (.github/ci/linux_runner.sh).
+    runs-on: ${{ fromJSON(matrix.check == 'mcp' && needs.mode.outputs.linux_regress || needs.mode.outputs.linux_regress_heavy) }}
     permissions:
       contents: read
     # Above the longest step's own limit plus about 6 minutes of setup,
@@ -581,7 +585,7 @@ jobs:
           restore-keys: corpus-audio-
       - name: Corpus audio kept on the workstation
         if: steps.changes.outputs.full != 'false' && runner.environment == 'self-hosted'
-        run: python3 .github/ci/self_hosted_audio.py restore "$TG_CACHE/corpus-audio" corpus/takes
+        run: python3 .github/ci/self_hosted_audio.py restore "$OTG_CACHE/corpus-audio" corpus/takes
       # A cache from an older corpus.json can hold files the corpus has
       # since renamed; a take read as a whole folder would read them too.
       - name: Drop cached audio the corpus no longer lists
@@ -707,7 +711,7 @@ jobs:
       # after a passing job, so a cut-off fetch is never kept.
       - name: Keep the corpus audio on the workstation
         if: success() && steps.changes.outputs.full != 'false' && runner.environment == 'self-hosted'
-        run: python3 .github/ci/self_hosted_audio.py keep "$TG_CACHE/corpus-audio" corpus/takes
+        run: python3 .github/ci/self_hosted_audio.py keep "$OTG_CACHE/corpus-audio" corpus/takes
       - name: Summary
         if: always()
         run: |

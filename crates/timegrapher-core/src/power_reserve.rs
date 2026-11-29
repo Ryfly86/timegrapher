@@ -1480,6 +1480,7 @@ mod tests {
     fn take_of(run_s: f64, after_s: f64) -> crate::stream::BeatLog {
         crate::stream::BeatLog {
             lock_template_kept: false,
+            rate_guessed: false,
             sample_rate: 48_000,
             duration_s: 5.0 + run_s + after_s,
             bph: 18_000,
@@ -1838,6 +1839,7 @@ mod tests {
         let p = 0.125;
         let log = crate::stream::BeatLog {
             lock_template_kept: false,
+            rate_guessed: false,
             sample_rate: 48_000,
             duration_s: 5400.0,
             bph: 28_800,
@@ -1869,6 +1871,7 @@ mod tests {
     fn steady_log(duration_s: f64) -> crate::stream::BeatLog {
         crate::stream::BeatLog {
             lock_template_kept: false,
+            rate_guessed: false,
             sample_rate: 48_000,
             duration_s,
             bph: 28_800,

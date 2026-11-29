@@ -381,6 +381,7 @@ fn a_jump_inside_a_position_is_cut() {
     let period = timegrapher_core::timing::period_s(0.125, 3.0);
     let log = BeatLog {
         lock_template_kept: false,
+        rate_guessed: false,
         sample_rate: 48000,
         duration_s: duration,
         bph: 28800,

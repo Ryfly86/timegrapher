@@ -1153,6 +1153,7 @@ mod tests {
             sample_rate: 48000,
             bph: 28800,
             bph_heard: None,
+            rate_guessed: false,
             beats_found: 480,
             beats_found_fraction: 1.0,
             watch_heard: fitted,

@@ -1701,6 +1701,7 @@ mod tests {
         };
         let log = BeatLog {
             lock_template_kept: false,
+            rate_guessed: false,
             sample_rate: 48000,
             duration_s: 40.0,
             bph: 28800,
@@ -1818,6 +1819,7 @@ mod tests {
     fn bare_log(duration_s: f64, beats: &[f64]) -> BeatLog {
         BeatLog {
             lock_template_kept: false,
+            rate_guessed: false,
             sample_rate: 48000,
             duration_s,
             bph: 28800,
@@ -2201,6 +2203,7 @@ mod tests {
         };
         let kept = BeatLog {
             lock_template_kept: false,
+            rate_guessed: false,
             sample_rate: 48000,
             duration_s: 40.0,
             bph: 28800,
@@ -2856,22 +2859,7 @@ mod tests {
             .unwrap();
         assert_eq!(fit.breaks.len(), 1, "{:?}", fit.breaks);
         let json = serde_json::json!({ "breaks": [{ "audio_s": 30.0, "gap_s": 0.0 }] });
-        let mut log = BeatLog {
-            lock_template_kept: false,
-            sample_rate: 48_000,
-            duration_s: 120.0,
-            bph: 28_800,
-            lift_deg: 52.0,
-            escapement: Default::default(),
-            beats: Vec::new(),
-            amplitude_windows: Vec::new(),
-            clipped_beats: Vec::new(),
-            clipped_samples: 0,
-            jumps: Vec::new(),
-            sided: Vec::new(),
-            by_count: Vec::new(),
-            snippets: Vec::new(),
-        };
+        let mut log = bare_log(120.0, &[]);
         let found = breaks(&mut log, Listed::Session(Ok(Some(&json))), Some(&mut fit));
         let at: Vec<f64> = found.breaks.iter().map(|b| b.audio_s).collect();
         assert_eq!(at.len(), 2, "{at:?}");
@@ -2903,6 +2891,7 @@ mod tests {
             let json = serde_json::json!({ "breaks": [{ "audio_s": 60.0, "gap_s": gap_s }] });
             let mut log = BeatLog {
                 lock_template_kept: false,
+                rate_guessed: false,
                 sample_rate: 48_000,
                 duration_s: 120.0,
                 bph: 28_800,
