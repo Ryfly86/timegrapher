@@ -1148,6 +1148,63 @@ fn lock_template(env: &[f32], fs: f64, bph: u32) -> Option<Vec<f32>> {
 /// The fewest beats a short window holds for live to lock on with them.
 pub(crate) const LOCK_BEATS: usize = 8;
 
+/// Live's passes over sound held from sample `from` (#2548, #2448): the
+/// one pass grid every reader that follows listening's lock through a
+/// file uses ([`LockWatch`], [`rate_locked_in`]).
+struct Passes {
+    /// A pass's window of sound, and the step between passes, samples
+    /// ([`crate::live::LiveConfig`] `window_s` and `update_s`).
+    win: usize,
+    step: usize,
+    min_snr: f32,
+}
+
+impl Passes {
+    fn live(fs: f64) -> Self {
+        let live = crate::live::LiveConfig::default();
+        Passes {
+            win: (live.window_s * fs).ceil() as usize,
+            step: (live.update_s * fs).round().max(1.0) as usize,
+            min_snr: live.min_snr,
+        }
+    }
+
+    /// The ends of the passes after sample `after`, up to `to`, each with
+    /// [`crate::live::PASS_SOUND_SHARE`] of a window of the sound held
+    /// from `from` behind it. Live's passes end a sample after each
+    /// `update_s`: its first pass comes with the first sample, and each
+    /// next one `update_s` after the last.
+    fn ends(&self, from: usize, after: usize, to: usize) -> Vec<usize> {
+        let first = 1 + after.div_ceil(self.step) * self.step;
+        (first..=to)
+            .step_by(self.step)
+            .filter(|&t| {
+                (t - self.start(from, t)) as f64 >= crate::live::PASS_SOUND_SHARE * self.win as f64
+            })
+            .collect()
+    }
+
+    /// Where the window of the pass ending at sample `t` starts, in the
+    /// sound held from `from`.
+    fn start(&self, from: usize, t: usize) -> usize {
+        t.saturating_sub(self.win).max(from)
+    }
+
+    /// The rate the pass ending at `t` locks on to in `sound`, held from
+    /// sample `from` ([`crate::live::lock_rate_in`]).
+    fn lock(
+        &self,
+        sound: &[f32],
+        from: usize,
+        t: usize,
+        fs: f64,
+        a: &AnalysisConfig,
+    ) -> Option<u32> {
+        let x = &sound[self.start(from, t) - from..t - from];
+        crate::live::lock_rate_in(x, fs, a, self.min_snr)
+    }
+}
+
 /// Listening's lock, followed through a file's sound on Auto as live
 /// would follow it (Norm on #2548): a pass every
 /// [`crate::live::LiveConfig`] `update_s` from the first sample, each on the
@@ -1178,9 +1235,9 @@ pub(crate) fn lock_heard_in(samples: &[f32], fs: f64, bph: u32, a: &AnalysisConf
 /// one after another), as [`LockWatch`] follows live's lock: a pass every
 /// [`crate::live::LiveConfig`] `update_s` from the recording's first
 /// sample, each on the `window_s` of sound before it within the stretch,
-/// once it has [`crate::live::PASS_SOUND_SHARE`] of one, and none whose
-/// window reaches into a stretch `masked`. None where no pass locks. On a
-/// tie, the rate locked on to first. A take's position read at its
+/// once it has [`crate::live::PASS_SOUND_SHARE`] of one ([`Passes`]), and
+/// none whose window reaches into a stretch `masked`. None where no pass
+/// locks. A take's position read at its
 /// test's rate names with it the rate its stretch was heard at instead
 /// (Norm on #2448).
 pub fn rate_locked_in(
@@ -1212,22 +1269,14 @@ pub fn rate_locked_in(
         })?;
     }
     let to = from + sound.len();
-    let live = crate::live::LiveConfig::default();
-    let win = (live.window_s * fs).ceil() as usize;
-    let step = (live.update_s * fs).round().max(1.0) as usize;
-    let first = 1 + from.div_ceil(step) * step;
-    let ends: Vec<usize> = (first..=to)
-        .step_by(step)
+    let passes = Passes::live(fs);
+    let ends: Vec<usize> = (passes.ends(from, from, to).into_iter())
         .filter(|&t| {
-            let a = t.saturating_sub(win).max(from);
-            let unmasked = !masked.iter().any(|&(m0, m1)| at(m0) < t && a < at(m1));
-            unmasked && (t - a) as f64 >= crate::live::PASS_SOUND_SHARE * win as f64
+            let a = passes.start(from, t);
+            !masked.iter().any(|&(m0, m1)| at(m0) < t && a < at(m1))
         })
         .collect();
-    let found = crate::cores::on_every_core(&ends, |&t| {
-        let x = &sound[t.saturating_sub(win).max(from) - from..t - from];
-        crate::live::lock_rate_in(x, fs, a, live.min_snr)
-    });
+    let found = crate::cores::on_every_core(&ends, |&t| passes.lock(&sound, from, t, fs, a));
     let mut counts: Vec<(u32, usize)> = Vec::new();
     for r in found.into_iter().flatten() {
         match counts.iter_mut().find(|c| c.0 == r) {
@@ -1252,9 +1301,7 @@ impl LockWatch {
         if self.heard(bph) {
             return;
         }
-        let live = crate::live::LiveConfig::default();
-        let win = (live.window_s * fs).ceil() as usize;
-        let step = (live.update_s * fs).round().max(1.0) as usize;
+        let passes = Passes::live(fs);
         // The sound from the tail's start, where it runs on into this
         // chunk, to the end of the chunk's own stretch.
         let x_end = x0 + x.len();
@@ -1275,29 +1322,14 @@ impl LockWatch {
             sound.extend_from_slice(&x[have - x0..end - x0]);
         }
         let to = from + sound.len();
-        // Each pass once, ending after the last listened to, with most of
-        // a window of sound behind it.
-        // Live's passes end a sample after each `update_s`: its first
-        // pass comes with the first sample, and each next one `update_s`
-        // after the last.
-        let after = done.max(from);
-        let first = 1 + after.div_ceil(step) * step;
-        let ends: Vec<usize> = (first..=to)
-            .step_by(step)
-            .filter(|&t| {
-                (t - t.saturating_sub(win).max(from)) as f64
-                    >= crate::live::PASS_SOUND_SHARE * win as f64
-            })
-            .collect();
+        // Each pass once, ending after the last listened to.
+        let ends = passes.ends(from, done.max(from), to);
         // A few at a time over the cores, in order, so a watch heard at
         // once costs a few windows and noise heard nowhere is read at the
         // cores' pace.
         let batch = 2 * std::thread::available_parallelism().map_or(1, |n| n.get());
         'passes: for ends in ends.chunks(batch) {
-            let found = crate::cores::on_every_core(ends, |&t| {
-                let x = &sound[t.saturating_sub(win).max(from) - from..t - from];
-                crate::live::lock_rate_in(x, fs, a, live.min_snr)
-            });
+            let found = crate::cores::on_every_core(ends, |&t| passes.lock(&sound, from, t, fs, a));
             for r in found.into_iter().flatten() {
                 self.rates.push(r);
                 if r == bph {
@@ -1305,7 +1337,7 @@ impl LockWatch {
                 }
             }
         }
-        let keep = sound.len().min(win);
+        let keep = sound.len().min(passes.win);
         self.tail = sound[sound.len() - keep..].to_vec();
         self.tail_end = to;
     }
