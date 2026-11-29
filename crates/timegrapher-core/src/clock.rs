@@ -862,7 +862,8 @@ impl ClockFit {
             // its gap in [`crate::clean::true_time`] alone.
             .partition(|l| l.gap_s > 0.0 && self.witnesses(l.audio_s));
         let missed: Vec<f64> = missed.iter().map(|l| l.audio_s).collect();
-        if !(missed.is_empty() && known.is_empty()) && !self.entries.is_empty() {
+        let refit = !missed.is_empty() || !known.is_empty();
+        if refit && !self.entries.is_empty() {
             // Each break the fit already has, again at its own entry: the
             // first after the log's last entry before its step. A listed
             // gap the log is too coarse to show (#2605) is a known step
