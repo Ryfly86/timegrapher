@@ -726,11 +726,17 @@ desktop app's "signal N×" and `doctor`'s `check.signal_x`. Measured
   | `eta2824_holder_DU_30min` | 31× | 29.2× | 29.3× |
   | `peacock1258_DU_30min` | 33× | 32.8× | 33.0× |
   | `eta2824_bare_DU_30min` | 75 to 76× | 72.3× | 72.0× |
+  | `eta2824_bare_DU_10min_g4` | 75 to 76× | 76.6× | 76.5× |
 
-- Takes on the newer black stand read far higher, and the background
-  between beats is much quieter there: −64 to −88 dBFS in `doctor`'s
-  check on three of them, against −45 to −49 dBFS on three grey-stand
-  takes (first 120 s of each). Live medians, first 300 s:
+  The bare ETA has two takes from those days, so both are listed; the
+  October "75 to 76×" fits the second better.
+
+- Takes on the newer black stand read far higher: their ticks stand
+  further above the background between beats. `doctor`'s tick-to-noise
+  gap (median tick level less median noise level over the first 300 s)
+  is about 47 to 58 dB on the five black-stand takes below, against
+  about 20 to 37 dB on the nine grey-stand takes above. Live medians,
+  first 300 s:
   `meteorite_daytona_DU_20min_newstand` 245×,
   `aquanaut324_DU_20min_newstand` 461×, `ym42_DU_25min_newstand` 487×,
   `reverso21600_DU_20min_newstand` 631×,
@@ -739,9 +745,10 @@ desktop app's "signal N×" and `doctor`'s `check.signal_x`. Measured
   276× in `doctor`'s 10 s checks, and 1.6 to 1.7× in the minute after the
   stop. `omega3861_coaxial_DU_10min_witschi`, on the Witschi stand, reads
   82× live and 77× in `doctor`.
-  No noise was added to these takes, so the bands below rest on the
-  grey-stand tests alone. A figure in the hundreds says only that the
-  ticks stand far above the background; it adds nothing over 10×.
+  No noise was added to these takes, so the skill pages' 3/5/10× bands
+  and `NO_TICKS_SIGNAL_X` (3×) rest on the grey-stand tests alone. A
+  figure in the hundreds falls in the same top band as 10×; no test has
+  checked whether the readings gain anything from the extra margin.
 - White noise was added to 5-minute clean stretches of the Peacock, the
   Yacht-Master crown up and the Patek. The rate held within 0.1 s/d of the
   clean reading down to 2.2 to 3×, and collapsed at about 2×. Amplitude
