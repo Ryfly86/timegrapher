@@ -918,6 +918,35 @@ fn time_of_day_on_a_segment_opened_alone_has_no_clock() {
     let _ = std::fs::remove_dir_all(&take);
 }
 
+/// Time of Day on an older take with session.json and no session.toml
+/// (#2558): its start is read from session.json, whether the take is
+/// opened as its folder or as its one sound file.
+#[test]
+fn time_of_day_reads_the_start_of_a_take_without_a_session_file() {
+    let take = std::env::temp_dir().join(format!("tg-app-strip-older-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&take);
+    std::fs::create_dir_all(&take).unwrap();
+    std::fs::write(
+        take.join("session.json"),
+        r#"{"started_utc": "2026-10-27T21:19:00Z"}"#,
+    )
+    .unwrap();
+    assert!(!take.join(timegrapher_core::take::MANIFEST).exists());
+    let began = timegrapher_core::full_wind::unix_of_utc("2026-10-27T21:19:00Z").unwrap();
+    for opened in [take.clone(), take.join("recording.flac")] {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.bench.panes_view.strip.clock = true;
+        app.bench.recording.input = Input::File;
+        app.bench.keeping.opened_path = opened.display().to_string();
+        app.put_take_breaks(Some(Vec::new()), None);
+        let wall = app
+            .strip_wall(&egui::Context::default())
+            .unwrap_or_else(|| panic!("{}: a start", opened.display()));
+        assert!((wall.unix_at(0.0) - began).abs() < 1e-6, "{wall:?}");
+    }
+    let _ = std::fs::remove_dir_all(&take);
+}
+
 /// Time of Day's hover, in full: on for a take whose start isn't known it
 /// says only the take's own time shows; off, or with a start, what the
 /// switch does (Hugh on #2170).

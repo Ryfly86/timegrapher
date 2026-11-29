@@ -50,10 +50,12 @@ fn race_with(
     let session = dir.join("session");
     let record = |pos: &str, args: &[&str], seconds: &str| {
         let mut c = bin();
-        c.args(["record", session.to_str().unwrap(), "--position", pos])
-            .args(["--seconds", seconds])
-            .args(args)
-            .arg(format!("--file={}", wav.display()));
+        c.args(["record", session.to_str().unwrap(), "--position", pos]);
+        // A Power Reserve Test runs to the file's end, in place of seconds.
+        if !args.contains(&"--power-reserve") {
+            c.args(["--seconds", seconds]);
+        }
+        c.args(args).arg(format!("--file={}", wav.display()));
         c
     };
     let child = record("DU", slow, "8")
@@ -172,6 +174,29 @@ fn takes_at_the_same_rate_are_both_added() {
         .collect();
     want.sort();
     assert_eq!(got, want);
+    let _ = fs::remove_dir_all(session.parent().unwrap());
+}
+
+/// A Power Reserve Test refused from the session file keeps its run in
+/// its own folder, beside its own session file; the session folder keeps
+/// no run for a take it doesn't list (#2596).
+#[test]
+fn a_refused_power_reserve_take_keeps_its_run() {
+    let (slow, quick, session) = race(
+        "reserve",
+        &["--bph", "28800", "--power-reserve"],
+        &["--bph", "18000"],
+    );
+    kept_on_its_own(&slow, &quick, &session);
+    assert!(
+        !session.join("power-reserve.json").exists(),
+        "a run for a take the session file doesn't list"
+    );
+    let run: serde_json::Value = serde_json::from_slice(
+        &fs::read(take_of(&session, "DU").join("power-reserve.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(run["ending"], "by_hand", "{run}");
     let _ = fs::remove_dir_all(session.parent().unwrap());
 }
 
