@@ -116,7 +116,7 @@ Rate         No rate in s/d: over the first 10 s after Auto locked on to the bea
 - **Exit codes:** 0 when it worked, 1 for an error (the message goes to
   the error stream), 2 for a usage error (an unknown option, a
   missing argument, or a value its option can't read, before anything is
-  read; a few out-of-range values, such as `record --seconds 0`, give 1),
+  read; a few out-of-range values, checked after parsing, give 1),
   3 from `regress` when a take moved beyond its
   margins. `record` and `doctor` exit 0 whatever they hear: no beat or
   clipping is reported, not refused.
