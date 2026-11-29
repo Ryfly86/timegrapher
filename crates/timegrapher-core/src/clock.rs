@@ -296,6 +296,9 @@ pub const MIN_POINTS: usize = 10;
 /// The reason a fit of under [`MIN_POINTS`] entries is withheld
 /// ([`Withheld::reason`]).
 pub const FEW_ENTRIES: &str = "few_entries";
+/// The reason a fit whose standard error is over [`MAX_SD_PPM`] is
+/// withheld ([`Withheld::reason`]).
+pub const UNSURE: &str = "unsure";
 /// Largest standard error, ppm (1.7 s/d), a clock correction is applied
 /// with: about the error a crystal typically has (10–50 ppm), which is
 /// what leaving the correction out leaves in. A log every minute for
@@ -497,7 +500,7 @@ impl ClockFit {
     /// local line fits over two hours, every ten minutes, so slow
     /// temperature drift of the crystal is followed.
     pub fn new(pairs: &[(f64, f64)]) -> Result<ClockFit, ClockError> {
-        Self::fit_at(pairs, &[])
+        Self::fit_at(pairs, &[], &[])
     }
 
     /// [`ClockFit::new`] for correcting rates: the clock error is applied
@@ -579,7 +582,7 @@ impl ClockFit {
         let reason = if self.points < MIN_POINTS {
             FEW_ENTRIES
         } else if self.ppm_sd.is_nan() || self.ppm_sd > MAX_SD_PPM {
-            "unsure"
+            UNSURE
         } else {
             return None;
         };
@@ -631,9 +634,23 @@ impl ClockFit {
 
     /// [`ClockFit::new`], with a break also at the first entry after each of
     /// `at` (audio seconds; an entry at the same second is the last one
-    /// before it), whatever the size of its step.
-    fn fit_at(pairs: &[(f64, f64)], at: &[f64]) -> Result<ClockFit, ClockError> {
+    /// before it), whatever the size of its step, and a known step at each
+    /// of `known` (audio seconds, sorted; #2613): its gap is taken out of
+    /// every entry after it before the fit, and it is a break of the fit's
+    /// with that gap, so the step neither bends the rate nor frees a
+    /// stretch's offset.
+    fn fit_at(pairs: &[(f64, f64)], at: &[f64], known: &[Break]) -> Result<ClockFit, ClockError> {
         let (mut p, origin) = from_origin(pairs)?;
+        let stepped = |x: f64| -> f64 {
+            known
+                .iter()
+                .filter(|k| x > k.audio_s - origin.0 + 1e-6)
+                .map(|k| k.gap_s)
+                .sum()
+        };
+        for q in p.iter_mut() {
+            q.1 -= stepped(q.0);
+        }
         // A pause in listening steps the system time ahead of the audio.
         // Fitted across, it would read as a huge clock error, so each
         // stretch is brought down by its own offset first (the gaps), and
@@ -719,7 +736,30 @@ impl ClockFit {
         // block is in. The sound after the earlier line is already the
         // resumed sound, so the break goes there.
         fit.breaks = placed_breaks(gaps, &fit.entry_before, origin.0);
+        fit.add_known(known);
         Ok(fit)
+    }
+
+    /// Each of `known` (audio seconds) as a break of the fit's with its own
+    /// gap, beside the log's last entry before it, all in audio order.
+    fn add_known(&mut self, known: &[Break]) {
+        let last_before = |a: f64| {
+            self.entries
+                .iter()
+                .map(|q| q.0)
+                .filter(|&x| x <= a + 1e-6)
+                .fold(f64::NEG_INFINITY, f64::max)
+        };
+        let mut all: Vec<(Break, f64)> =
+            known.iter().map(|k| (*k, last_before(k.audio_s))).collect();
+        all.extend(
+            self.breaks
+                .iter()
+                .copied()
+                .zip(self.entry_before.iter().copied()),
+        );
+        all.sort_by(|a, b| a.0.audio_s.total_cmp(&b.0.audio_s));
+        (self.breaks, self.entry_before) = all.into_iter().unzip();
     }
 
     /// The fit for a sound card known to be `ppm` fast (negative: slow)
@@ -801,31 +841,50 @@ impl ClockFit {
     /// log can show as one ([`breaks::MIN_GAP_S`], as after a quick stop
     /// and resume) and no step the log shows matches it: the fit is then
     /// made again with a break at that step, so the step does not bend the
-    /// clock's rate.
+    /// clock's rate. Where that listed break measured its gap (a glitch's
+    /// lost sound, #2605), the step is known: it is taken out with that
+    /// gap, not fitted, and stays at its listed second (#2613). A fit
+    /// [`ClockFit::for_rates`] withheld as unsure is judged again then,
+    /// since the steps were in its rate.
     pub fn place_breaks(&mut self, listed: &[Break]) {
-        let missed: Vec<f64> = listed
+        let (mut known, missed): (Vec<Break>, Vec<Break>) = listed
             .iter()
             .filter(|l| l.gap_s.abs() < breaks::MIN_GAP_S)
-            .map(|l| l.audio_s)
-            .filter(|&a| {
+            .filter(|l| {
                 !self.breaks.iter().zip(&self.entry_before).any(|(b, &e)| {
                     let end = self.entry_after(e).max(b.audio_s);
-                    a > e - 1e-6 && a <= end && end - a <= breaks::JUMP_MATCH_S
+                    l.audio_s > e - 1e-6
+                        && l.audio_s <= end
+                        && end - l.audio_s <= breaks::JUMP_MATCH_S
                 })
             })
-            .collect();
-        if !missed.is_empty() && !self.entries.is_empty() {
+            .partition(|l| l.gap_s > 0.0);
+        let missed: Vec<f64> = missed.iter().map(|l| l.audio_s).collect();
+        if !(missed.is_empty() && known.is_empty()) && !self.entries.is_empty() {
             // Each break the fit already has, again at its own entry: the
-            // first after the log's last entry before its step.
+            // first after the log's last entry before its step. A listed
+            // gap the log is too coarse to show (#2605) is a known step
+            // (#2613); one of no known length frees the offset after it.
             let mut at: Vec<f64> = self.entry_before.clone();
             at.extend(&missed);
-            if let Ok(f) = Self::fit_at(&self.entries, &at) {
+            known.sort_by(|a, b| a.audio_s.total_cmp(&b.audio_s));
+            if let Ok(f) = Self::fit_at(&self.entries, &at, &known) {
                 let held = self.withheld.map(|w| (w.reason, self.ppm));
                 *self = f;
-                if let Some((reason, ppm)) = held {
-                    self.hold(reason, ppm);
+                match held {
+                    // Judged again as [`ClockFit::for_rates`] judged the
+                    // first, which took the known steps into the rate.
+                    Some((FEW_ENTRIES | UNSURE, _)) if !known.is_empty() => {
+                        self.withhold_if_unsure()
+                    }
+                    Some((reason, ppm)) => self.hold(reason, ppm),
+                    None => {}
                 }
+            } else {
+                known.clear();
             }
+        } else {
+            known.clear();
         }
         let ends: Vec<f64> = self
             .breaks
@@ -834,6 +893,10 @@ impl ClockFit {
             .map(|(b, &e)| self.entry_after(e).max(b.audio_s))
             .collect();
         for (i, b) in self.breaks.iter_mut().enumerate() {
+            // A known step is at its listed second already.
+            if known.iter().any(|k| k.audio_s == b.audio_s) {
+                continue;
+            }
             let after = self
                 .entry_before
                 .get(i)
@@ -845,6 +908,7 @@ impl ClockFit {
             // log would have shown the step (#688).
             if let Some(l) = listed
                 .iter()
+                .filter(|l| !known.contains(l))
                 .filter(|l| {
                     l.audio_s > after - 1e-6
                         && l.audio_s <= end

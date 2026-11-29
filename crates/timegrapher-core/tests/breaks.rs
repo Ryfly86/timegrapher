@@ -935,3 +935,146 @@ fn a_drop_at_the_first_late_block_after_a_suspend_hides_no_gap() {
         );
     }
 }
+
+/// A take with a clock log, recorded through the recorder, that loses a
+/// read of `block` frames at a glitch every 37 s from 60 s (15 in all),
+/// read back as every surface reads a saved take: 600 s of a watch 6.0 s/d
+/// fast on a card 20 ppm slow, so 4.27 s/d on true time. Blocks arrive 0
+/// to 4 ms late, one in five on time, drawn from a fixed seed. Returns
+/// the reading and the take's clock fit.
+fn read_glitching_take(
+    name: &str,
+    block: usize,
+) -> (session::Measurement, Option<ClockFit>, Vec<f64>) {
+    use std::time::{Duration, SystemTime};
+    use timegrapher_core::capture::Block;
+    use timegrapher_core::recorder::{Recorder, SessionInfo};
+    use timegrapher_core::session::{Manifest, RecordingEntry};
+    use timegrapher_core::take::{self, EntrySettings, Given};
+    let fs = 48_000u32;
+    let audio = generate(
+        &SynthConfig {
+            duration_s: 600.0,
+            rate_s_per_day: 6.0,
+            beat_error_ms: 0.4,
+            seed: 7,
+            ..Default::default()
+        },
+        |_| 270.0,
+        |_| 0.0,
+    );
+    let base = std::env::temp_dir().join(format!("tg-glitch-rate-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let info = SessionInfo {
+        watch: String::new(),
+        position: "DU".into(),
+        lift_deg: 52.0,
+        bph: Some(28_800),
+        device: "test".into(),
+        sample_rate: fs,
+        bits: 16,
+        software: "test".into(),
+        calibre: String::new(),
+        escapement: None,
+    };
+    let mut rec = Recorder::start(&base, info).unwrap();
+    let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    let n = audio.samples.len() / block;
+    let lost: Vec<usize> = (0..15)
+        .map(|i| ((60.0 + 37.0 * i as f64) * fs as f64) as usize / block)
+        .collect();
+    let mut seed = 1u64;
+    let mut late = || {
+        // splitmix64
+        seed = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = seed;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        if z % 5 == 0 {
+            0.0
+        } else {
+            0.004 * ((z >> 8) % 10_000) as f64 / 10_000.0
+        }
+    };
+    for k in 0..n {
+        if lost.contains(&k) {
+            rec.sound_glitched();
+            continue;
+        }
+        let end = (k + 1) * block;
+        let at = end as f64 / fs as f64 * (1.0 + 20e-6) + late();
+        rec.write(&Block {
+            samples: audio.samples[k * block..end].to_vec(),
+            at: t0 + Duration::from_secs_f64(at),
+        })
+        .unwrap();
+    }
+    let dir = rec.finish(None).unwrap();
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join(take::RECORD)).unwrap()).unwrap();
+    let gaps: Vec<f64> = json["breaks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["gap_s"].as_f64().unwrap())
+        .collect();
+    let m = Manifest {
+        bph: Some(28_800),
+        ..Default::default()
+    };
+    let s = EntrySettings {
+        stream: take::stream_settings(&m, None, Given::default()),
+        card_clock: false,
+        settle_s: Some(0.0),
+    };
+    let e = RecordingEntry {
+        file: ".".into(),
+        clock: take::clock_log_in(&dir)
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+    let read = take::measure_entry(&dir, &m, &e, &s, |_| Ok(None), |_| Ok(None)).unwrap();
+    let _ = std::fs::remove_dir_all(&base);
+    (read.measurement, read.clock, gaps)
+}
+
+/// A glitch's measured gap (#2605) is a known step for the clock log's
+/// fit (#2613): the fit takes it out with the listed gap rather than
+/// fitting it, so the card's error keeps the precision of one line
+/// through the whole log, and the rate reads true on the corrected
+/// clock. Before, a 10.7 ms step bent the fitted rate (6.43 s/d, the
+/// card's error to ±13 ppm), and 0.1 s steps left the log unsure, so
+/// the take read on the card's clock (6.0 s/d, ClockUnknown).
+#[test]
+fn a_clock_log_reads_the_rate_across_glitches_that_lost_sound() {
+    for (name, block) in [("one-read", 512usize), ("tenth", 4800)] {
+        let (m, clock, gaps) = read_glitching_take(name, block);
+        let lost_s = block as f64 / 48_000.0;
+        assert_eq!(gaps.len(), 15, "{name}: {gaps:?}");
+        assert!(
+            gaps.iter().all(|g| (g - lost_s).abs() < 1e-3),
+            "{name}: {gaps:?}"
+        );
+        let clock = clock.expect("a clock log");
+        assert!(clock.corrects(), "{name}: {clock:?}");
+        assert!(
+            !m.caveats.contains(&Caveat::ClockUnknown),
+            "{name}: {:?}",
+            m.caveats
+        );
+        // One line through 60-odd entries jittered by about 1.2 ms
+        // measures the card to about 0.9 ppm (0.08 s/d).
+        assert!(clock.ppm_sd < 2.0, "{name}: {clock:?}");
+        assert!(
+            (clock.ppm + 20.0).abs() < 3.0 * clock.ppm_sd,
+            "{name}: {clock:?}"
+        );
+        let rate = m.rate_s_per_day.unwrap();
+        assert!((rate - 4.27).abs() < 0.25, "{name}: {rate}");
+        assert!(
+            (m.beat_error_ms.unwrap() - 0.4).abs() < 0.05,
+            "{name}: {m:?}"
+        );
+    }
+}
