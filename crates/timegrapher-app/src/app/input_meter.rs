@@ -166,4 +166,93 @@ mod tests {
         assert_eq!(meter.gain_set_next, None);
         assert!(meter.gain_error.is_some(), "the set waiting went");
     }
+
+    /// A level that isn't on the slider's whole steps (55% reads as 0.55,
+    /// and 0.55 * 100 isn't 55) sets nothing when the page is drawn with
+    /// no touch: no stale level written over the real one (Walter 115).
+    #[test]
+    fn the_level_is_set_only_on_a_touch() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.bench.recording.device = Some("stand".into());
+        let meter = &mut app.bench.recording.meter;
+        meter.gain_device = Some("stand".into());
+        meter.gain = Some(InputGain::SoundServer {
+            server: "PulseAudio".into(),
+        });
+        meter.gain_state = Some(GainState {
+            level: 0.55,
+            text: "55%".into(),
+            agc: None,
+        });
+        meter.gain_read_at = Instant::now();
+        let ctx = crate::app::tests::themed();
+        for _ in 0..3 {
+            let _ = ctx.run(crate::app::tests::screen(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.microphone_page(ui));
+            });
+        }
+        let meter = &app.bench.recording.meter;
+        // In tests a set is refused at once, so one asked would show here.
+        assert_eq!(meter.gain_error, None, "no set asked");
+        assert!(!app.reading_level());
+        assert_eq!(meter.gain_state.as_ref().map(|s| s.level), Some(0.55));
+    }
+
+    /// A drag on the Input Level slider sets the level where it ends
+    /// (Trevor 187): in tests the set is refused, so it shows as an error.
+    #[test]
+    fn a_drag_on_the_slider_sets_the_level() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.bench.recording.device = Some("stand".into());
+        let meter = &mut app.bench.recording.meter;
+        meter.gain_device = Some("stand".into());
+        meter.gain = Some(InputGain::SoundServer {
+            server: "PulseAudio".into(),
+        });
+        meter.gain_state = Some(GainState {
+            level: 0.55,
+            text: "55%".into(),
+            agc: None,
+        });
+        meter.gain_read_at = Instant::now();
+        let ctx = crate::app::tests::themed();
+        let mut frame = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..crate::app::tests::screen()
+            };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.microphone_page(ui));
+            })
+        };
+        let out = frame(&mut app, Vec::new());
+        // The slider sits just left of the level's words, on their row.
+        let label = out
+            .shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == "55%" => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()))
+                }
+                _ => None,
+            })
+            .expect("55% drawn");
+        let from = egui::pos2(label.left() - 40.0, label.center().y);
+        let to = egui::pos2(label.left() - 120.0, label.center().y);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(
+            &mut app,
+            vec![egui::Event::PointerMoved(from), button(from, true)],
+        );
+        assert_eq!(app.bench.recording.meter.gain_error, None, "not yet");
+        frame(&mut app, vec![egui::Event::PointerMoved(to)]);
+        frame(&mut app, vec![button(to, false)]);
+        let meter = &app.bench.recording.meter;
+        assert!(meter.gain_error.is_some(), "a set was asked");
+    }
 }

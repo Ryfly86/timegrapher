@@ -134,7 +134,11 @@ impl TimegrapherApp {
                 if let Some(set) = done.set {
                     meter.gain_error = set.err();
                 }
-                meter.gain_state = done.state;
+                // With a set waiting, this answer is older than the level
+                // asked for: the slider keeps that (Trevor 187).
+                if meter.gain_set_next.is_none() {
+                    meter.gain_state = done.state;
+                }
             }
             Err(e) => {
                 applog::error(&format!("the input level wasn't read: {e}"));
@@ -292,7 +296,10 @@ impl TimegrapherApp {
                     self.bench.recording.meter.gain_state.clone(),
                 ) {
                     (Some(_), Some(st)) => {
-                        let mut pct = st.level * 100.0;
+                        // On the slider's whole steps: 0.55 * 100 isn't one,
+                        // and the slider would snap it and say it changed
+                        // with no touch (Walter 115).
+                        let mut pct = (st.level * 100.0).round();
                         ui.spacing_mut().slider_width = (w - 64.0).max(60.0);
                         let r = ui
                             .add(
@@ -302,10 +309,10 @@ impl TimegrapherApp {
                             )
                             .on_hover_text(LEVEL_HINT);
                         ui.label(RichText::new(&st.text).color(pal.text_secondary));
-                        // Set it once the drag ends (or on a click or key),
-                        // not on every pixel.
-                        // Set off the frame, as it is read (#2736).
-                        if (r.changed() && !r.dragged()) || r.drag_stopped() {
+                        // Set once the drag ends, or on a key while the
+                        // slider has focus: only on a touch, and not on
+                        // every pixel. Off the frame, as it is read (#2736).
+                        if r.drag_stopped() || (r.changed() && !r.dragged() && r.has_focus()) {
                             applog::info(&format!("input level set to {pct:.0}%"));
                             self.read_level(Some(pct / 100.0));
                         }
