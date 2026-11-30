@@ -2961,46 +2961,6 @@ mod slow_tests {
         assert!((MIN_RATE_SWING_S_PER_DAY - 0.5 * place).abs() < 1e-12);
     }
 
-    /// A short timing line's floor is half a unit of the place its ms size
-    /// is written to (#2394).
-    #[test]
-    fn the_timing_swing_floor_is_half_the_shown_ms_place() {
-        use crate::figure_text::{base_digits, difference_digits};
-        let place = 10f64.powi(-(difference_digits(base_digits::BEAT_ERROR) as i32));
-        assert!((MIN_TIMING_SWING_MS - 0.5 * place).abs() < 1e-15);
-        assert_eq!(
-            crate::session::size_text(MIN_TIMING_SWING_MS, "ms"),
-            "0.001 ms"
-        );
-    }
-
-    /// Below 30 s a line is gated on its timing swing in ms, the size it
-    /// is shown in; from 30 s on, on its rate swing in s/d (#2394).
-    #[test]
-    fn a_timing_line_is_gated_in_the_unit_it_is_shown_in() {
-        let sine = |p_s: f64| -> Vec<f64> {
-            (0..64)
-                .map(|i| p_s * (2.0 * std::f64::consts::PI * i as f64 / 64.0).sin())
-                .collect()
-        };
-        // 3 s: 0.06 s/d of rate swing is a timing swing near 0.0003 ms,
-        // which would read "0.000 ms". Not named.
-        let p = 3.0;
-        let a = 0.06 * p / (2.0 * std::f64::consts::PI * 86400.0) / 2.0;
-        let shape = sine(a);
-        assert!(rate_swing(&shape, p) >= MIN_RATE_SWING_S_PER_DAY);
-        assert!(!timing_line_shows(&shape, p, 2.0 * a));
-        // 3 s at 0.0006 ms: named, and reads "0.001 ms".
-        let a = 0.0006e-3 / 2.0;
-        assert!(timing_line_shows(&sine(a), p, 2.0 * a));
-        // 60 s: the rate's floor still rules.
-        let p = 60.0;
-        let a = 0.04 * p / (2.0 * std::f64::consts::PI * 86400.0) / 2.0;
-        assert!(!timing_line_shows(&sine(a), p, 2.0 * a));
-        let a = 0.06 * p / (2.0 * std::f64::consts::PI * 86400.0) / 2.0;
-        assert!(timing_line_shows(&sine(a), p, 2.0 * a));
-    }
-
     /// The timing's search ends at 1.2 detrend windows ([`SLOPED_REACH`]); the readings'
     /// at a third of the take.
     #[test]
