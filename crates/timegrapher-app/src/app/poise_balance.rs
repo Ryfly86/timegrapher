@@ -272,7 +272,7 @@ fn balance_controls(ui: &mut egui::Ui, input: &BalanceIn) -> Option<BalanceActio
             }
         })
         .response
-        .on_hover_text(kind_hint(input.from_calibre.as_deref()));
+        .on_hover_text(kind_hint(b.kind, input.from_calibre.as_deref()));
     if kind != b.kind {
         action = Some(BalanceAction::Kind(kind));
     }
@@ -315,11 +315,12 @@ fn balance_controls(ui: &mut egui::Ui, input: &BalanceIn) -> Option<BalanceActio
 
 /// The kind's hover: kept with the watch, or, until then, the calibre's
 /// as its sources give it.
-fn kind_hint(from_calibre: Option<&str>) -> String {
+fn kind_hint(kind: Kind, from_calibre: Option<&str>) -> String {
     match from_calibre {
         Some(c) => format!(
-            "Balance: the kind and count the sources give for the {c}, screws evenly \
-             spaced; kept with the watch once changed here"
+            "Balance: the kind and count the sources give for the {c}, {} evenly \
+             spaced; kept with the watch once changed here",
+            kind.part().1
         ),
         None => "Balance: the kind of balance this watch has, kept with the watch".into(),
     }

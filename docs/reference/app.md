@@ -1035,8 +1035,7 @@ a wrong type, a count or place out of range) is read as no balance, hides
 nothing else, and is written back as it was until a balance is set. Builds
 before this one drop `[balance]` when they save the watch. A watch with no
 `[balance]` it can read, whose calibre's row gives a sourced balance
-(`balance` in the calibre table, #2704: Rolex 3135 and 3235, Patek Philippe
-324 S C), starts from that kind and count, evenly spaced from 12H (core
+(`balance` in the calibre table, #2704), starts from that kind and count, evenly spaced from 12H (core
 `poise_balance::of_watch`); the kind's hover then names the calibre. Nothing
 is written until the user changes the kind, the count or a place: then the
 whole balance is kept as the watch's `[balance]`, which wins from then on.

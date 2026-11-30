@@ -718,7 +718,11 @@ fn a_watch_starts_from_its_calibres_balance_until_it_keeps_its_own() {
     let b = shown.balance.clone().unwrap();
     assert_eq!((b.kind, b.screws_back_deg.len()), (Kind::Nuts, 4));
     assert_eq!(shown.from_calibre.as_deref(), Some("Rolex 3135"));
-    assert!(kind_hint(shown.from_calibre.as_deref()).contains("Rolex 3135"));
+    assert_eq!(
+        kind_hint(b.kind, shown.from_calibre.as_deref()),
+        "Balance: the kind and count the sources give for the Rolex 3135, nuts evenly \
+         spaced; kept with the watch once changed here"
+    );
     assert_eq!(kept_balance(&w), None, "shown, not kept");
     app.apply_balance_action(BalanceAction::Screw(1, 100.0), None);
     let mut moved = b;
@@ -726,7 +730,32 @@ fn a_watch_starts_from_its_calibres_balance_until_it_keeps_its_own() {
     assert_eq!(kept_balance(&w), Some(moved.clone()));
     let shown = app.poise_balance_in(&ctx, &[], None);
     assert_eq!((shown.balance, shown.from_calibre), (Some(moved), None));
-    assert!(kind_hint(None).ends_with("kept with the watch"));
+    assert_eq!(
+        kind_hint(Kind::Nuts, None),
+        "Balance: the kind of balance this watch has, kept with the watch"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A calibre with turning weights names them in the hover (Hugh 86 on
+/// #2748).
+#[test]
+fn a_calibre_with_turning_weights_names_them_in_the_hover() {
+    let (mut app, base, w) = with_library("weights");
+    let mut watch = library::Watch::read(&w).unwrap();
+    watch.calibre = Some("Patek Philippe 324 S C".into());
+    match &mut app.library {
+        Ok(Some(lib)) => lib.update(&watch).unwrap(),
+        _ => panic!("no library"),
+    }
+    let shown = app.poise_balance_in(&egui::Context::default(), &[], None);
+    let b = shown.balance.unwrap();
+    assert_eq!((b.kind, b.screws_back_deg.len()), (Kind::TurningWeights, 4));
+    assert_eq!(
+        kind_hint(b.kind, shown.from_calibre.as_deref()),
+        "Balance: the kind and count the sources give for the Patek Philippe 324 S C, \
+         weights evenly spaced; kept with the watch once changed here"
+    );
     let _ = std::fs::remove_dir_all(&base);
 }
 
