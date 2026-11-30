@@ -254,9 +254,13 @@ fn the_recording_line_gives_the_takes_sound_not_its_span_on_true_time() {
             .unwrap_or_else(|| panic!("no Recording line in {text}"))
             .to_string()
     };
+    // The bare file sits outside the take's folder, so it is read as sound
+    // files (`read_with`), not as the take's entries (#1573).
+    let alone = dir.join("alone.wav");
+    std::fs::copy(&wav, &alone).unwrap();
     let bare = [
         "long",
-        wav.to_str().unwrap(),
+        alone.to_str().unwrap(),
         "--clock",
         clock.to_str().unwrap(),
     ];
