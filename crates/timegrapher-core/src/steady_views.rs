@@ -1027,9 +1027,10 @@ pub const ISO_ABOUT: &str =
      the amplitude falls is isochronous.";
 
 /// The Curve view's note where core has no curve, saying why
-/// ([`crate::steadiness::IsoShort`], #2769): too few readings for how far
-/// the amplitude spread is a take too short, whatever its amplitude did;
-/// an amplitude that stayed within too few steps has not moved enough.
+/// ([`crate::steadiness::IsoShort`], #2769; Hugh's words): no reading
+/// with both a rate and an amplitude; too few readings for how far the
+/// amplitude spread, whatever it did; or an amplitude that stayed within
+/// too few steps, which has not moved enough.
 pub fn iso_missing(s: crate::steadiness::IsoShort) -> String {
     use crate::steadiness::{IsoShort, ISO_BIN_DEG, ISO_MIN_BINS, ISO_MIN_READINGS};
     let needs = format!(
@@ -1038,19 +1039,28 @@ pub fn iso_missing(s: crate::steadiness::IsoShort) -> String {
         deg(ISO_BIN_DEG)
     );
     match s {
+        IsoShort::Short { readings: 0, .. } => {
+            "No isochronism curve yet: no reading has both a rate and an amplitude.".to_string()
+        }
         IsoShort::Short {
             readings,
             full_steps,
         } => format!(
-            "No isochronism curve yet: the take is too short. {needs}; its {readings} readings \
-             of the rate and the amplitude fill {full_steps}."
+            "No isochronism curve yet: too few readings. {needs}; this take's {readings} \
+             readings fill {full_steps} of them. A longer take gives more."
         ),
-        IsoShort::Still { from_deg, to_deg } => format!(
-            "No isochronism curve yet: the amplitude has not moved enough. It stayed between \
-             {}° and {}°. {needs}, which a run-down over some hours gives.",
-            deg(from_deg),
-            deg(to_deg)
-        ),
+        IsoShort::Still { from_deg, to_deg } => {
+            let (from, to) = (deg(from_deg), deg(to_deg));
+            let stayed = if from == to {
+                format!("It stayed at {from}°.")
+            } else {
+                format!("It stayed between {from}° and {to}°.")
+            };
+            format!(
+                "No isochronism curve yet: the amplitude has not moved enough. {stayed} \
+                 {needs}, which a run-down over some hours gives."
+            )
+        }
     }
 }
 
@@ -2256,15 +2266,23 @@ mod tests {
     #[test]
     fn the_no_curve_note_names_its_gate() {
         use crate::steadiness::IsoShort;
+        let none = iso_missing(IsoShort::Short {
+            readings: 0,
+            full_steps: 0,
+        });
+        assert_eq!(
+            none,
+            "No isochronism curve yet: no reading has both a rate and an amplitude."
+        );
         let short = iso_missing(IsoShort::Short {
             readings: 59,
             full_steps: 0,
         });
         assert_eq!(
             short,
-            "No isochronism curve yet: the take is too short. The curve needs at least 3 steps \
-             of 2° of amplitude with 10 readings in each; its 59 readings of the rate and the \
-             amplitude fill 0."
+            "No isochronism curve yet: too few readings. The curve needs at least 3 steps of 2° \
+             of amplitude with 10 readings in each; this take's 59 readings fill 0 of them. A \
+             longer take gives more."
         );
         let still = iso_missing(IsoShort::Still {
             from_deg: 235.6,
@@ -2275,6 +2293,16 @@ mod tests {
             "No isochronism curve yet: the amplitude has not moved enough. It stayed between \
              236° and 238°. The curve needs at least 3 steps of 2° of amplitude with 10 readings \
              in each, which a run-down over some hours gives."
+        );
+        let at = iso_missing(IsoShort::Still {
+            from_deg: 236.6,
+            to_deg: 237.4,
+        });
+        assert_eq!(
+            at,
+            "No isochronism curve yet: the amplitude has not moved enough. It stayed at 237°. \
+             The curve needs at least 3 steps of 2° of amplitude with 10 readings in each, which \
+             a run-down over some hours gives."
         );
     }
 
