@@ -1333,6 +1333,30 @@ mod device {
                 .expect("a stream made late was kept");
         }
 
+        /// `Held::start` itself waits [`START_WAIT_S`], no longer and no
+        /// less, then refuses (#2688). Its make blocks and then fails, so
+        /// no sound device is needed.
+        #[test]
+        fn opening_waits_start_wait_s_then_refuses() {
+            let (go, gate) = channel::<()>();
+            let (done, result) = channel();
+            std::thread::spawn(move || {
+                let asked = Instant::now();
+                let held = Held::start(move || {
+                    let _ = gate.recv();
+                    Err("made late".into())
+                });
+                let _ = done.send((held.map(|_| ()), asked.elapsed()));
+            });
+            let wait = Duration::from_secs_f64(START_WAIT_S);
+            let (held, took) = result
+                .recv_timeout(wait + Duration::from_secs(5))
+                .expect("opening waited without end");
+            let _ = go.send(());
+            assert_eq!(held, Err(START_TEXT.to_string()));
+            assert!(took >= wait, "{took:?}");
+        }
+
         /// A stream made in time is held until its holder lets go, and one
         /// that can't be made says why.
         #[test]
