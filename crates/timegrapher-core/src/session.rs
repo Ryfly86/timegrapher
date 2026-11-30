@@ -446,9 +446,23 @@ pub struct Measurement {
     pub confidence: Option<crate::confidence::Confidence>,
     /// What limits how far the readings can be trusted.
     pub caveats: Vec<crate::measure::Caveat>,
+    /// Whether the verdict still waits ([`crate::measure::verdict_heard`]):
+    /// no watch is heard yet, however `watch_heard` reads (#2333).
+    #[serde(skip)]
+    pub awaiting: bool,
+    /// On Auto, whether the log's beat rate was only guessed
+    /// ([`BeatLog::rate_guessed`], Norm on #2548).
+    #[serde(skip)]
+    pub rate_guessed: bool,
 }
 
 impl Measurement {
+    /// Whether a watch is heard: the verdict says so and no longer waits
+    /// ([`Self::awaiting`]), as [`crate::analysis::Summary::heard_as_watch`].
+    pub fn heard_as_watch(&self) -> bool {
+        self.watch_heard && !self.awaiting
+    }
+
     /// The beat rate heard over this measurement where it is read against
     /// `bph` (#2223): from its rate, on its clock, and the rate's ±. None
     /// when no rate is read.
@@ -1267,6 +1281,8 @@ pub fn measure_reading(
         },
         confidence: None,
         caveats: Vec::new(),
+        awaiting,
+        rate_guessed: log.rate_guessed,
     };
     // The take's windows nearest the stretch, to borrow the ±'s noise
     // from where it holds too few values (#1470).
@@ -1363,7 +1379,7 @@ pub fn measure_reading(
         );
     }
     // No regular beat, or no verdict yet (#2014): no figures.
-    if !m.watch_heard || awaiting {
+    if !m.heard_as_watch() {
         m.rate_s_per_day = None;
         m.beat_error_ms = None;
         m.beat_error_unlock_ms = None;
@@ -1394,7 +1410,7 @@ pub fn measure_reading(
     );
     // A reading still waiting has no figure for a window count to qualify
     // (#2333).
-    if m.watch_heard && !awaiting {
+    if m.heard_as_watch() {
         for (reading, coverage) in [
             (crate::confidence::Figure::Rate, m.coverage.rate),
             (crate::confidence::Figure::Amplitude, m.coverage.amplitude),
@@ -1415,14 +1431,14 @@ pub fn measure_reading(
     if let Some(caveat) = log.escapement.beat_error_caveat(
         m.beat_error_source,
         figures.drop_why(),
-        m.watch_heard && !awaiting,
+        m.heard_as_watch(),
     ) {
         crate::measure::add(&mut m.caveats, caveat);
     }
     if let Some(caveat) = log.escapement.amplitude_caveat(m.amplitude_deg.is_some()) {
         crate::measure::add(&mut m.caveats, caveat);
     }
-    let read = m.watch_heard && !awaiting;
+    let read = m.heard_as_watch();
     say_out_of_range_floored(&mut m.caveats, &amp, &figures, cells, read);
     m
 }

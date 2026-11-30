@@ -473,7 +473,7 @@ fn open_adds_a_recording_to_a_watch_asking_only_for_what_is_missing() {
     let m: Manifest = toml::from_str(&text).unwrap();
     assert_eq!((m.bph, m.lift), (Some(28800), Some(50.0)));
     assert_eq!(m.recordings[0].position.as_deref(), Some("CL"));
-    assert!(started_in(&take).is_some());
+    assert!(library::started_utc_in(&take).is_some());
     // What is in the watches already opens straight away.
     assert!(app.open_ask_for(&take).is_none());
     let _ = std::fs::remove_dir_all(&base);

@@ -2497,3 +2497,34 @@ fn a_take_being_recorded_is_not_renamed_moved_deleted_or_replaced() {
     assert!(!t.exists() && moved.is_dir());
     let _ = fs::remove_dir_all(&root);
 }
+
+/// A take's start is read one way (#2647): the folder reader the app and
+/// Compare With call says what the library's listing of the take says,
+/// and nothing when session.json is missing, unreadable, has no
+/// `started_utc` or holds it as something other than text.
+#[test]
+fn a_takes_start_is_read_one_way() {
+    let dir = scratch("started-utc");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("session.toml"),
+        "bph = 28800\n\n[[recording]]\nfile = 'take.wav'\nposition = 'DU'\n",
+    )
+    .unwrap();
+    assert_eq!(started_utc_in(&dir), None);
+    for (json, started) in [
+        (
+            r#"{"started_utc":"2026-11-07T01:30:00Z"}"#,
+            Some("2026-11-07T01:30:00Z"),
+        ),
+        (r#"{"duration_s":60.0}"#, None),
+        (r#"{"started_utc":17}"#, None),
+        ("not json", None),
+    ] {
+        fs::write(dir.join("session.json"), json).unwrap();
+        assert_eq!(started_utc_in(&dir).as_deref(), started, "{json}");
+        let listed = read_take(&dir, 0).unwrap().started_utc;
+        assert_eq!(listed.as_deref(), started, "{json}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

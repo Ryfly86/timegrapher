@@ -2708,6 +2708,21 @@ fn kept_length(dir: &Path) -> Option<f64> {
     }
 }
 
+/// When a take began, as its `session.json` (`about`, read) says: its
+/// `started_utc`. The one reading of it, for the library, the app and
+/// Compare With alike (#2647).
+pub fn started_utc_of(about: &serde_json::Value) -> Option<String> {
+    about.get("started_utc")?.as_str().map(str::to_string)
+}
+
+/// When the take in folder `dir` began, from its `session.json`
+/// ([`started_utc_of`]). None when the file is missing, can't be read or
+/// doesn't say.
+pub fn started_utc_in(dir: &Path) -> Option<String> {
+    let bytes = fs::read(dir.join(take::RECORD)).ok()?;
+    started_utc_of(&serde_json::from_slice(&bytes).ok()?)
+}
+
 /// What a take folder says about itself.
 #[cfg(test)]
 fn read_take(dir: &Path, bytes: u64) -> Result<Take, String> {
@@ -2795,11 +2810,7 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
                     .and_then(|v| Some(crate::clockstore::correct_rate(v, ppm()?))),
             }
         });
-    let started_utc = about
-        .as_ref()
-        .and_then(|a| a.get("started_utc"))
-        .and_then(|v| v.as_str())
-        .map(str::to_string);
+    let started_utc = about.as_ref().and_then(started_utc_of);
     let name = file_name(dir);
     let take = Take {
         named_start: started_utc.is_none().then(|| named_start(&name)).flatten(),

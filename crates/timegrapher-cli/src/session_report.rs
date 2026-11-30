@@ -968,14 +968,14 @@ mod tests {
     fn session_of(readings: Vec<Reading>) -> Session<'static> {
         let report = session::evaluate(&readings);
         Session {
-            schema: "timegrapher.session/3".into(),
+            schema: "timegrapher.session/4".into(),
             software: serde_json::json!({}),
             input: serde_json::json!({}),
             watch: None,
             calibre: None,
             owner: None,
             notes: None,
-            bph: 28800,
+            bph: Some(28800),
             lift_deg: 52.0,
             lift_known: true,
             left_out: Vec::new(),
