@@ -268,7 +268,7 @@ pub const TOOLS: &[ToolSpec] = &[
                 Kind::Number,
                 Arg::Flag("--reading"),
                 false,
-                "Length of each rate reading in seconds (10 if left out).",
+                "Length of each rate reading in seconds (10 if left out); also the Average Over of the readings that say where a watch is heard.",
             ),
             p(
                 "maps",
