@@ -25,7 +25,7 @@ def successful_run():
 
 def successful_jobs():
     jobs = [dict(name=name, head_sha=SHA, run_attempt=1, status="completed",
-                 conclusion="success") for name in gate.REQUIRED_JOBS]
+                 conclusion="success") for name in gate.MACOS_HALVES + gate.REQUIRED_JOBS]
     jobs[-1]["steps"] = [dict(name=gate.EQUIVALENCE_STEP, status="completed",
                               conclusion="success")]
     return jobs
@@ -115,6 +115,18 @@ class GateTests(unittest.TestCase):
             self.assertEqual(run["id"], 42)
             self.assertEqual(tuple(names), gate.REQUIRED_JOBS)
             self.assertIn("filter=latest", api.calls[1])
+
+    def test_macos_halves_skipped_as_already_tested_fail(self):
+        for half in gate.MACOS_HALVES:
+            for change in ({"conclusion": "skipped"}, {"run_attempt": 2}, None):
+                jobs = successful_jobs()
+                index = [j["name"] for j in jobs].index(half)
+                if change is None:
+                    del jobs[index]
+                else:
+                    jobs[index].update(change)
+                with self.assertRaisesRegex(gate.GateError, "by hand"):
+                    gate.check(FakeAPI(jobs=jobs), SHA, log=lambda _: None)
 
     def test_no_matching_run_and_wrong_identity_fail(self):
         for field, value in [("head_sha", "b" * 40), ("event", "pull_request"),
