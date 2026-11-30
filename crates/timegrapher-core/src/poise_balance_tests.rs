@@ -513,7 +513,7 @@ fn a_trial_is_kept_only_where_the_watches_folder_may_be_written() {
     let w = lib.add(&Watch::new("Screwed")).unwrap();
     let t = w.join(TAKES).join("t1");
     fs::create_dir_all(&t).unwrap();
-    let u = lib.unsorted_dir().unwrap().join(TAKES).join("u1");
+    let u = lib.unsorted_dir().unwrap().join("u1");
     fs::create_dir_all(&u).unwrap();
     let trial = KeptTrial::new(90.0, Act::Removed, &Balance::new(Kind::PlainRim)).unwrap();
     assert!(lib.keep_trial(&u, &trial).is_err(), "not into Unsorted");

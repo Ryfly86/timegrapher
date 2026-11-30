@@ -652,3 +652,279 @@ fn heavy_and_light_are_clear_of_the_rim_and_the_arm() {
         }
     }
 }
+
+/// A library with watch "W" picked in Watches, and its folder.
+fn with_library(tag: &str) -> (TimegrapherApp, PathBuf, PathBuf) {
+    let base = std::env::temp_dir().join(format!("otg-app-bal-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    let w = lib.add(&library::Watch::new("W")).unwrap();
+    let id = lib.find("W").unwrap().watch.id.clone();
+    drop(lib);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(root));
+    app.pick_watch(&id);
+    (app, base, w)
+}
+
+fn kept_balance(w: &Path) -> Option<Balance> {
+    library::Watch::read(w).unwrap().balance()
+}
+
+/// The kind, the screw count and a dragged screw are each kept in the
+/// watch's `watch.toml`, and a count out of range is refused (Trevor 155
+/// on #2690).
+#[test]
+fn the_balance_set_in_the_view_is_kept_with_the_watch() {
+    let (mut app, base, w) = with_library("kept");
+    assert_eq!(kept_balance(&w), None);
+    app.apply_balance_action(BalanceAction::Kind(Kind::Screws), None);
+    assert_eq!(kept_balance(&w), Some(Balance::new(Kind::Screws)));
+    app.apply_balance_action(BalanceAction::Count(6), None);
+    assert_eq!(kept_balance(&w), Some(screwed(6)));
+    app.apply_balance_action(BalanceAction::Screw(2, 130.0), None);
+    let mut moved = screwed(6);
+    moved.move_screw(2, 130.0);
+    assert_eq!(kept_balance(&w), Some(moved.clone()));
+    app.apply_balance_action(BalanceAction::Count(40), None);
+    assert_eq!(kept_balance(&w), Some(moved), "refused, unchanged");
+    app.apply_balance_action(BalanceAction::Kind(Kind::PlainRim), None);
+    assert_eq!(kept_balance(&w), Some(Balance::new(Kind::PlainRim)));
+    // Record Trial… with no kept test opens nothing.
+    app.apply_balance_action(BalanceAction::RecordTrial, Some(0.0));
+    assert!(app.bench.test.poise_trial.dialog.is_none());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Record Trial…'s greyed reasons with nothing kept (Trevor 155 on
+/// #2690): no watch, no heavy spot named, the test not kept yet.
+#[test]
+fn record_trial_says_why_it_waits() {
+    let ctx = egui::Context::default();
+    let mut bare = TimegrapherApp::with_devices(Vec::new(), None);
+    assert_eq!(
+        bare.poise_balance_in(&ctx, &[], Some(0.0)).can_trial,
+        Err("Pick the watch in Watches first".into())
+    );
+    let (mut app, base, _) = with_library("why");
+    assert_eq!(
+        app.poise_balance_in(&ctx, &[], None).can_trial,
+        Err("A trial is recorded after a test that names a heavy spot".into())
+    );
+    assert_eq!(
+        app.poise_balance_in(&ctx, &[], Some(0.0)).can_trial,
+        Err("Keep the test first: the trial is kept with its take".into())
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The answer for `readings` once the kept test is read in the
+/// background.
+fn answered(app: &mut TimegrapherApp, ctx: &egui::Context, readings: &[Reading]) -> BalanceIn {
+    let t = std::time::Instant::now();
+    loop {
+        let got = app.poise_balance_in(ctx, readings, Some(180.0));
+        if got.correction.is_some() || t.elapsed().as_secs() > 120 {
+            return got;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Two kept Dynamic Poise tests of a watch, a trial kept with the older:
+/// the newer, opened, is set against it by core's `correct` on the two,
+/// in the Trial row and Info; its readings changed, the answer follows;
+/// a trial recorded makes the pane look again; and each greyed reason
+/// of a kept test (Trevor 155 on #2690).
+#[test]
+fn a_kept_trial_sets_the_next_kept_test_against_it() {
+    let Kept {
+        mut app,
+        base,
+        made,
+        saved,
+        newer,
+        rim,
+        trial,
+    } = two_kept_tests();
+    let ctx = egui::Context::default();
+    let readings = app
+        .free_table(&ctx)
+        .expect("the opened test's stops")
+        .upright
+        .0;
+    let got = answered(&mut app, &ctx, &readings);
+    // Both tests are the same take: the older reads as the newer does.
+    let state = State::of(&readings, None);
+    let want = poise_correction::correct(&state, &state, None, &trial.trial(), None, None);
+    let c = got.correction.expect("an answer");
+    assert_eq!((&c.text, &c.short_text), (&want.text, &want.short_text));
+    assert_eq!(got.trial, Some(trial.clone()));
+    assert_eq!(got.can_trial, Ok(()));
+    // Record Trial… opens its dialog on the take on show, at the heavy
+    // spot.
+    app.apply_balance_action(BalanceAction::RecordTrial, Some(180.0));
+    let d = app
+        .bench
+        .test
+        .poise_trial
+        .dialog
+        .take()
+        .expect("the dialog");
+    assert_eq!(
+        (d.take.as_path(), d.back_deg),
+        (newer.as_path(), back_view_deg(180.0))
+    );
+    // In the pane: the Trial row and Info.
+    app.bench.panes_view.poise_views.0 = [true, false, true];
+    app.bench.panes_view.poise_info = true;
+    let drawn = crate::app::poise_tests::draw(&mut app, Pane::DynamicPoise);
+    let lines: Vec<&str> = drawn.lines().collect();
+    assert!(lines.contains(&"Trial"), "the row's name: {drawn}");
+    assert!(lines.contains(&c.short_text.as_str()), "the row: {drawn}");
+    assert!(drawn.contains(&c.text), "Info: {drawn}");
+    // Fewer stops: worked out again on them.
+    let fewer = &readings[..6];
+    let got = answered(&mut app, &ctx, fewer);
+    let want = poise_correction::correct(
+        &state,
+        &State::of(fewer, None),
+        None,
+        &trial.trial(),
+        None,
+        None,
+    );
+    assert_eq!(got.correction.map(|c| c.text), Some(want.text));
+    // A trial recorded: looked for again.
+    let rev = app.bench.test.poise_trial.rev;
+    app.record_trial(&TrialDialog {
+        take: newer.clone(),
+        balance: rim.clone(),
+        heavy_deg: 180.0,
+        back_deg: 0.0,
+        act: Act::Removed,
+    });
+    assert_eq!(app.bench.test.poise_trial.rev, rev + 1);
+    app.poise_balance_in(&ctx, &readings, Some(180.0));
+    let found = app.bench.test.poise_trial.found.as_ref().unwrap();
+    assert_eq!(found.0.rev, rev + 1, "looked for again");
+    greyed_for_a_kept_test(&mut app, &ctx, (&readings, &base, &saved));
+    let _ = (
+        std::fs::remove_dir_all(&base),
+        std::fs::remove_dir_all(&made),
+    );
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let dest = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &dest);
+        } else {
+            std::fs::copy(e.path(), dest).unwrap();
+        }
+    }
+}
+
+/// Two kept Dynamic Poise tests of watch "W", the same take twice, a
+/// trial on the older, the newer opened.
+struct Kept {
+    app: TimegrapherApp,
+    base: PathBuf,
+    made: PathBuf,
+    saved: PathBuf,
+    newer: PathBuf,
+    rim: Balance,
+    trial: KeptTrial,
+}
+
+fn two_kept_tests() -> Kept {
+    let order = guided::Kind::Poise.order();
+    let (first, made) = crate::app::poise_tests::saved_and_opened("trial2690", order);
+    let saved = PathBuf::from(&first.bench.keeping.opened_path);
+    drop(first);
+    let (mut app, base, w) = with_library("trial");
+    let takes = w.join(library::TAKES);
+    let (older, newer) = (
+        takes.join("2026-11-01 10.00"),
+        takes.join("2026-11-02 10.00"),
+    );
+    for t in [&older, &newer] {
+        copy_dir(&saved, t);
+        std::fs::write(t.join(library::POISE_TEST_FILE), library::POISE_TEST_TEXT).unwrap();
+    }
+    let rim = Balance::new(Kind::PlainRim);
+    let trial = KeptTrial::new(0.0, Act::Removed, &rim).unwrap();
+    let root = base.join("Timegrapher Data");
+    match &app.library {
+        Ok(Some(lib)) => lib.keep_trial(&older, &trial).unwrap(),
+        _ => panic!("no library"),
+    }
+    app.use_library(Some(root));
+    let id = app
+        .library
+        .as_ref()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .find("W")
+        .unwrap()
+        .watch
+        .id
+        .clone();
+    app.pick_watch(&id);
+    app.start_batch(&newer);
+    let t = std::time::Instant::now();
+    while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 300 {
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(app.take_on_show().as_deref(), Some(newer.as_path()));
+    Kept {
+        app,
+        base,
+        made,
+        saved,
+        newer,
+        rim,
+        trial,
+    }
+}
+
+/// Each greyed reason of a kept test: read-only, listening, and a take
+/// outside the watches.
+fn greyed_for_a_kept_test(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+    (readings, base, saved): (&[Reading], &Path, &Path),
+) {
+    // Greyed: read-only, then listening.
+    if let Ok(Some(lib)) = &mut app.library {
+        lib.read_only = Some("Another copy of the app has it open".into());
+    }
+    let why = app.poise_balance_in(ctx, readings, Some(180.0)).can_trial;
+    assert_eq!(why, Err("Another copy of the app has it open".into()));
+    if let Ok(Some(lib)) = &mut app.library {
+        lib.read_only = None;
+    }
+    let _tx = crate::app::tests::queued_capture(app, base);
+    let why = app.poise_balance_in(ctx, readings, Some(180.0)).can_trial;
+    assert_eq!(why, Err("Stop listening first".into()));
+    app.bench.recording.capture = None;
+    // A take outside the watches: no watch, so no trial.
+    app.start_batch(saved);
+    let t = std::time::Instant::now();
+    while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 300 {
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(app.take_on_show().as_deref(), Some(saved));
+    let why = app.poise_balance_in(ctx, readings, Some(180.0)).can_trial;
+    assert_eq!(
+        why,
+        Err("The test is not kept in a watch: move its take into the watch first".into())
+    );
+}
