@@ -2825,13 +2825,6 @@ struct Fill {
     duration_s: f64,
 }
 
-/// When the take in `dir` started, from its session.json.
-fn started_in(dir: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(dir.join("session.json")).ok()?;
-    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
-    v.get("started_utc")?.as_str().map(str::to_string)
-}
-
 /// The session.json for a take given `fill`: the one at `existing`, if
 /// there is one, with its start and length added where it has none.
 fn with_start(existing: Option<&Path>, fill: &Fill) -> Result<String, String> {

@@ -44,15 +44,8 @@ pub(super) fn full_wind_of_take(
     m: &Manifest,
     settings: take::EntrySettings,
 ) -> Result<guided::FullWind, String> {
-    let about: Option<serde_json::Value> = std::fs::read_to_string(dir.join("session.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok());
-    let began_utc = about
-        .as_ref()
-        .and_then(|a| a.get("started_utc"))
-        .and_then(|v| v.as_str())
-        .ok_or("its session.json doesn't say when it began")?
-        .to_string();
+    let began_utc =
+        library::started_utc_in(dir).ok_or("its session.json doesn't say when it began")?;
     let began_unix = timegrapher_core::full_wind::unix_of_utc(&began_utc)
         .ok_or_else(|| format!("its start time {began_utc} can't be read"))?;
     let (bph, lift) = (
