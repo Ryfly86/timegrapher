@@ -365,7 +365,9 @@ pub struct Cycle {
     /// Where the period was found; for a cycle moved to half the period
     /// found (an odd number of readings a turn), where that period was.
     pub source: CycleSource,
-    /// A wheel whose turn is within 6% of the period.
+    /// A wheel this period is, by the one match rule
+    /// (`longterm::wheel_named`): within the search's resolution over the
+    /// readings' span or 1% of the wheel's turn, whichever is wider.
     pub wheel: Option<String>,
     /// A shorter cycle inside this one, when the period is a whole number
     /// of its turns (`turns`) and it explains at least half as much on its
