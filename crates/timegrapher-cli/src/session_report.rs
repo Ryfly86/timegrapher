@@ -798,7 +798,8 @@ fn isochronism_section(sn: &Session) -> String {
 /// The Dynamic Poise fit of each state of wind that gives one, in core's
 /// words ([`timegrapher_core::poise::PoiseFit::text`]), then the
 /// two-amplitude comparison in its own
-/// ([`timegrapher_core::poise_compare::Comparison::text`]).
+/// ([`timegrapher_core::poise_compare::Comparison::text`]), then the trial
+/// correction in its own ([`timegrapher_core::poise_correction::Correction::text`]).
 fn poise_section(sn: &Session) -> String {
     let mut body = String::new();
     for p in &sn.poise {
@@ -814,6 +815,13 @@ fn poise_section(sn: &Session) -> String {
             body,
             "<h3>Dynamic Poise at two amplitudes</h3><p>{}</p>",
             esc(&c.text)
+        );
+    }
+    if let Some(t) = &sn.poise_trial {
+        let _ = write!(
+            body,
+            "<h3>Dynamic Poise trial correction</h3><p>{}</p>",
+            esc(t.text())
         );
     }
     body
@@ -990,6 +998,7 @@ mod tests {
             left_out: Vec::new(),
             poise: timegrapher_core::poise::by_state(&readings),
             poise_compare: timegrapher_core::poise_compare::compare_states(&readings, None),
+            poise_trial: None,
             text_reports: Vec::new(),
             report,
             power_reserve: None,

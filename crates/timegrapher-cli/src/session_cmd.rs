@@ -19,6 +19,10 @@ use timegrapher_core::{analysis_take, audio, csv, power_reserve, take, twostate}
 
 pub use timegrapher_core::take::MANIFEST;
 
+#[path = "session_trial.rs"]
+mod trial;
+pub use trial::PoiseTrial;
+
 pub struct Options {
     pub bph: Option<u32>,
     pub lift: Option<f64>,
@@ -905,6 +909,12 @@ pub struct Session<'a> {
     /// ([`timegrapher_core::poise_compare::compare_states`], #2672).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub poise_compare: Option<timegrapher_core::poise_compare::Comparison>,
+    /// The trial correction of a Dynamic Poise take kept in a Watches
+    /// folder after a kept trial: how much more to correct the heavy spot
+    /// ([`timegrapher_core::poise_correction::correct`], #2672), or why it
+    /// can't be given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poise_trial: Option<PoiseTrial>,
     /// The plain-text reports ([`text_reports`]), each written to its
     /// `file` beside `report.html`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1013,6 +1023,7 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         lift_known: lift_known(&ctx, cal),
         poise: timegrapher_core::poise::by_state(&readings),
         poise_compare: timegrapher_core::poise_compare::compare_states(&readings, None),
+        poise_trial: None,
         readings,
         left_out,
         report,
@@ -1024,8 +1035,13 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         .or(long_run),
         text_reports: Vec::new(),
     };
+    let poise_trial = take_folder(paths).and_then(|folder| {
+        let prior = s.poise_compare.as_ref().map(|c| &c.outcome);
+        trial::of_take(&folder, &s.readings, prior, o)
+    });
     let s = Session {
         text_reports: text_reports(&s, &base),
+        poise_trial,
         ..s
     };
     write_out(&s, o, &base)
@@ -1385,6 +1401,10 @@ fn print_poise(s: &Session) {
     if let Some(c) = &s.poise_compare {
         println!();
         println!("Poise at two amplitudes: {}", c.text);
+    }
+    if let Some(t) = &s.poise_trial {
+        println!();
+        println!("Poise trial correction: {}", t.text());
     }
 }
 
@@ -2407,6 +2427,7 @@ mod tests {
             power_reserve: Some(r),
             poise: Vec::new(),
             poise_compare: None,
+            poise_trial: None,
             text_reports: Vec::new(),
         };
         let v = serde_json::to_value(&s).unwrap();
@@ -2555,6 +2576,7 @@ mod tests {
             power_reserve: None,
             poise: Vec::new(),
             poise_compare: None,
+            poise_trial: None,
             text_reports: Vec::new(),
         };
         let html = crate::session_report::html(&s);
