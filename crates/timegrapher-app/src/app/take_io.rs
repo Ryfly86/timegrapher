@@ -2432,12 +2432,14 @@ impl TimegrapherApp {
                         trend,
                         clock,
                         clock_source,
+                        usb_not_used,
                         breaks,
                         unlisted,
                         profiles,
                         unkept: _,
                     } = o;
                     self.put_take_clock(clock, clock_source);
+                    self.bench.take.take_usb_not_used = usb_not_used;
                     self.put_take_breaks(Some(breaks), unlisted);
                     // Read again at a new beat rate: the positions as they were.
                     let carried = self.bench.take.carried_positions.take();
@@ -2674,6 +2676,8 @@ pub(super) struct Opened {
     pub(super) clock: Option<timegrapher_core::clock::ClockFit>,
     /// Where the clock came from, in core's words.
     clock_source: Option<String>,
+    /// Its USB lines, when core keeps them out of its clock (#2298).
+    usb_not_used: Option<timegrapher_core::usbclock::UsbClock>,
     pub(super) breaks: Vec<timegrapher_core::breaks::Break>,
     pub(super) unlisted: Option<timegrapher_core::breaks::Unlisted>,
     profiles: Option<Vec<analysis_take::StretchProfiles>>,
@@ -2922,6 +2926,7 @@ pub(super) fn open_in_background(
                         trend,
                         clock: o.clock,
                         clock_source: o.clock_source,
+                        usb_not_used: o.usb_not_used,
                         breaks: o.breaks,
                         unlisted: o.unlisted,
                         profiles: o.profiles,
