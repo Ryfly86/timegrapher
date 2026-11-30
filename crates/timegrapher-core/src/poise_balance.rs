@@ -467,6 +467,67 @@ pub const TRIAL_FILE: &str = "poise-trial.json";
 /// [`TRIAL_FILE`]'s format.
 pub const TRIAL_FORMAT: &str = "timegrapher.poise-trial/1";
 
+/// Where the balance a watch starts from comes from (#2704 item 1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartsFrom {
+    /// The watch's own `[balance]`, which always wins.
+    Watch,
+    /// The sourced kind and count of the watch's calibre, by its name:
+    /// the calibre's design, not where this watch's screws sit.
+    Calibre(String),
+    /// Nothing given: a plain rim.
+    Nothing,
+}
+
+impl Kind {
+    /// The kind a calibre row names
+    /// ([`crate::calibres::CalibreBalance::kind`]); None for one this build
+    /// doesn't know.
+    pub fn of_calibre(kind: &str) -> Option<Kind> {
+        match kind {
+            "screws" => Some(Kind::Screws),
+            "nuts" => Some(Kind::Nuts),
+            "turning_weights" => Some(Kind::TurningWeights),
+            _ => None,
+        }
+    }
+}
+
+impl Balance {
+    /// A calibre's balance as its sources give it: its kind, with its
+    /// count evenly spaced from 12H, none a timing screw. None for a kind
+    /// or count this build can't draw.
+    pub fn of_calibre(c: &crate::calibres::CalibreBalance) -> Option<Balance> {
+        let mut b = Balance::new(Kind::of_calibre(&c.kind)?);
+        b.set_count(usize::from(c.count)).ok()?;
+        Some(b)
+    }
+}
+
+/// The balance the Dynamic Poise pane starts `watch` from, and where it
+/// comes from (#2704 item 1): the watch's own `[balance]` where kept and
+/// usable, which always wins; else its calibre's sourced kind and count
+/// (the table's, through `user`'s catalogue); else a plain rim. Where the
+/// screws sit is a fact about one watch, so a calibre's are evenly spaced
+/// until moved, and the first change keeps the whole balance with the
+/// watch.
+pub fn of_watch(
+    watch: &crate::library::Watch,
+    user: &crate::calibre_store::UserCalibres,
+) -> (Balance, StartsFrom) {
+    if let Some(b) = watch.balance() {
+        return (b, StartsFrom::Watch);
+    }
+    let cat = crate::calibre_store::Catalog::new(user);
+    let given = cat
+        .find(watch.calibre.as_deref().unwrap_or_default())
+        .and_then(|e| Some((e.name().to_string(), Balance::of_calibre(e.balance()?)?)));
+    match given {
+        Some((name, b)) => (b, StartsFrom::Calibre(name)),
+        None => (Balance::new(Kind::PlainRim), StartsFrom::Nothing),
+    }
+}
+
 /// A trial correction as kept with a test's take: where, what, and the
 /// balance as it was then, so a later change to the watch's screws
 /// doesn't change what the trial was.

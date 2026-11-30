@@ -100,6 +100,7 @@ fn screwed(n: usize) -> Balance {
 fn input(balance: Option<Balance>) -> BalanceIn {
     BalanceIn {
         balance,
+        from_calibre: None,
         correction: None,
         trial: None,
         can_trial: Err("not here".into()),
@@ -696,6 +697,81 @@ fn the_balance_set_in_the_view_is_kept_with_the_watch() {
     // Record Trial… with no kept test opens nothing.
     app.apply_balance_action(BalanceAction::RecordTrial, Some(0.0));
     assert!(app.bench.test.poise_trial.dialog.is_none());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A watch of a calibre whose sources give its balance (#2704 item 1)
+/// starts from that kind and count, its hover naming the calibre; the
+/// first change keeps the whole balance with the watch, which wins from
+/// then on, and the hover says so.
+#[test]
+fn a_watch_starts_from_its_calibres_balance_until_it_keeps_its_own() {
+    let (mut app, base, w) = with_library("calibre");
+    let mut watch = library::Watch::read(&w).unwrap();
+    watch.calibre = Some("Rolex 3135".into());
+    match &mut app.library {
+        Ok(Some(lib)) => lib.update(&watch).unwrap(),
+        _ => panic!("no library"),
+    }
+    let ctx = egui::Context::default();
+    let shown = app.poise_balance_in(&ctx, &[], None);
+    let b = shown.balance.clone().unwrap();
+    assert_eq!((b.kind, b.screws_back_deg.len()), (Kind::Nuts, 4));
+    assert_eq!(shown.from_calibre.as_deref(), Some("Rolex 3135"));
+    assert_eq!(
+        kind_hint(b.kind, shown.from_calibre.as_deref()),
+        "Balance: the kind and count the sources give for the Rolex 3135, nuts evenly \
+         spaced; kept with the watch once changed here"
+    );
+    assert_eq!(kept_balance(&w), None, "shown, not kept");
+    app.apply_balance_action(BalanceAction::Screw(1, 100.0), None);
+    let mut moved = b;
+    moved.move_screw(1, 100.0);
+    assert_eq!(kept_balance(&w), Some(moved.clone()));
+    let shown = app.poise_balance_in(&ctx, &[], None);
+    assert_eq!((shown.balance, shown.from_calibre), (Some(moved), None));
+    assert_eq!(
+        kind_hint(Kind::Nuts, None),
+        "Balance: the kind of balance this watch has, kept with the watch"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The kind's drop-down shows the hover for the balance drawn: a
+/// calibre's nuts are named there (Trevor 173 on #2748).
+#[test]
+fn the_kind_drop_downs_hover_names_the_calibres_parts() {
+    let mut inp = input(Some(Balance::new(Kind::Nuts)));
+    inp.from_calibre = Some("Rolex 3135".into());
+    let (shapes, _, _) = drawn(&inp, None, 420.0, &[]);
+    let at = text_at(&shapes, "Nuts");
+    let over = vec![egui::Event::PointerMoved(at)];
+    let (shapes, _, _) = drawn(&inp, None, 420.0, &[over, vec![], vec![], vec![]]);
+    let want = kind_hint(Kind::Nuts, Some("Rolex 3135"));
+    assert!(want.contains("nuts evenly spaced"));
+    let words: Vec<String> = texts(&shapes).into_iter().map(|t| t.0).collect();
+    assert!(words.contains(&want), "{words:?}");
+}
+
+/// A calibre with turning weights names them in the hover (Hugh 86 on
+/// #2748).
+#[test]
+fn a_calibre_with_turning_weights_names_them_in_the_hover() {
+    let (mut app, base, w) = with_library("weights");
+    let mut watch = library::Watch::read(&w).unwrap();
+    watch.calibre = Some("Patek Philippe 324 S C".into());
+    match &mut app.library {
+        Ok(Some(lib)) => lib.update(&watch).unwrap(),
+        _ => panic!("no library"),
+    }
+    let shown = app.poise_balance_in(&egui::Context::default(), &[], None);
+    let b = shown.balance.unwrap();
+    assert_eq!((b.kind, b.screws_back_deg.len()), (Kind::TurningWeights, 4));
+    assert_eq!(
+        kind_hint(b.kind, shown.from_calibre.as_deref()),
+        "Balance: the kind and count the sources give for the Patek Philippe 324 S C, \
+         weights evenly spaced; kept with the watch once changed here"
+    );
     let _ = std::fs::remove_dir_all(&base);
 }
 

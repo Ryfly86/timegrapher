@@ -765,3 +765,78 @@ fn a_watch_keeps_its_timing_screws() {
         "{text}"
     );
 }
+
+fn calibre_balance(kind: &str, count: u8) -> crate::calibres::CalibreBalance {
+    crate::calibres::CalibreBalance {
+        kind: kind.into(),
+        count,
+        sources: Vec::new(),
+    }
+}
+
+/// A calibre's sourced balance (#2704 item 1) gives its kind with its
+/// count evenly spaced from 12H, none a timing screw; a kind this build
+/// doesn't know, or a count it can't draw, gives none.
+#[test]
+fn a_calibres_balance_is_its_kind_and_count_evenly_spaced() {
+    for (kind, want) in [
+        ("screws", Kind::Screws),
+        ("nuts", Kind::Nuts),
+        ("turning_weights", Kind::TurningWeights),
+    ] {
+        let b = Balance::of_calibre(&calibre_balance(kind, 6)).unwrap();
+        assert_eq!(b.kind, want);
+        assert_eq!(b.screws_back_deg, even_screws(6));
+        assert!(b.timing_screws.is_empty() && b.usable());
+    }
+    assert_eq!(Kind::of_calibre("plain_rim"), None, "no row names a rim");
+    assert_eq!(Kind::of_calibre("Screws"), None);
+    assert_eq!(Balance::of_calibre(&calibre_balance("gyro", 4)), None);
+    assert_eq!(Balance::of_calibre(&calibre_balance("nuts", 1)), None);
+    assert_eq!(Balance::of_calibre(&calibre_balance("nuts", 25)), None);
+}
+
+/// Harold's rule on #2704: the watch's own `[balance]` always wins; with
+/// none, its calibre's sourced kind and count (a family name finds the
+/// row); with neither, or a calibre with no sourced balance, or one of
+/// the user's own, a plain rim.
+#[test]
+fn a_watch_starts_from_its_own_balance_else_its_calibres() {
+    let user = crate::calibre_store::UserCalibres::default();
+    let mut w = Watch::new("W");
+    assert_eq!(
+        of_watch(&w, &user),
+        (Balance::new(Kind::PlainRim), StartsFrom::Nothing)
+    );
+    w.calibre = Some("Rolex 3135".into());
+    let (b, from) = of_watch(&w, &user);
+    assert_eq!((b.kind, b.screws_back_deg.len()), (Kind::Nuts, 4));
+    assert_eq!(from, StartsFrom::Calibre("Rolex 3135".into()));
+    w.calibre = Some("324".into());
+    let (b, from) = of_watch(&w, &user);
+    assert_eq!((b.kind, b.screws_back_deg.len()), (Kind::TurningWeights, 4));
+    assert_eq!(from, StartsFrom::Calibre("Patek Philippe 324 S C".into()));
+    w.calibre = Some("ETA 2824-2".into());
+    assert_eq!(of_watch(&w, &user).1, StartsFrom::Nothing);
+    // The watch's own, though the calibre gives one.
+    w.calibre = Some("Rolex 3135".into());
+    let mut own = Balance::new(Kind::Screws);
+    own.set_count(10).unwrap();
+    w.set_balance(&own).unwrap();
+    assert_eq!(of_watch(&w, &user), (own, StartsFrom::Watch));
+    // One the user added under the same name gives none.
+    let mut user = crate::calibre_store::UserCalibres::default();
+    user.put_custom(crate::calibre_store::CustomCalibre {
+        name: "Rolex 3135".into(),
+        maker: None,
+        aliases: Vec::new(),
+        bph: None,
+        lift_angle_deg: None,
+        escape_teeth: None,
+        escapement: None,
+        wheels: Vec::new(),
+        notes: None,
+    });
+    w.balance_kept = None;
+    assert_eq!(of_watch(&w, &user).1, StartsFrom::Nothing);
+}
