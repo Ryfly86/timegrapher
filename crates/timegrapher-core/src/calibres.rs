@@ -123,7 +123,11 @@ pub struct Escapement {
 /// one watch's balance. A watch's own `[balance]` is the record once kept.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CalibreBalance {
-    /// One of [`BALANCE_KINDS`].
+    /// "screws" (a screwed rim), "nuts" (nuts that move along a radius:
+    /// Rolex Microstella) or "turning_weights" (off-centre weights that
+    /// turn on their own posts: Patek Philippe Gyromax), Norm's ruling on
+    /// #2704; the test `calibre_balances_are_named_counted_and_sourced`
+    /// holds the rows to these.
     pub kind: String,
     /// How many screws, nuts or weights the balance carries.
     pub count: u8,
@@ -131,11 +135,6 @@ pub struct CalibreBalance {
     /// #2704), each starting with its address.
     pub sources: Vec<String>,
 }
-
-/// The kinds [`CalibreBalance::kind`] may name: a screwed rim; nuts that
-/// move along a radius (Rolex Microstella); off-centre weights that turn
-/// on their own posts (Patek Philippe Gyromax). Norm's ruling on #2704.
-pub const BALANCE_KINDS: [&str; 3] = ["screws", "nuts", "turning_weights"];
 
 /// The escapements [`Escapement::kind`] may name.
 pub const ESCAPEMENTS: [&str; 3] = ["co-axial", "pin lever", "detent"];
@@ -1611,6 +1610,7 @@ mod tests {
     /// Only the rows sourced on #2704 carry one.
     #[test]
     fn calibre_balances_are_named_counted_and_sourced() {
+        const BALANCE_KINDS: [&str; 3] = ["screws", "nuts", "turning_weights"];
         let mut with: Vec<(&str, &str, u8)> = Vec::new();
         for c in all() {
             let Some(b) = &c.balance else { continue };
