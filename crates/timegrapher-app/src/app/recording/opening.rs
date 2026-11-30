@@ -83,6 +83,12 @@ impl TimegrapherApp {
         }
     }
 
+    /// The sample rate the paused session was heard at, which a Resume
+    /// opens the input at and must find again.
+    pub(in crate::app) fn paused_rate(&self) -> Option<u32> {
+        self.bench.recording.live.as_ref().map(|l| l.sample_rate())
+    }
+
     /// Another input picked in the microphone menu while one opens: let
     /// that opening go and open the pick instead, for what the first was
     /// opening for, with what waited on it (#2733). Otherwise the first
@@ -101,7 +107,7 @@ impl TimegrapherApp {
         // A resume opens at the paused session's sample rate, as it did.
         let rate = match o.open_for {
             OpenFor::Start(_) => None,
-            OpenFor::Resume => self.bench.recording.live.as_ref().map(|l| l.sample_rate()),
+            OpenFor::Resume => self.paused_rate(),
         };
         self.put_opening(Opening {
             away: inputs::open_away(picked.clone(), rate),
@@ -489,6 +495,66 @@ mod tests {
         assert!(ran.load(Ordering::SeqCst), "what waited went ahead");
         let (m, error) = app.message.clone().unwrap();
         assert!(error && m.contains("'b'"), "the pick was tried: {m}");
+    }
+
+    /// Rescan pressed in the microphone menu `draw` draws while "a"
+    /// opens: in tests the list comes back empty, so the pick moves off
+    /// "a", and that pick, made in the menu, lets "a" go (#2733).
+    fn rescan_while_a_opens(draw: impl Fn(&mut TimegrapherApp, &egui::Context)) {
+        let (mut app, tx) = opening_a();
+        let ran = Arc::new(AtomicBool::new(false));
+        let seen = ran.clone();
+        app.when_opened(move |_| seen.store(true, Ordering::SeqCst));
+        let ctx = crate::app::tests::themed();
+        let mut out = None;
+        for _ in 0..2 {
+            out = Some(ctx.run(crate::app::tests::screen(), |ctx| draw(&mut app, ctx)));
+        }
+        let at = out
+            .unwrap()
+            .shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Rescan" => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+                }
+                _ => None,
+            })
+            .expect("Rescan drawn");
+        assert!(app.opening_input());
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let input = egui::RawInput {
+            events: vec![egui::Event::PointerMoved(at), button(true), button(false)],
+            ..crate::app::tests::screen()
+        };
+        ctx.run(input, |ctx| draw(&mut app, ctx));
+        assert_eq!(app.bench.recording.device, None, "the pick moved");
+        assert!(tx.send(Err("a hangs".into())).is_err(), "\"a\" let go");
+        assert!(!app.opening_input());
+        assert!(ran.load(Ordering::SeqCst), "what waited went ahead");
+    }
+
+    /// A pick in Settings > Microphone while an input opens is opened.
+    #[test]
+    fn a_pick_in_settings_while_one_opens_is_opened() {
+        rescan_while_a_opens(|app, ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.microphone_page(ui));
+        });
+    }
+
+    /// A pick in Set Up the Microphone while an input opens is opened.
+    #[test]
+    fn a_pick_in_the_sheet_while_one_opens_is_opened() {
+        rescan_while_a_opens(|app, ctx| {
+            app.setup_sheet = true;
+            app.setup_tried = true;
+            app.setup_sheet_dialog(ctx);
+        });
     }
 
     /// Words drawn by `draw`'s third frame.
