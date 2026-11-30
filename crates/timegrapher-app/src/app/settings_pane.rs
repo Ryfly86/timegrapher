@@ -309,10 +309,10 @@ impl TimegrapherApp {
                             )
                             .on_hover_text(LEVEL_HINT);
                         ui.label(RichText::new(&st.text).color(pal.text_secondary));
-                        // Set once the drag ends, or on a key while the
-                        // slider has focus: only on a touch, and not on
-                        // every pixel. Off the frame, as it is read (#2736).
-                        if r.drag_stopped() || (r.changed() && !r.dragged() && r.has_focus()) {
+                        // Set once the drag ends, or on a click or key, not on
+                        // every pixel; on its whole steps, it changes only on
+                        // a touch. Off the frame, as it is read (#2736).
+                        if (r.changed() && !r.dragged()) || r.drag_stopped() {
                             applog::info(&format!("input level set to {pct:.0}%"));
                             self.read_level(Some(pct / 100.0));
                         }

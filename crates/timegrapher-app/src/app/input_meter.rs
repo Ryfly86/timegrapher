@@ -257,6 +257,10 @@ mod tests {
     }
 
     /// A single click on the slider's track sets the level there (Hugh 95).
+    /// A click pressed and let go within one frame (a touchpad tap) can't
+    /// be driven here: egui's test input drops it before the slider sees
+    /// it. It goes through the same `changed && !dragged` as before #2736
+    /// (Walter 115).
     #[test]
     fn a_click_on_the_slider_sets_the_level() {
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
