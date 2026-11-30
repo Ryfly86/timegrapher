@@ -292,11 +292,8 @@ fn a_kept_test_reopens_with_its_comparison_drawn() {
     let low = waved(&kept, 170.0, 20.0, 45.0);
     let c = compared(&low, Some(24.0), Some(got)).unwrap();
     assert!(!c.this_full);
-    let (_, value) = c.comparison.heavy_row();
-    assert!(
-        value.ends_with(" · one heavy spot fits both waves"),
-        "{value}"
-    );
+    let [(_, place), (_, answer)] = c.comparison.heavy_rows();
+    assert_eq!(answer, "one heavy spot fits both waves");
     for w in [2560.0, 1000.0, 800.0] {
         let (shapes, rect) = body(w, &low, &c);
         let words: Vec<String> = shapes
@@ -313,10 +310,10 @@ fn a_kept_test_reopens_with_its_comparison_drawn() {
             "{w}: low first: {lines:?}"
         );
         assert!(lines[1].starts_with("At 279–281°: "), "{w}: {lines:?}");
-        // Core's row whole, its two parts on two lines of the box.
-        let (place, answer) = value.split_once(" · ").unwrap();
-        assert!(words.iter().any(|t| t == place), "{w}: {words:?}");
-        assert!(words.iter().any(|t| t == answer), "{w}: {words:?}");
+        // Core's two rows, whole.
+        for t in [&place, &answer, &"Two Amplitudes".to_string()] {
+            assert!(words.contains(t), "{w}: {t} in {words:?}");
+        }
         assert!(words.contains(&"169–171°".to_string()), "{w}: {words:?}");
         assert!(
             !words.iter().any(|t| t.starts_with("Fastest")),
@@ -327,6 +324,48 @@ fn a_kept_test_reopens_with_its_comparison_drawn() {
             std::fs::write(format!("{dir}/poise-compare-{w}.svg"), svg).unwrap();
         }
     }
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take being read for Compare With or a trial, its sound open off the
+/// window's thread, can't be moved or deleted, nor the Watches folder
+/// holding it moved, till the read lets go of it (Felix 132 on #2721).
+#[test]
+fn a_take_being_read_for_the_list_waits_to_be_moved() {
+    let (mut app, base, takes) = with_watch("open", true);
+    let kept = take(&takes, "2026-11-01 10.00", "2026-11-01T10:00:00Z", None);
+    let root = app.library_root().unwrap();
+    let opened = app.bench.test.poise_compare.open.open(vec![kept.clone()]);
+    assert_eq!(
+        app.take_busy(&kept, false).as_deref(),
+        Some(
+            "This take is being read for the Dynamic Poise test. Wait for it to finish, then \
+             try again."
+        )
+    );
+    let waits = Some(super::super::library_folder::POISE_READING_INSIDE);
+    assert_eq!(app.move_wait(&root), waits);
+    app.library_action(settings_window::LibraryAction::Move);
+    assert!(!app.picking(), "no folder asked for");
+    assert_eq!(app.move_refusal(), waits);
+    // Another take isn't held by it.
+    assert_eq!(app.take_busy(&takes.join("2026-11-02 10.00"), false), None);
+    drop(opened);
+    assert_eq!(app.take_busy(&kept, false), None);
+    assert_eq!(app.move_wait(&root), None);
+    // A real read holds the take only till its thread ends, whatever
+    // the read finds.
+    let m = toml::to_string(&timegrapher_core::session::Manifest::default()).unwrap();
+    std::fs::write(kept.join(timegrapher_core::take::MANIFEST), m).unwrap();
+    let ctx = egui::Context::default();
+    app.poise_read(&ctx, kept.clone());
+    let t0 = std::time::Instant::now();
+    while app.poise_reading_under(&kept) {
+        assert!(t0.elapsed().as_secs() < 30, "the read let go");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(app.take_busy(&kept, false), None);
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }

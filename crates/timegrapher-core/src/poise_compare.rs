@@ -601,29 +601,32 @@ impl Comparison {
         s
     }
 
-    /// The answer as the facts box gives it, a name and a value (#2672,
-    /// Hugh 79's spec): where one heavy spot explains both tests, its
-    /// place, then that it fits both waves; otherwise "Not stated" and
-    /// why, short. The whole answer is [`Comparison::text`].
-    pub fn heavy_row(&self) -> (String, String) {
-        let value = match self.outcome {
+    /// The answer as the facts box gives it, two rows of a name and a
+    /// value (#2672, Hugh 79 on #2721): the heavy spot's place where one
+    /// heavy spot explains both tests and is named, else "Not stated";
+    /// then the comparison's answer, short. The whole answer is
+    /// [`Comparison::text`].
+    pub fn heavy_rows(&self) -> [(String, String); 2] {
+        let place = match self.outcome {
             Outcome::Agree {
-                peak_deg, named, ..
+                peak_deg,
+                named: true,
+                ..
             } => {
-                let place = if named {
-                    let (hour, deg) = poise::spot_at(&peak_deg);
-                    format!("{hour} at the top, {deg}°")
-                } else {
-                    "Not stated".to_string()
-                };
-                format!("{place} · one heavy spot fits both waves")
+                let (hour, deg) = poise::spot_at(&peak_deg);
+                format!("{hour} at the top, {deg}°")
             }
-            Outcome::Disagree { .. } => {
-                "Not stated · one heavy spot does not fit both waves".into()
-            }
-            Outcome::CantTell { why } => format!("Not stated · {}", cant_tell_short(why)),
+            _ => "Not stated".to_string(),
         };
-        ("Heavy spot".into(), value)
+        let answer = match self.outcome {
+            Outcome::Agree { .. } => "one heavy spot fits both waves".to_string(),
+            Outcome::Disagree { .. } => "one heavy spot does not fit both waves".to_string(),
+            Outcome::CantTell { why } => format!("can't compare: {}", cant_tell_short(why)),
+        };
+        [
+            ("Heavy spot".into(), place),
+            (TWO_AMPLITUDES.into(), answer),
+        ]
     }
 
     fn outcome_text(&self) -> String {
@@ -680,7 +683,10 @@ fn disagree_text(amplitude_wave: bool, slope: Option<Slope>, amplitude_se: bool)
     s
 }
 
-/// Why the comparison can't tell, in a few words after "Not stated · ".
+/// The facts box's row name for the comparison's answer.
+pub const TWO_AMPLITUDES: &str = "Two Amplitudes";
+
+/// Why the comparison can't tell, in a few words after "can't compare: ".
 fn cant_tell_short(why: CantTell) -> String {
     match why {
         CantTell::NoFit { lacks, .. } => match lacks {

@@ -817,7 +817,10 @@ impl TimegrapherApp {
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx = ctx.clone();
+        let dirs = jobs.iter().map(|j| j.0.clone()).collect();
+        let opened = self.bench.test.poise_compare.open.open(dirs);
         std::thread::spawn(move || {
+            let _opened = opened;
             let _ = tx.send(read_states(jobs));
             ctx.request_repaint();
         });

@@ -506,17 +506,6 @@ fn facts_rows(heavy: (String, String), still: Option<&str>) -> Vec<(String, Stri
         .collect()
 }
 
-/// Each row whose value core joins with " · " as two rows, the second
-/// with no name: core's words whole, one part to a line.
-fn split_rows(rows: Vec<(String, String)>) -> Vec<(String, String)> {
-    rows.into_iter()
-        .flat_map(|(name, value)| match value.split_once(" · ") {
-            Some((a, b)) => vec![(name, a.to_string()), (String::new(), b.to_string())],
-            None => vec![(name, value)],
-        })
-        .collect()
-}
-
 /// The heavy spot's name, the hour at the top when it hangs lowest,
 /// degrees, where the fit names one.
 fn heavy_deg(fit: Option<&PoiseFit>) -> Option<f64> {
@@ -557,20 +546,20 @@ fn picture_block(
             _ => "plot",
         };
         // With both on, the heavy spot's plate once, on the plot (Hugh
-        // on #1794); with two tests, core's answer on both (spec 2.3).
+        // on #1794); with two tests, core's two rows on both, the place
+        // then the answer (spec 2.3, Hugh 79 on #2721).
         let heavy = match second {
-            Some(s) => Some(s.compared.comparison.heavy_row()),
-            None => fit.map(PoiseFit::heavy_spot_row),
+            Some(s) => {
+                let [place, answer] = s.compared.comparison.heavy_rows();
+                Some((place, Some(answer)))
+            }
+            None => fit.map(|f| (f.heavy_spot_row(), None)),
         };
         let facts = heavy
             .filter(|_| !(both && view == PoiseView::Dial))
-            .map(|h| {
+            .map(|(h, answer)| {
                 let mut rows = facts_rows(h, still.as_deref());
-                // Two tests: the answer after its place on a row of its
-                // own, so the box stays inside a narrow plot.
-                if second.is_some() {
-                    rows = split_rows(rows);
-                }
+                rows.splice(1..1, answer);
                 FactBox::plain(ui, "poise facts", name, rows, Vec::new())
             });
         Picture {

@@ -1006,81 +1006,24 @@ fn the_bound_is_over_the_two_se_set_of_k_only() {
     assert!(narrower > 0);
 }
 
-/// The facts box's row, whole, for each answer (#2672, Hugh 79's spec
-/// section 7): agree names the place, the rest "Not stated" and why.
+/// The facts box's two rows, whole, for each answer (#2672, Hugh 79 on
+/// #2721): the place, or "Not stated", then the comparison's answer.
 #[test]
-fn the_heavy_row_is_whole_for_each_answer() {
+fn the_heavy_rows_are_whole_for_each_answer() {
+    let rows = |c: &Comparison| {
+        let [(a, b), (x, y)] = c.heavy_rows();
+        assert_eq!((a.as_str(), x.as_str()), ("Heavy spot", "Two Amplitudes"));
+        (b, y)
+    };
     let mut rng = Rng::new(23);
     let (full, low) = states(&mut rng, &BASE);
     let c = compare(&full, &low, None);
     assert_eq!(
-        c.heavy_row(),
+        rows(&c),
         (
-            "Heavy spot".to_string(),
-            "4H30 at the top, 137 ± 6° · one heavy spot fits both waves".to_string()
+            "4H30 at the top, 137 ± 6°".to_string(),
+            "one heavy spot fits both waves".to_string()
         )
-    );
-    let v = Case {
-        v: 4.0,
-        chi_deg: 45.0,
-        ..BASE
-    };
-    let (full, low) = states(&mut rng, &v);
-    let c = compare(&full, &low, None);
-    assert_eq!(
-        c.heavy_row().1,
-        "Not stated · one heavy spot does not fit both waves"
-    );
-    let row = |why| {
-        Comparison {
-            outcome: Outcome::CantTell { why },
-            ..c.clone()
-        }
-        .heavy_row()
-        .1
-    };
-    let lacks = |lacks| CantTell::NoFit {
-        wind_h: None,
-        lacks,
-    };
-    assert_eq!(
-        row(lacks(Lacks::Positions)),
-        "Not stated · a test has under 5 upright positions"
-    );
-    assert_eq!(
-        row(lacks(Lacks::Amplitude)),
-        "Not stated · a position has no amplitude"
-    );
-    assert_eq!(
-        row(lacks(Lacks::RateSe)),
-        "Not stated · a position's rate has no ±"
-    );
-    assert_eq!(
-        row(lacks(Lacks::Fit)),
-        "Not stated · a test's positions can't fix a wave"
-    );
-    let band = CantTell::NullBand {
-        wind_h: None,
-        angle_deg: 0.0,
-        amplitude_deg: 221.0,
-        reached_by_se: None,
-    };
-    assert_eq!(row(band), "Not stated · a position is near 219.5°");
-    let alike = CantTell::Alike {
-        sigma_v: 1.0,
-        wave_s_per_day: 1.0,
-    };
-    assert_eq!(
-        row(alike),
-        "Not stated · the amplitudes are too alike to compare"
-    );
-    let scatter = CantTell::Scatter {
-        chi2: 30.0,
-        dof: 10,
-    };
-    assert_eq!(
-        row(scatter),
-        "Not stated · the positions scatter more than their ± allow"
     );
     let unnamed = Comparison {
         outcome: Outcome::Agree {
@@ -1100,8 +1043,89 @@ fn the_heavy_row_is_whole_for_each_answer() {
         ..c.clone()
     };
     assert_eq!(
-        unnamed.heavy_row().1,
-        "Not stated · one heavy spot fits both waves"
+        rows(&unnamed),
+        (
+            "Not stated".to_string(),
+            "one heavy spot fits both waves".to_string()
+        )
+    );
+    let v = Case {
+        v: 4.0,
+        chi_deg: 45.0,
+        ..BASE
+    };
+    let (full, low) = states(&mut rng, &v);
+    let d = compare(&full, &low, None);
+    assert_eq!(
+        rows(&d),
+        (
+            "Not stated".to_string(),
+            "one heavy spot does not fit both waves".to_string()
+        )
+    );
+}
+
+/// The rows where the two tests can't be compared: no place, and why in a
+/// few words (#2672, Hugh 79 on #2721).
+#[test]
+fn the_heavy_rows_say_why_two_tests_cant_be_compared() {
+    let (full, low) = states(&mut Rng::new(23), &BASE);
+    let c = compare(&full, &low, None);
+    let answer = |why| {
+        let [(a, b), (x, y)] = Comparison {
+            outcome: Outcome::CantTell { why },
+            ..c.clone()
+        }
+        .heavy_rows();
+        assert_eq!((a.as_str(), x.as_str()), ("Heavy spot", "Two Amplitudes"));
+        (b, y)
+    };
+    let lacks = |lacks| CantTell::NoFit {
+        wind_h: None,
+        lacks,
+    };
+    assert_eq!(
+        answer(lacks(Lacks::Positions)),
+        (
+            "Not stated".to_string(),
+            "can't compare: a test has under 5 upright positions".to_string()
+        )
+    );
+    let short = |why| answer(why).1;
+    assert_eq!(
+        short(lacks(Lacks::Amplitude)),
+        "can't compare: a position has no amplitude"
+    );
+    assert_eq!(
+        short(lacks(Lacks::RateSe)),
+        "can't compare: a position's rate has no ±"
+    );
+    assert_eq!(
+        short(lacks(Lacks::Fit)),
+        "can't compare: a test's positions can't fix a wave"
+    );
+    let band = CantTell::NullBand {
+        wind_h: None,
+        angle_deg: 0.0,
+        amplitude_deg: 221.0,
+        reached_by_se: None,
+    };
+    assert_eq!(short(band), "can't compare: a position is near 219.5°");
+    let alike = CantTell::Alike {
+        sigma_v: 1.0,
+        wave_s_per_day: 1.0,
+    };
+    assert_eq!(
+        short(alike),
+        "can't compare: the amplitudes are too alike to compare"
+    );
+    let scatter = CantTell::Scatter {
+        chi2: 30.0,
+        dof: 10,
+    };
+    assert_eq!(
+        short(scatter),
+        "can't compare: the positions scatter more than their ± allow"
     );
 }
 

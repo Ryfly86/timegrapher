@@ -983,8 +983,10 @@ left, with Rate and Amplitude and one Mean row (From Mean and Beat Error
 stay in Info and Copy); over the picture one line per wave, its key (a
 filled point and solid line for the lower amplitude, a hollow point and
 dashed line for the higher) and core's `PoiseFit::wave_line`; the heavy
-spot's row is core's `Comparison::heavy_row` ("12H at the top, 6 ± 2° ·
-one heavy spot fits both waves", or "Not stated · " and why); the plot and
+facts box has core's two rows, `Comparison::heavy_rows`: **Heavy spot**
+("12H at the top, 6 ± 2°", or "Not stated") and **Two Amplitudes** ("one
+heavy spot fits both waves", "one heavy spot does not fit both waves", or
+"can't compare: " and why); the plot and
 the dial draw both at one scale (`poise_picture::scale_of`), each wave
 with its own dotted mean, and without the Fastest names, which the lines
 give. Info opens with core's whole `Comparison::text`.

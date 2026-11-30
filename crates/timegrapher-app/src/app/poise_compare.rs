@@ -10,6 +10,7 @@
 use super::*;
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use timegrapher_core::figure_text::base_digits::{AMPLITUDE, RATE};
 use timegrapher_core::poise_compare::{self, Comparison, State};
 use timegrapher_core::poise_picture;
@@ -36,6 +37,47 @@ type Reads = (Sender<Read>, Receiver<Read>);
 /// takes. Any of them otherwise, it is listed again.
 type ListKey = (String, bool, Vec<String>);
 
+/// The take folders a Dynamic Poise read has open on a thread of its own,
+/// for Compare With or for a trial (Felix 132 on #2721): a take in one
+/// can't be moved or deleted, nor the Watches folder holding it, till its
+/// read lets go of it.
+#[derive(Default, Clone)]
+pub(crate) struct OpenReads(Arc<Mutex<Vec<PathBuf>>>);
+
+/// The folders one read has open, let go of when the read's thread ends,
+/// however it ends.
+pub(crate) struct Opened(OpenReads, Vec<PathBuf>);
+
+impl OpenReads {
+    fn dirs(&self) -> std::sync::MutexGuard<'_, Vec<PathBuf>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Note `dirs` open till the [`Opened`] given back is dropped.
+    pub(crate) fn open(&self, dirs: Vec<PathBuf>) -> Opened {
+        self.dirs().extend(dirs.iter().cloned());
+        Opened(self.clone(), dirs)
+    }
+
+    /// Whether a read has a folder at or under `root` open.
+    pub(crate) fn under(&self, root: &Path) -> bool {
+        self.dirs().iter().any(|d| d.starts_with(root))
+    }
+}
+
+impl Drop for Opened {
+    fn drop(&mut self) {
+        let mut open = self.0.dirs();
+        for d in &self.1 {
+            if let Some(i) = open.iter().position(|o| o == d) {
+                open.remove(i);
+            }
+        }
+    }
+}
+
 /// Wind, Compare With, and the tests read for them.
 #[derive(Default)]
 pub(crate) struct CompareState {
@@ -55,6 +97,8 @@ pub(crate) struct CompareState {
     /// as each is read.
     reading: Vec<PathBuf>,
     channel: Option<Reads>,
+    /// The folders being read now, for this and for a trial.
+    pub(crate) open: OpenReads,
 }
 
 /// The two tests drawn together: the one on show and the one it is set
@@ -304,8 +348,10 @@ impl TimegrapherApp {
             .0
             .clone();
         st.reading.push(dir.clone());
+        let opened = st.open.open(vec![dir.clone()]);
         let ctx = ctx.clone();
         std::thread::spawn(move || {
+            let _opened = opened;
             let read = compare_take::table_of_take(&dir, &m, settings)
                 .map(|t| Other {
                     readings: t.upright.0,
@@ -315,6 +361,11 @@ impl TimegrapherApp {
             let _ = tx.send((dir, read));
             ctx.request_repaint();
         });
+    }
+
+    /// Whether a Dynamic Poise read has a take at or under `root` open.
+    pub(crate) fn poise_reading_under(&self, root: &Path) -> bool {
+        self.bench.test.poise_compare.open.under(root)
     }
 
     /// Take in each take read since the last frame.

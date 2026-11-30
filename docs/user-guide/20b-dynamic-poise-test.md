@@ -88,9 +88,10 @@ With a test in **Compare With**, the pane shows both:
   each with its key: a filled point and solid line, or a hollow point and
   dashed line. "At 156–176°: 6.9 ± 0.4 s/d each way, fastest near 12H30
   at the top".
-- **The heavy spot's box** gives the answer once: where one heavy spot
-  explains both waves, its place, then "one heavy spot fits both waves";
-  otherwise **Not stated** and why in a few words.
+- **The heavy spot's box** gives the answer once, in two rows:
+  **Heavy spot**, its place where one heavy spot explains both waves and
+  is clear of the noise, else **Not stated**; and **Two Amplitudes**,
+  whether one heavy spot fits both waves, or why they can't be compared.
 - **Plot and Dial** draw both tests at one scale, each wave with its own
   dotted mean, and without the Fastest names, which the lines give.
 - **Info** gives the whole answer: the bound on any part that doesn't
