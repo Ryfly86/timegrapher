@@ -8,11 +8,13 @@
 /// Bumped in the put_* setters and in these places only: positions_moved
 /// (breaks; also after the Settle field resettles the take) and
 /// set_position (breaks), calibre_changed when the wheels change
+/// (settings), keep_escapement when it changes the engine's escapement
 /// (settings), and new_take from reset_session and show_log (every
 /// part). Any other write to `rev` is a defect.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Revision {
-    /// The lift angle, the calibre and the beat rate.
+    /// The lift angle, the calibre, the beat rate and the escapement read
+    /// for.
     pub(super) settings: u64,
     /// The take's own clock and the clock kept for the input.
     pub(super) clock: u64,

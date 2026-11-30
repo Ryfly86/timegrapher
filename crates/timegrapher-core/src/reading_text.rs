@@ -162,7 +162,7 @@ pub const WIND_FIELD: &str = "Wind";
 /// A field's words for a wind not given, beside its "Wind" label.
 const NOT_GIVEN: &str = "not given";
 
-fn capitalised(s: &str) -> String {
+pub(crate) fn capitalised(s: &str) -> String {
     let mut c = s.chars();
     c.next()
         .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())

@@ -880,7 +880,9 @@ pub struct Session<'a> {
     pub calibre: Option<&'a str>,
     pub owner: Option<&'a str>,
     pub notes: Option<&'a str>,
-    pub bph: u32,
+    /// The first reading's beat rate set or heard, null where it was only
+    /// guessed from noise ([`Reading::rate`], #2566).
+    pub bph: Option<u32>,
     pub lift_deg: f64,
     /// Whether `lift_deg` came from `--lift`, the session file or the
     /// calibre rather than the default; the text and the HTML report say
@@ -925,7 +927,10 @@ impl Session<'_> {
     /// never the standard rate alone (#2432).
     pub fn rate_text(&self) -> String {
         self.readings.first().map_or_else(
-            || format!("{} bph", self.bph),
+            || {
+                self.bph
+                    .map_or_else(|| "Auto".into(), |b| format!("{b} bph"))
+            },
             timegrapher_core::set_rate::header_text,
         )
     }
@@ -971,7 +976,7 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         eprintln!();
     }
     let report = session::evaluate(&readings);
-    let bph = readings.first().map_or(0, |r| r.bph);
+    let bph = readings.first().and_then(Reading::rate);
     let files: Vec<PathBuf> = m.recordings.iter().map(|e| base.join(&e.file)).collect();
     let settings = serde_json::json!({
         "bph": stream_config(&ctx)?.0.analysis.bph,
@@ -1240,7 +1245,7 @@ fn text_reports(s: &Session, base: &Path) -> Vec<TextReport> {
             .file_name()
             .and_then(|n| text_report::take_date(&n.to_string_lossy())),
         calibre: s.calibre.map(str::to_string),
-        bph: Some(s.bph),
+        bph: s.bph,
         lift_angle_deg: s.lift_known.then_some(s.lift_deg),
         ..Default::default()
     };
@@ -2382,7 +2387,7 @@ mod tests {
             calibre: None,
             owner: None,
             notes: None,
-            bph: 28800,
+            bph: Some(28800),
             lift_deg: 52.0,
             lift_known: true,
             readings: Vec::new(),
@@ -2529,7 +2534,7 @@ mod tests {
             calibre: None,
             owner: None,
             notes: None,
-            bph: 28800,
+            bph: Some(28800),
             lift_deg: 52.0,
             lift_known: true,
             readings: Vec::new(),
