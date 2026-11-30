@@ -253,6 +253,21 @@ impl ReportDialog {
         (self.saving.as_ref()).is_some_and(|s| s.places.iter().any(|p| p.starts_with(root)))
     }
 
+    /// What a save reads, on its own thread: the take's sound files, or
+    /// the folder of a take kept as its analysis alone (#2754).
+    pub fn reads(&self) -> Vec<PathBuf> {
+        let Some(src) = &self.source else {
+            return Vec::new();
+        };
+        src.files.iter().chain(&src.kept).cloned().collect()
+    }
+
+    /// Save Report… pressed, for a test.
+    #[cfg(test)]
+    pub(crate) fn press_save(&mut self) {
+        self.save_ask = true;
+    }
+
     /// A save under way that touches `places`, for a test: it ends, as
     /// one that stopped part way, once what is returned is dropped.
     #[cfg(test)]
@@ -703,10 +718,7 @@ impl ReportDialog {
             _ => None,
         };
         let mut places = vec![zip.clone()];
-        if let Some(src) = &self.source {
-            places.extend(src.files.iter().cloned());
-            places.extend(src.kept.iter().cloned());
-        }
+        places.extend(self.reads());
         let job = Job {
             zip,
             created,

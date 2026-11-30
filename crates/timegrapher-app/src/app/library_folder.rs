@@ -1035,6 +1035,73 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// A report saved anywhere while the Watches folder moves is refused
+    /// and said if it would read a take in the folder, old place or new:
+    /// its files are being copied and removed. From a take elsewhere it
+    /// is saved (Felix 141 on #2758, #2754).
+    #[test]
+    fn a_report_from_a_take_in_the_watches_folder_waits_for_its_move() {
+        use crate::pick::{answer, Pick};
+        use crate::report::{Kind, Shown, Source};
+        let base = std::env::temp_dir().join(format!("tg-app-move-rpt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Timegrapher Data");
+        drop(library::Library::create(&root).unwrap());
+        let to = base.join("Other Disk").join("Timegrapher Data");
+        let away = base.join("Downloads");
+        std::fs::create_dir_all(&away).unwrap();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root.clone()));
+        let (_tx, rx) = mpsc::channel();
+        if let Ok(Some(l)) = &mut app.library {
+            l.unlock();
+        }
+        app.bench.keeping.library_moving = Some((to.clone(), rx));
+        let source = |files: Vec<PathBuf>, kept: Option<PathBuf>| Source {
+            files,
+            total_s: 60.0,
+            name: "t".into(),
+            live: false,
+            end_s: 60.0,
+            about: serde_json::Value::Null,
+            cfg: None,
+            kept,
+        };
+        let app = Mutex::new(app);
+        let save = |src: Source, zip: &Path| {
+            let mut a = app.lock().unwrap();
+            a.report.show(Kind::Bug, Some(src), Shown::default());
+            a.report.press_save();
+            a.report_save_asked();
+            drop(a);
+            assert!(answer(&app, |_, pick| {
+                assert_eq!(pick, Pick::Save);
+                vec![zip.to_path_buf()]
+            }));
+            app.lock().unwrap().message.take().map(|(m, _)| m)
+        };
+        let take = (root.join(library::UNSORTED).join(library::TAKES)).join("2026-10-20 14.32");
+        let zip = away.join("report.zip");
+        for src in [
+            source(vec![take.join("audio-001.flac")], None),
+            source(Vec::new(), Some(take.clone())),
+            source(vec![to.join("t").join("audio-001.flac")], None),
+        ] {
+            assert_eq!(save(src, &zip).as_deref(), Some(MOVING_NOW));
+            assert!(
+                !app.lock().unwrap().report.saving_under(&base),
+                "no save begun"
+            );
+        }
+        // From a take elsewhere, the save goes ahead.
+        let other = base.join("Opened").join("a.wav");
+        assert_eq!(save(source(vec![other.clone()], None), &zip), None);
+        let a = app.lock().unwrap();
+        assert!(a.report.saving_under(&away) && a.report.saving_under(&other));
+        drop(a);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// While the Watches folder is moved, a place the user picks to save
     /// to (a table, a test's results, a report, a pane's picture) inside
     /// it, old place or new, is refused and said, and nothing is written;
