@@ -1,2 +1,0 @@
-recording,position,wind_h,measured_s,beats,clean_fraction,calibrated,rate_s_per_day,rate_window_median_s_per_day,amplitude_deg,beat_error_unlock_ms,beat_error_drop_ms,jitter_us,rate_p05,rate_p95,clipped_fraction,ref_rate,ref_amplitude,ref_beat_error
-/tmp/tg-csv-off-12792/session/watch_DU.wav,CH,,80.0,389,0.996,false,5.00,5.00,269.7,0.401,0.399,10,5.0,5.1,0.0000,,,

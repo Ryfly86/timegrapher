@@ -148,11 +148,14 @@ fn analyze_csvs_and_session_give_no_rate_off_every_standard_rate() {
         let read = |p: &PathBuf| std::fs::read_to_string(p).unwrap();
         (read(&windows), read(&trend))
     };
+    let report = dir.0.join("session_report");
     let session = |set: Option<&str>| {
         let mut args = vec![
             "session".as_ref(),
             wav.as_os_str(),
             "--settle=0".as_ref(),
+            "--out".as_ref(),
+            report.as_os_str(),
             "--json".as_ref(),
         ];
         args.extend(set.map(std::ffi::OsStr::new));
