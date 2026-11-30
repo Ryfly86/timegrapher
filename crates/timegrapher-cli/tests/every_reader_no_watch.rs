@@ -17,9 +17,6 @@ use std::process::Command;
 /// The readers that do not yet give the fixture's answer, each with the
 /// issue that fixes it.
 const KNOWN: &[(&str, u32)] = &[
-    ("analyze --windows: rate rows", 2737),
-    ("analyze --windows: beat errors", 2737),
-    ("analyze --windows: amplitudes", 2737),
     ("long: bph", 2738),
     ("long: beats_found", 2738),
     ("long: summary.json bph", 2738),
