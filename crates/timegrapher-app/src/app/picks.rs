@@ -132,9 +132,20 @@ impl TimegrapherApp {
     }
 
     /// Save Report… in Report a Problem: ask where, then save it there.
+    /// Not while the Watches folder moves if the save would read a take
+    /// in it, old place or new, wherever its zip goes: the take's files
+    /// are being copied and removed (Felix 141 on #2758). The zip's own
+    /// place is checked by [`Picker::one`] (#2728).
     pub(super) fn report_save_asked(&mut self) {
         if let Some(d) = self.report.save_asked() {
-            self.pick(Picker::one(d, Pick::Save, |a, zip| a.report.save_to(zip)));
+            self.pick(Picker::one(d, Pick::Save, |a, zip| {
+                let reads = a.report.reads();
+                if let Some(held) = reads.iter().find(|p| a.moving_holds(p)) {
+                    a.moving_refuses(held);
+                    return;
+                }
+                a.report.save_to(zip);
+            }));
         }
     }
 }
