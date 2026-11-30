@@ -815,10 +815,9 @@ pub fn off_standard(caveats: &[Caveat]) -> Option<crate::timing::OffStandard> {
 /// Whether a reader gives none of `kind`'s readings over a take: every
 /// kind's where no regular beat is heard (`heard` false, #2355), and the
 /// rate's too where the take gives no rate in s/d (`rate_given` false: a
-/// lock off every standard rate on Auto, or a rate only guessed; #2404,
-/// #2548). The one rule for the long-run report's grids
-/// ([`crate::longrun::LongReport::withholds`]) and `analyze`'s windows
-/// ([`crate::analysis::Analysis::withholds`]).
+/// lock off every standard rate on Auto, #2404). The one rule for the
+/// long-run report's grids ([`crate::longrun::LongReport::withholds`])
+/// and `analyze`'s windows ([`crate::analysis::Analysis::withholds`]).
 pub fn withholds(kind: crate::steadiness::SeriesKind, heard: bool, rate_given: bool) -> bool {
     use crate::steadiness::SeriesKind;
     match kind {

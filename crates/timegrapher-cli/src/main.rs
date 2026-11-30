@@ -2255,7 +2255,7 @@ fn write_windows(p: &Path, a: &Analysis) -> std::io::Result<()> {
     )?;
     // Each kind's figures only where the reading gives them, as its
     // headline does (core's verdict, #2404, #2355): no rate off every
-    // standard rate on Auto or where only guessed, and no row at all
+    // standard rate on Auto, and no row at all
     // where no watch is heard.
     use timegrapher_core::steadiness::SeriesKind;
     let given = |kind: SeriesKind| !a.withholds(kind);

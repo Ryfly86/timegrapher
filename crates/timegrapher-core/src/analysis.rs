@@ -192,14 +192,12 @@ impl Summary {
     }
 
     /// Whether the reading gives a rate in s/d: a watch heard
-    /// ([`Self::heard_as_watch`]) at a rate heard or set ([`Self::rate`]),
-    /// and not off every standard rate on Auto (`off_standard_rate`,
+    /// ([`Self::heard_as_watch`], which gives [`Self::rate`] a rate), not
+    /// off every standard rate on Auto (`off_standard_rate`,
     /// [`Self::read_off_standard`]), as the headline's `rate_s_per_day`
     /// (#2404).
     pub fn gives_rate(&self) -> bool {
-        self.heard_as_watch()
-            && self.rate().is_some()
-            && crate::measure::off_standard(&self.caveats).is_none()
+        self.heard_as_watch() && crate::measure::off_standard(&self.caveats).is_none()
     }
 
     /// Whether a watch is heard: its verdict says so and is not still
@@ -1275,6 +1273,24 @@ mod tests {
         assert_eq!(periods((0.01 * fs) as usize), still);
     }
 
+    /// [`crate::measure::withholds`]' whole table (#2404): no watch
+    /// withholds every kind; a watch with no rate in s/d withholds the
+    /// rate alone; a watch with a rate withholds none.
+    #[test]
+    fn withholds_every_kind_with_no_watch_and_the_rate_with_no_rate() {
+        use crate::steadiness::SeriesKind::{Amplitude, BeatError, Rate};
+        for (heard, rate_given, want) in [
+            (false, false, [true, true, true]),
+            (false, true, [true, true, true]),
+            (true, false, [true, false, false]),
+            (true, true, [false, false, false]),
+        ] {
+            let got = [Rate, Amplitude, BeatError]
+                .map(|k| crate::measure::withholds(k, heard, rate_given));
+            assert_eq!(got, want, "heard {heard}, rate given {rate_given}");
+        }
+    }
+
     /// The audit's probe (#2404) as `analyze`'s windows read it: 17,570
     /// bph at +5 s/d on Auto is off every standard rate, so its windows
     /// give no rate, as its headline gives none, while their amplitude and
@@ -1329,6 +1345,7 @@ mod tests {
             };
             let a = analyze(&noise, &cfg);
             assert!(!a.summary.heard_as_watch(), "{bph:?}");
+            assert!(!a.summary.gives_rate(), "{bph:?}");
             assert!(!a.rate_windows.is_empty(), "{bph:?}");
             assert!(
                 [Rate, Amplitude, BeatError].iter().all(|&k| a.withholds(k)),
