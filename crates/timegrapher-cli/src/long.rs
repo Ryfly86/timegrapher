@@ -835,7 +835,8 @@ pub fn run(
     // The cycles listed are the ones the Steadiness pane names (#659).
     timegrapher_core::steadiness::family_long(&log, clock.as_ref(), &mut rep, &lc);
 
-    fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    // Held to the last file, so two runs into one folder never mix (#2744).
+    let _held = timegrapher_core::temp_lock::out_folder(&out)?;
     write_tables(&out, &log, clock.as_ref(), &breaks, &rep)?;
     let io = |p: PathBuf, r: std::io::Result<()>| r.map_err(|e| format!("{}: {e}", p.display()));
     let settings = serde_json::json!({
