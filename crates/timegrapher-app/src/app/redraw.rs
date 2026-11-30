@@ -42,6 +42,7 @@ impl TimegrapherApp {
             || self.bench.keeping.analysis_save.is_some()
             || self.bench.results.bg.test_read.is_some()
             || self.kept_writing()
+            || self.opening_input()
             || self
                 .session
                 .recorder

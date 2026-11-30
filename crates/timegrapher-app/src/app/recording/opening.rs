@@ -1,0 +1,306 @@
+//! Opening the input for Listen off the window's frame (#2698).
+//!
+//! Core waits up to [`capture::START_WAIT_S`] for the sound system to start
+//! an input's sound, and a sound server that never answers takes all of
+//! it. On the frame, the window stopped for that long before it said why.
+//! The input now opens on a thread of its own: the window draws on,
+//! saying it is opening, with Listen not pressed again meanwhile, and the
+//! frame that finds it open starts listening as before. Whatever waits on
+//! the input (a test's start) goes ahead then, however the opening went.
+//! Stopping before then lets the opening go: an input opened after that
+//! is closed on its own thread.
+
+use super::*;
+
+/// What goes ahead once the input has opened, or failed to.
+pub(in crate::app) type AfterOpen = Box<dyn FnOnce(&mut TimegrapherApp) + Send>;
+
+/// The status line while the input opens.
+pub(in crate::app) const OPENING_TEXT: &str = "Opening the microphone…";
+
+/// What the input opens for.
+pub(in crate::app) enum OpenFor {
+    /// A new session, with the inputs' clock corrections as loaded.
+    Start(clockstore::ClockStore),
+    /// The paused session, carried on.
+    Resume,
+}
+
+/// The input being opened, and what waits on it.
+pub(in crate::app) struct Opening {
+    away: inputs::OpenAway,
+    open_for: OpenFor,
+    then: Vec<AfterOpen>,
+}
+
+impl TimegrapherApp {
+    /// Whether the input is being opened.
+    pub(in crate::app) fn opening_input(&self) -> bool {
+        self.bench.recording.opening_input.is_some()
+    }
+
+    /// Open the chosen input at `rate` (any when none) for `open_for`, off
+    /// the frame. The status line says so while it opens.
+    pub(in crate::app) fn open_input_for(&mut self, rate: Option<u32>, open_for: OpenFor) {
+        let away = inputs::open_away(self.bench.recording.device.clone(), rate);
+        self.put_opening(Opening {
+            away,
+            open_for,
+            then: Vec::new(),
+        });
+    }
+
+    /// Wait on `opening`; take its answer now if it has one.
+    pub(in crate::app) fn put_opening(&mut self, opening: Opening) {
+        self.bench.recording.opening_input = Some(opening);
+        self.take_opened();
+        if self.opening_input() {
+            self.info_msg(OPENING_TEXT.into());
+        }
+    }
+
+    /// Do `then` once the input has opened or failed to: now when none is
+    /// opening.
+    pub(in crate::app) fn when_opened(&mut self, then: impl FnOnce(&mut Self) + Send + 'static) {
+        match self.bench.recording.opening_input.as_mut() {
+            Some(o) => o.then.push(Box::new(then)),
+            None => then(self),
+        }
+    }
+
+    /// The input opening, once it has answered: listening starts or
+    /// carries on, or the status line says why not; then what waited on
+    /// it goes ahead. Each frame, from `poll`.
+    pub(in crate::app) fn take_opened(&mut self) {
+        let opening = &self.bench.recording.opening_input;
+        let Some(answer) = opening.as_ref().and_then(|o| o.away.answer()) else {
+            return;
+        };
+        let Some(o) = self.bench.recording.opening_input.take() else {
+            return;
+        };
+        if self.message.as_ref().is_some_and(|m| m.0 == OPENING_TEXT) {
+            self.message = None;
+        }
+        match (answer.and_then(|r| r), o.open_for) {
+            (Ok(c), OpenFor::Start(clocks)) => self.started(c, &clocks),
+            (Ok(c), OpenFor::Resume) => self.resumed(c),
+            (Err(e), _) => self.input_failed(&e),
+        }
+        for then in o.then {
+            then(self);
+        }
+    }
+
+    /// Let go of the input being opened, and of what waits on it.
+    pub(in crate::app) fn drop_opening(&mut self) {
+        if self.bench.recording.opening_input.take().is_some() {
+            if self.message.as_ref().is_some_and(|m| m.0 == OPENING_TEXT) {
+                self.message = None;
+            }
+            applog::info("the input opening was let go");
+        }
+    }
+
+    /// A new session listening to `c`, just opened, its clock corrected
+    /// from `clocks`.
+    fn started(&mut self, c: Capture, clocks: &clockstore::ClockStore) {
+        let label = self.device_label(&c);
+        applog::info(&format!(
+            "microphone opened: {label}, {} Hz, {}-bit",
+            c.sample_rate, c.bits
+        ));
+        // A new take: nothing of it masked yet.
+        self.put_masked(Vec::new());
+        self.bench.take.opened_masks = None;
+        self.bench.take.opened_positions = None;
+        self.put_take_clock(None, None);
+        self.put_take_breaks(None, None);
+        self.bench.take.masking = false;
+        self.bench.take.brush = None;
+        self.reset_session(
+            c.sample_rate,
+            format!("{label} at {} Hz, {}-bit", c.sample_rate, c.bits),
+        );
+        self.bench.recording.opened_at = Instant::now();
+        self.bench.recording.audio_at = None;
+        self.bench.recording.gaps = None;
+        self.session.listen();
+        self.put_input_clock(clocks.get(&c.label).cloned());
+        self.bench.recording.clock_track = Some(ClockTrack {
+            device: c.label.clone(),
+            shown: label.clone(),
+            tracker: timegrapher_core::clock::ClockTracker::new(c.sample_rate),
+            next_s: CLOCK_MEASURE_S,
+            fit: None,
+        });
+        // Every session is kept as it goes, so it can be saved at any
+        // point; it is thrown away with a new session unless saved.
+        let info = self.info(&c.label, c.sample_rate, c.bits);
+        match Recorder::start(&scratch_dir(), info) {
+            Ok(mut r) => {
+                r.keep_saved_hours_in_copy(); // #2040
+                self.session.recorder = Some(r);
+            }
+            Err(e) => self.error(format!(
+                "Can't keep the sound for saving later: {e}. The readings still work."
+            )),
+        }
+        self.bench.recording.input_fault = None;
+        self.bench.recording.capture = Some(c);
+        self.apply_agc();
+    }
+
+    /// The paused session carried on with `c`, just opened.
+    fn resumed(&mut self, c: Capture) {
+        let shown = self.device_label(&c);
+        if let Some(why) = self.resume_refusal(&c.label, &shown, c.sample_rate) {
+            return self.error(why);
+        }
+        let paused = match self.session.resume(&c.label) {
+            Ok(p) => p,
+            Err(e) => return self.error(e.to_string()),
+        };
+        if let Some(l) = self.bench.recording.live.as_mut() {
+            l.skip(paused);
+            self.session.resumed_at(l.duration_s());
+        }
+        // A settling begun at Resume is left out, too.
+        self.mask_engine();
+        self.bench.recording.opened_at = Instant::now();
+        self.bench.recording.audio_at = None;
+        self.bench.recording.gaps = None;
+        self.bench.panes_view.strip_end = None;
+        self.message = None;
+        applog::info(&format!("microphone resumed at {} Hz", c.sample_rate));
+        self.bench.recording.input_fault = None;
+        self.bench.recording.capture = Some(c);
+        self.apply_agc();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::quiet_input;
+    use crate::away::Away;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::{channel, Sender};
+    use std::sync::Arc;
+
+    type Answer = Result<Capture, String>;
+
+    /// An app whose input is opening for a new session, answered when the
+    /// test sends.
+    fn opening_app() -> (TimegrapherApp, Sender<Answer>) {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let (tx, rx) = channel();
+        app.put_opening(Opening {
+            away: Away::on(rx),
+            open_for: OpenFor::Start(clockstore::ClockStore::default()),
+            then: Vec::new(),
+        });
+        (app, tx)
+    }
+
+    fn base(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("otg-opening-{name}-{}", std::process::id()))
+    }
+
+    /// Frames go on while the sound system hasn't answered: the status
+    /// line says the input is opening, Listen can't start a second one,
+    /// and the frame that finds it open starts listening.
+    #[test]
+    fn the_window_draws_on_while_the_input_opens() {
+        let (mut app, tx) = opening_app();
+        for _ in 0..3 {
+            app.poll();
+            assert!(app.opening_input() && !app.running());
+            assert_eq!(app.message, Some((OPENING_TEXT.to_string(), false)));
+        }
+        // Listen pressed again meanwhile opens nothing more.
+        app.start_microphone();
+        assert!(app.opening_input());
+        assert_eq!(
+            app.repaint_every(),
+            Some(std::time::Duration::from_millis(100))
+        );
+        let dir = base("draws-on");
+        let (c, _audio) = quiet_input(&dir);
+        tx.send(Ok(c)).unwrap();
+        app.poll();
+        assert!(!app.opening_input());
+        assert!(app.running() && app.session.mic(), "{:?}", app.message);
+        assert_eq!(app.message, None, "the opening line goes once open");
+        app.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// An input that doesn't open says why, as on the frame before.
+    #[test]
+    fn an_input_that_fails_to_open_says_why() {
+        let (mut app, tx) = opening_app();
+        tx.send(Err(capture::START_TEXT.to_string())).unwrap();
+        app.poll();
+        assert!(!app.opening_input() && !app.running());
+        let (m, error) = app.message.clone().unwrap();
+        assert!(error && m.starts_with("Can't open the input."), "{m}");
+        assert!(app.bench.recording.input_fault.is_some());
+    }
+
+    /// A test started while the input opens begins once it is open, and
+    /// not when it fails.
+    #[test]
+    fn a_test_waits_on_the_input_opening() {
+        let (mut app, tx) = opening_app();
+        app.start_guided(None);
+        assert!(
+            app.bench.test.guided.is_none(),
+            "not before the input opens"
+        );
+        let dir = base("test-waits");
+        let (c, _audio) = quiet_input(&dir);
+        tx.send(Ok(c)).unwrap();
+        app.poll();
+        assert!(app.running());
+        assert!(app.bench.test.guided.is_some(), "{:?}", app.message);
+        app.stop();
+        let _ = std::fs::remove_dir_all(dir);
+
+        let (mut app, tx) = opening_app();
+        app.start_guided(None);
+        tx.send(Err("no".into())).unwrap();
+        app.poll();
+        assert!(app.bench.test.guided.is_none());
+    }
+
+    /// Stop while the input opens lets it go: what waited on it never
+    /// goes ahead, and an input opened after is not taken.
+    #[test]
+    fn stopping_lets_the_opening_go() {
+        let (mut app, tx) = opening_app();
+        let ran = Arc::new(AtomicBool::new(false));
+        let seen = ran.clone();
+        app.when_opened(move |_| seen.store(true, Ordering::SeqCst));
+        app.stop();
+        assert!(!app.opening_input());
+        assert_eq!(app.message, None, "the opening line goes with it");
+        let dir = base("stopped");
+        let (c, _audio) = quiet_input(&dir);
+        assert!(tx.send(Ok(c)).is_err(), "nothing waits for it");
+        app.poll();
+        assert!(!app.running());
+        assert!(!ran.load(Ordering::SeqCst));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// With nothing opening, what waits on the input goes ahead at once.
+    #[test]
+    fn with_nothing_opening_what_waits_goes_ahead_now() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let ran = Arc::new(AtomicBool::new(false));
+        let seen = ran.clone();
+        app.when_opened(move |_| seen.store(true, Ordering::SeqCst));
+        assert!(ran.load(Ordering::SeqCst));
+    }
+}

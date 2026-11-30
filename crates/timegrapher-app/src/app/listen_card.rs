@@ -624,7 +624,11 @@ impl TimegrapherApp {
         } else {
             // With a watch picked, a take of it; else Quick Listen.
             let watch = self.open_watch().map(|e| e.watch.name.clone());
-            let mut hint = self.listen_hint(watch.as_deref());
+            let mut hint = if self.opening_input() {
+                super::recording::opening::OPENING_TEXT.to_string()
+            } else {
+                self.listen_hint(watch.as_deref())
+            };
             let closes = self.listen_closes_opened();
             if let Some(h) = length_hint {
                 hint += h;
@@ -638,7 +642,9 @@ impl TimegrapherApp {
             let armed = tap.1;
             if ui_b
                 .add_enabled_ui(
-                    !self.running() && self.bench.recording.batch.is_none(),
+                    !self.running()
+                        && self.bench.recording.batch.is_none()
+                        && !self.opening_input(),
                     |ui| {
                         theme::icon_button(
                             ui,
@@ -1492,6 +1498,7 @@ impl TimegrapherApp {
         if self.behind_save(move |a| a.new_take(kind, asked))
             || self.saving_busy()
             || (self.running() && over)
+            || self.opening_input()
         {
             return;
         }

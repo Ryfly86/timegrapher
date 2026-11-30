@@ -240,10 +240,12 @@ impl TimegrapherApp {
         self.message = None;
         self.reserve_session();
         self.start_microphone();
-        if !self.running() || self.session.recorder.is_none() {
-            return;
-        }
-        self.begin_reserve();
+        // Once the input has opened, off the frame (#2698).
+        self.when_opened(|a| {
+            if a.running() && a.session.recorder.is_some() {
+                a.begin_reserve();
+            }
+        });
     }
 
     /// A fresh microphone session for a Power Reserve Test, in the
