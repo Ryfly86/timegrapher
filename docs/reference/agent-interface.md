@@ -307,7 +307,7 @@ not repair it.
 
 `analyze` adds the corrected rate beside the card's: with `--card-ppm N` (ppm fast),
 `--device NAME` (the stored input's name or its id from `clock list`; a
-name several stored inputs share is refused, naming their ids), or a
+name several stored inputs share is refused, naming each), or a
 stored entry for the input the recording names, its
 document gains `clock` (`ppm`, `from`, `rate_error_s_per_day`,
 `rate_s_per_day`), and its headline `rate_s_per_day` and

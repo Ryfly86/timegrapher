@@ -447,20 +447,24 @@ impl ClockStore {
         if let Some(d) = self.get(which) {
             return Ok(d);
         }
-        let ids: Vec<&str> = self
-            .devices
-            .iter()
-            .filter(|d| d.device.eq_ignore_ascii_case(which))
-            .filter_map(|d| d.id.as_deref())
-            .collect();
-        match ids.len() {
+        // Every entry of the name, as `for_input` finds them: exact, else
+        // ignoring case; named as a list names them.
+        let of = |same: &dyn Fn(&str) -> bool| -> Vec<String> {
+            let d = self.devices.iter().filter(|d| same(&d.device));
+            d.map(|d| self.label(d)).collect()
+        };
+        let mut found = of(&|n| n == which);
+        if found.is_empty() {
+            found = of(&|n| n.eq_ignore_ascii_case(which));
+        }
+        match found.len() {
             0 | 1 => Err(format!(
                 "no clock correction stored for '{which}'; see `timegrapher clock list`"
             )),
             n => Err(format!(
-                "{n} clock corrections are stored for inputs named '{which}'; give its id \
-                 ({})",
-                ids.join(", ")
+                "{n} clock corrections are stored for inputs named '{which}' ({}); give the \
+                 id of the one to use",
+                found.join(", ")
             )),
         }
     }
@@ -863,8 +867,8 @@ mod tests {
         assert_eq!(
             s.named("USB Audio"),
             Err(
-                "2 clock corrections are stored for inputs named 'USB Audio'; give its id \
-                 (hw:A, hw:B)"
+                "2 clock corrections are stored for inputs named 'USB Audio' (USB Audio (hw:A), \
+                 USB Audio (hw:B)); give the id of the one to use"
                     .into()
             )
         );
@@ -933,6 +937,19 @@ mod tests {
         assert_eq!(s.devices.len(), 3);
         s.set(entry("USB Audio", 5.0));
         assert_eq!(s.label(&s.devices[3]), "USB Audio (by name)");
+        // --device by a name an endpoint's entry and one kept by name
+        // alone share: both named, not "none stored".
+        let mut pair = ClockStore::default();
+        pair.set(entry("Mic", 1.0).with_id(Some("hw:M".into())));
+        pair.set(entry("Mic", 2.0));
+        assert_eq!(
+            pair.named("Mic"),
+            Err(
+                "2 clock corrections are stored for inputs named 'Mic' (Mic (hw:M), Mic (by \
+                 name)); give the id of the one to use"
+                    .into()
+            )
+        );
         assert_eq!(s.remove("USB Audio"), Ok(true));
         assert_eq!(s.devices.len(), 3, "only the entry kept by name");
         assert_eq!(s.remove("hw:B"), Ok(true));
