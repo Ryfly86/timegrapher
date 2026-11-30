@@ -350,6 +350,7 @@ fn a_kept_test_reopens_with_its_comparison_drawn() {
     let fuller = takes.join("fuller");
     let mark = Mark::new(Some(Wind::LetDown), Some(&fuller), &takes);
     std::fs::write(take.join(POISE_TEST_FILE), mark.text()).unwrap();
+    marked_read_back(&mut app, &ctx, &take);
     // Not read yet, so read now: a folder that is no take says why.
     assert!(app.poise_other(&ctx).is_none());
     assert!(
@@ -366,23 +367,7 @@ fn a_kept_test_reopens_with_its_comparison_drawn() {
             ..stop.clone()
         })
         .collect();
-    // A stopped test whose one reading is no upright position: "0
-    // positions", so never offered (Walter 99 on #2721).
-    let flat = Other {
-        readings: vec![Reading {
-            position: timegrapher_core::session::Position::CH,
-            ..stop.clone()
-        }],
-        wind_h: None,
-        marked: None,
-    };
-    let st = &mut app.bench.test.poise_compare;
-    let stopped = takes.join("stopped");
-    st.read.insert(stopped.clone(), Ok(flat));
-    st.listed = Some(((String::new(), false, Vec::new()), vec![stopped.clone()]));
-    assert!(st.labels(&stopped)[0].contains(" · 0 positions"));
-    assert!(st.rows().is_empty());
-    st.listed = None;
+    a_stopped_test_is_not_offered(&mut app, &takes, stop);
     let full = waved(&kept, 280.0, 20.0, 45.0);
     let other = Other {
         readings: full.clone(),
@@ -651,4 +636,56 @@ fn means_cover_no_point(shapes: &[egui::epaint::ClippedShape], w: f32) {
             }
         }
     }
+}
+
+/// The take on show, marked Let Down, is named by its mark's Wind; and a
+/// real read of it brings that Wind back with its readings (Trevor 165 on
+/// #2721).
+fn marked_read_back(app: &mut TimegrapherApp, ctx: &egui::Context, take: &Path) {
+    assert_eq!(app.poise_marked(), Some(Wind::LetDown));
+    app.poise_read(ctx, take.to_path_buf());
+    let t0 = std::time::Instant::now();
+    while !app.bench.test.poise_compare.read.contains_key(take) {
+        assert!(t0.elapsed().as_secs() < 60, "read in time");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        app.poise_poll();
+    }
+    let read = app.bench.test.poise_compare.read.remove(take).unwrap();
+    let other = read.expect("the take reads");
+    assert!(!other.readings.is_empty());
+    assert_eq!(other.marked, Some(Wind::LetDown));
+}
+
+/// The test running is named by the Wind it was started at, Full Wind or
+/// Let Down (Trevor 165 on #2721).
+#[test]
+fn the_test_running_is_named_by_its_wind() {
+    let (mut app, base, _) = with_watch("marked", true);
+    app.bench.test.guided = Some(guided::Test::poise());
+    app.poise_started(true);
+    assert_eq!(app.poise_marked(), Some(Wind::FullWind));
+    app.bench.test.poise_compare.let_down = true;
+    app.poise_started(true);
+    assert_eq!(app.poise_marked(), Some(Wind::LetDown));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A stopped test whose one reading is no upright position: "0
+/// positions", so never offered (Walter 99 on #2721).
+fn a_stopped_test_is_not_offered(app: &mut TimegrapherApp, takes: &Path, stop: &Reading) {
+    let flat = Other {
+        readings: vec![Reading {
+            position: timegrapher_core::session::Position::CH,
+            ..stop.clone()
+        }],
+        wind_h: None,
+        marked: None,
+    };
+    let st = &mut app.bench.test.poise_compare;
+    let stopped = takes.join("stopped");
+    st.read.insert(stopped.clone(), Ok(flat));
+    st.listed = Some(((String::new(), false, Vec::new()), vec![stopped.clone()]));
+    assert!(st.labels(&stopped)[0].contains(" · 0 positions"));
+    assert!(st.rows().is_empty());
+    st.listed = None;
 }
