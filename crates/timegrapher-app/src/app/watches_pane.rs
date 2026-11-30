@@ -812,7 +812,7 @@ impl TimegrapherApp {
     /// then puts it in the take's place. Only a take whose session file
     /// names the whole folder in each entry, as the app's own takes do.
     pub(super) fn start_take_keep(&mut self, take: PathBuf) {
-        if self.bench.keeping.take_keep.is_some() {
+        if self.bench.keeping.take_keep.is_some() || self.moving_refuses(&take) {
             return;
         }
         let plan = match timegrapher_core::analysis_take::plan_keep(&take, &self.cal.user) {
