@@ -1234,3 +1234,76 @@ fn the_level_follows_the_step_or_each_screw_not_the_point() {
     assert_eq!(r.outcome, Outcome::NotSeen);
     assert_eq!(r.short_text, r.text);
 }
+
+/// The range is the union over the k window, not the best k's alone
+/// (Trevor 149's mutant on #2676): with more than one k in the window,
+/// the union reaches at least as far as the best k's range each way, and
+/// further on some side, and it is what `correct` gives.
+#[test]
+fn the_range_is_the_union_over_the_k_window() {
+    let mut rng = Rng::new(9708);
+    let c = Case { lift: 1.05, ..BASE };
+    let before = c.state(&mut rng, 0, polar(c.u0, c.psi_deg), 3.0);
+    let after = c.state(&mut rng, 1, c.u1(), -5.0);
+    let prepared: Vec<Prepared> = [&before, &after]
+        .iter()
+        .map(|s| prepare(s, None).unwrap())
+        .collect();
+    let fits: Vec<AtK> = poise_compare::lift_scales()
+        .filter_map(|k| at_k(&prepared, k, None))
+        .collect();
+    let best = fits
+        .iter()
+        .min_by(|x, y| x.chi2.total_cmp(&y.chi2))
+        .unwrap();
+    let near: Vec<&AtK> = fits
+        .iter()
+        .filter(|f| f.chi2 - best.chi2 <= CLEAR_SE * CLEAR_SE)
+        .collect();
+    assert!(near.len() > 1, "{}", near.len());
+    let t = agree_chi2();
+    let union = share(best, &near, &c.trial(), t).unwrap();
+    let alone = share(best, &[best], &c.trial(), t).unwrap();
+    assert!(union.low <= alone.low && union.high >= alone.high);
+    assert!(union.within_deg >= alone.within_deg);
+    assert!(
+        union.low < alone.low - 1e-6
+            || union.high > alone.high + 1e-6
+            || union.within_deg > alone.within_deg + 1e-6,
+        "{union:?} {alone:?}"
+    );
+    assert_eq!(union.point, alone.point);
+    let r = correct(&before, &after, None, &c.trial(), None, None);
+    assert_eq!(r.outcome, Outcome::Share(union));
+}
+
+/// A range that holds no correction at all (q(0) within the bar, the
+/// latest heavy spot still named): low end 0, the place ± 180°, and no
+/// removal offered (Trevor 149's mutant on #2676). The first such test
+/// from seed 9709.
+#[test]
+fn a_range_that_holds_zero_offers_no_removal() {
+    let mut rng = Rng::new(9709);
+    let c = Case { h: 16.0, ..BASE };
+    let found = (0..2_000).find_map(|_| {
+        let r = c.run(&mut rng);
+        match &r.outcome {
+            Outcome::Share(s) if s.low == 0.0 => Some((s.clone(), r)),
+            _ => None,
+        }
+    });
+    let (s, r) = found.expect("no range holding 0 in 2,000 tests");
+    assert_eq!(s.within_deg, 180.0);
+    assert_eq!((s.step, s.level), (0.0, None));
+    assert!(
+        r.text.contains(
+            "The range reaches 0, so no removal is offered. Re-test with more positions."
+        ),
+        "{}",
+        r.text
+    );
+    assert_eq!(
+        r.short_text,
+        "The range reaches 0, so no removal is offered. Re-test with more positions."
+    );
+}
