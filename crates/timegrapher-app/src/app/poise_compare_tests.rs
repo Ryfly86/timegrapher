@@ -291,7 +291,7 @@ fn waved(readings: &[Reading], amp: f64, u: f64, deg: f64) -> Vec<Reading> {
 /// The pane's body drawn `w` wide with `this` kept and `compared`: its
 /// shapes, and the rect drawn in.
 fn body(
-    w: f32,
+    (w, info): (f32, bool),
     this: &[Reading],
     compared: &Compared,
 ) -> (Vec<egui::epaint::ClippedShape>, egui::Rect) {
@@ -312,8 +312,8 @@ fn body(
                     (None, None, None),
                     (Some(this), &[], true),
                     None,
-                    // At 1920 all three views and Info, as Walter 99 saw.
-                    ([true, true, w == 1920.0], w >= 1900.0, None),
+                    // At 1920 all three views, as Walter 99 saw them.
+                    ([true, true, w == 1920.0], info, None),
                     ((20.0, 60.0), Some(compared)),
                 );
             });
@@ -322,6 +322,16 @@ fn body(
     }
     (shapes, rect)
 }
+
+/// The widths the pane is drawn at, with Info open or not: at 1920 both,
+/// since the Dial is laid out apart (Walter 99 on #2721).
+const SIZES: [(f32, bool); 5] = [
+    (2560.0, true),
+    (1920.0, true),
+    (1920.0, false),
+    (1000.0, false),
+    (800.0, false),
+];
 
 /// A kept test whose mark names the test it was set against reopens
 /// with that test read and the two drawn together: one line per wave,
@@ -398,8 +408,8 @@ fn a_kept_test_reopens_with_its_comparison_drawn() {
     );
     let [(_, place), (_, answer)] = c.comparison.heavy_rows();
     assert_eq!(answer, "one heavy spot fits both waves");
-    for w in [2560.0, 1920.0, 1000.0, 800.0] {
-        let (shapes, rect) = body(w, &low, &c);
+    for (w, info) in SIZES {
+        let (shapes, rect) = body((w, info), &low, &c);
         let words: Vec<String> = shapes
             .iter()
             .filter_map(|s| match &s.shape {
@@ -410,7 +420,7 @@ fn a_kept_test_reopens_with_its_comparison_drawn() {
         // Drawn first, so a failing width can be seen.
         if let Ok(dir) = std::env::var("SHOT_DIR") {
             let svg = crate::export::svg(&shapes, rect, theme::palette(false).card);
-            std::fs::write(format!("{dir}/poise-compare-{w}.svg"), svg).unwrap();
+            std::fs::write(format!("{dir}/poise-compare-{w}-{info}.svg"), svg).unwrap();
         }
         let lines: Vec<&String> = words.iter().filter(|t| t.starts_with("At ")).collect();
         assert_eq!(lines.len(), 2, "{w}: {words:?}");
@@ -432,7 +442,7 @@ fn a_kept_test_reopens_with_its_comparison_drawn() {
             "{w}: {words:?}"
         );
         // Info, open at the widest, has core's whole comparison.
-        if w > 2000.0 {
+        if info {
             let info = &c.comparison.text;
             assert!(words.iter().any(|t| t.contains(info.as_str())), "{info}");
         }
@@ -551,7 +561,7 @@ fn this_fuller_is_drawn_hollow_on_one_scale(low: &[Reading], full: &[Reading]) {
         (l.as_ptr(), h.as_ptr()),
         (c.other.readings.as_ptr(), faster.as_ptr())
     );
-    let (shapes, _) = body(2560.0, &faster, &c);
+    let (shapes, _) = body((2560.0, true), &faster, &c);
     let words: Vec<String> = shapes
         .iter()
         .filter_map(|s| match &s.shape {

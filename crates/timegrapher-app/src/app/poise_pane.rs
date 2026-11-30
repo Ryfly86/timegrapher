@@ -1293,6 +1293,12 @@ fn draw_dial(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) {
             );
         }
     }
+    // With two tests the names go under the points, so a crowded ring
+    // never hides a point (Walter 99 on #2721).
+    let names_under = pic.other.is_some();
+    if names_under {
+        mean_names(&painter, &mean_labels, pal);
+    }
     for (points, _, _, hollow) in pic.waves() {
         for &(deg, r, se) in points {
             let p = dial.at(deg, dial.radius(r));
@@ -1307,14 +1313,15 @@ fn draw_dial(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) {
             point_drawn(&painter, p, None, hollow, pal);
         }
     }
-    for (at, name) in mean_labels {
-        backed(
-            &painter,
-            at.center(),
-            egui::Align2::CENTER_CENTER,
-            name,
-            pal,
-        );
+    if !names_under {
+        mean_names(&painter, &mean_labels, pal);
+    }
+}
+
+/// Each mean ring's name, on its backing, where it was placed.
+fn mean_names(painter: &egui::Painter, names: &[(egui::Rect, &str)], pal: &theme::Palette) {
+    for (at, name) in names {
+        backed(painter, at.center(), egui::Align2::CENTER_CENTER, name, pal);
     }
 }
 
