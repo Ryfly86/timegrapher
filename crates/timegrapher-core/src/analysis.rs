@@ -945,7 +945,7 @@ fn periods(
         let span = s.t[s.t.len() - 1] - s.t[0];
         let periods = periodicity::log_periods(4.0, (span / 3.0).max(8.0), 800);
         let power = periodicity::lomb_scargle(&s, &periods);
-        periodicity::peaks(&periods, &power, &wheels, 5)
+        periodicity::peaks(&periods, &power, &wheels, 5, span)
     };
     let timing_series = periodicity::bin_median(
         &good.iter().map(|g| g.0).collect::<Vec<_>>(),
