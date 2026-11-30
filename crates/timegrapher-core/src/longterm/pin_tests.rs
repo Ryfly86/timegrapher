@@ -522,7 +522,7 @@ fn timing_take(f: impl Fn(f64) -> f64) -> Grid {
 }
 
 /// Through the search: a 20 s timing line of 0.001 ms, a rate swing of
-/// only 0.014 s/d, is named (the rate floor held it back); a 4 s square
+/// only 0.027 s/d, is named (the rate floor held it back); a 4 s square
 /// line, fitted at 0.00046 ms, whose steep edges swing the rate 0.056 s/d,
 /// is not: the rate floor named it, and it read "0.000 ms" (#2394).
 #[test]
