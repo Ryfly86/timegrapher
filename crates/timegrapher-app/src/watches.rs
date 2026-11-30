@@ -2618,7 +2618,7 @@ mod tests {
         assert!(TakeReadings::read_for(&t, &dir));
         std::fs::write(
             dir.join(timegrapher_core::library::POISE_TEST_FILE),
-            timegrapher_core::library::POISE_TEST_TEXT,
+            timegrapher_core::poise_test::Mark::new(None, None, std::path::Path::new("")).text(),
         )
         .unwrap();
         let test = row_test(&dir);

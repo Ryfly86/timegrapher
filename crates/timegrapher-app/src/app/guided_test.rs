@@ -78,6 +78,9 @@ pub(super) struct GuidedTest {
     /// The Dynamic Poise pane's trial correction for the test on show
     /// (#2672).
     pub(super) poise_trial: poise_pane::TrialState,
+    /// The Dynamic Poise pane's Wind and Compare With, and the tests
+    /// read for them (#2672).
+    pub(super) poise_compare: poise_pane::CompareState,
 }
 
 /// The Current Position card before a test was set up on it: its
@@ -116,6 +119,7 @@ impl Default for GuidedTest {
             guided_measure_s: guided::MEASURE_S,
             guided_after_ask: None,
             poise_trial: Default::default(),
+            poise_compare: Default::default(),
         }
     }
 }

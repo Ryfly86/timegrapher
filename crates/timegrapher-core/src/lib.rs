@@ -74,6 +74,7 @@ pub mod poise_case;
 pub mod poise_compare;
 pub mod poise_correction;
 pub mod poise_picture;
+pub mod poise_test;
 pub mod position_line;
 pub mod power_reserve;
 pub mod profile;

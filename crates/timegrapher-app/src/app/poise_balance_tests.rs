@@ -288,6 +288,7 @@ fn share_at(screws: Option<ScrewSplit>, level: Option<Level>) -> Share {
 fn correction(outcome: Outcome, trial: &KeptTrial) -> Correction {
     let side = timegrapher_core::poise_compare::Side {
         wind_h: None,
+        marked: None,
         positions: 8,
         amplitude_deg: Some(270.0),
     };
@@ -383,6 +384,7 @@ fn state(u: f64, deg: f64) -> State {
         .collect();
     State {
         wind_h: None,
+        marked: None,
         points,
     }
 }
@@ -754,7 +756,15 @@ fn a_kept_trial_sets_the_next_kept_test_against_it() {
         .expect("the opened test's stops")
         .upright
         .0;
+    // The kept tests are read off the window's thread, each take's whole
+    // sound, so it is still held when looked at at once: it can't be
+    // moved or deleted till the read ends (Felix 132, Trevor 165 on
+    // #2721).
+    let first = app.poise_balance_in(&ctx, &readings, Some(180.0));
+    assert!(first.correction.is_none(), "read in the background");
+    assert!(app.poise_reading_under(&base), "the trial's takes held");
     let got = answered(&mut app, &ctx, &readings);
+    assert!(!app.poise_reading_under(&base), "let go once read");
     // Both tests are the same take: the older reads as the newer does.
     let state = State::of(&readings, None);
     let want = poise_correction::correct(&state, &state, None, &trial.trial(), None, None);
@@ -843,7 +853,11 @@ fn two_kept_tests() -> Kept {
     );
     for t in [&older, &newer] {
         copy_dir(&saved, t);
-        std::fs::write(t.join(library::POISE_TEST_FILE), library::POISE_TEST_TEXT).unwrap();
+        std::fs::write(
+            t.join(library::POISE_TEST_FILE),
+            timegrapher_core::poise_test::Mark::new(None, None, std::path::Path::new("")).text(),
+        )
+        .unwrap();
     }
     let rim = Balance::new(Kind::PlainRim);
     let trial = KeptTrial::new(0.0, Act::Removed, &rim).unwrap();
