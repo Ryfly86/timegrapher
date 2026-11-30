@@ -749,4 +749,95 @@ mod tests {
         });
         assert!(asked, "the question names the row as shown");
     }
+
+    /// With twins A and B each kept and A listening, only A's row is
+    /// marked listening, and Forget on B's row leaves A's correction in
+    /// use; Forget on A's drops it (#2406). Run in a child process for
+    /// its own settings folder.
+    #[test]
+    fn settings_tell_the_listening_twin_from_the_other() {
+        const MARKER: &str = "TIMEGRAPHER_TWIN_FORGET_TEST_CHILD";
+        let kept = |id: &str, ppm: f64| clockstore::DeviceClock {
+            device: "USB Audio".into(),
+            id: Some(id.into()),
+            ppm,
+            ppm_sd: Some(0.2),
+            span_s: 1200.0,
+            measured_utc: "2026-11-30T00:00:00Z".into(),
+            source: "measure".into(),
+        };
+        let (a, b) = (kept("alsa:hw:A", 20.0), kept("alsa:hw:B", -30.0));
+        if std::env::var_os(MARKER).is_none() {
+            let root = base("twin-forget");
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).unwrap();
+            let mut store = clockstore::ClockStore::default();
+            store.set(a.clone());
+            store.set(b.clone());
+            store.save_to(&root.join("clocks.json")).unwrap();
+            let test = module_path!().split_once("::").unwrap().1;
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    &format!("{test}::settings_tell_the_listening_twin_from_the_other"),
+                    "--nocapture",
+                ])
+                .env(MARKER, "1")
+                .env("TIMEGRAPHER_CONFIG_DIR", &root)
+                .output()
+                .unwrap();
+            let out = String::from_utf8_lossy(&output.stdout);
+            let err = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                output.status.success() && out.contains("1 passed"),
+                "{out}\n{err}"
+            );
+            let left = clockstore::ClockStore::load_from(&root.join("clocks.json")).unwrap();
+            assert!(left.devices.is_empty());
+            let _ = std::fs::remove_dir_all(root);
+            return;
+        }
+        let twin = |id: &str| capture::InputDevice {
+            id: id.into(),
+            name: "USB Audio".into(),
+            manufacturer: None,
+            is_default: false,
+            default_config: None,
+            supported: Vec::new(),
+        };
+        let mut app =
+            TimegrapherApp::with_devices(vec![twin("alsa:hw:A"), twin("alsa:hw:B")], None);
+        app.bench.recording.clock_track = Some(ClockTrack {
+            device: "USB Audio".into(),
+            id: Some("alsa:hw:A".into()),
+            shown: "USB Audio".into(),
+            tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+            next_s: CLOCK_MEASURE_S,
+            fit: None,
+        });
+        app.bench.recording.clock = Some(a.clone());
+        app.open_settings(crate::settings_window::Tab::Microphone);
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.settings_window(ctx));
+        let out = ctx.run(egui::RawInput::default(), |ctx| app.settings_window(ctx));
+        let listening: Vec<String> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .filter(|t| t.ends_with("(listening)"))
+            .collect();
+        // Named as the menu names A; B's row is not marked.
+        assert_eq!(listening, ["USB Audio #alsa:hw:A (direct)  (listening)"]);
+        app.forget_clock(&b);
+        assert_eq!(
+            app.bench.recording.clock.as_ref().map(|c| c.ppm),
+            Some(20.0)
+        );
+        app.forget_clock(&a);
+        assert!(app.bench.recording.clock.is_none());
+    }
 }
