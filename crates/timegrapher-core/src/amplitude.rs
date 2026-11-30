@@ -149,20 +149,22 @@ fn edges_after(
     })
 }
 
-/// The drop's peak in `t[lo..hi]`: the highest local maximum inside it.
-/// Only where the window holds none, rising or falling all across it, is
-/// the drop's peak just beyond its end: climb from the window's highest
-/// point to it. A louder sound standing past the window's end beside a
-/// drop that peaks inside it is never climbed onto (#2641, Norm 89).
+/// The drop's peak in `t[lo..hi]`: climb from the window's highest point
+/// to the local maximum it stands on. Where that climb leaves the window
+/// backwards, past its start, a louder sound may stand there beside a drop
+/// that peaks inside: take the highest local maximum inside the window,
+/// and climb out only where it holds none. A climb forwards is the drop's
+/// own rise and is never guarded (#2641, Norm 89).
 fn drop_peak(t: &[f32], lo: usize, hi: usize) -> Option<usize> {
     let hi = hi.min(t.len());
+    let climbed = climb(t, crate::dsp::argmax(t, lo, hi)?.0);
+    if climbed >= lo {
+        return Some(climbed);
+    }
     let inside = (lo.max(1)..hi.min(t.len().saturating_sub(1)))
         .filter(|&i| t[i] > t[i - 1] && t[i] >= t[i + 1])
         .max_by(|&a, &b| t[a].total_cmp(&t[b]).then(b.cmp(&a)));
-    match inside {
-        Some(i) => Some(i),
-        None => Some(climb(t, crate::dsp::argmax(t, lo, hi)?.0)),
-    }
+    Some(inside.unwrap_or(climbed))
 }
 
 /// The local maximum of `t` reached by climbing from `i`, either way.
