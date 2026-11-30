@@ -377,7 +377,7 @@ impl TimegrapherApp {
         if self.opening_input() || self.refuse_faulted_recording() || self.analysis_save_busy() {
             return;
         }
-        let rate = self.bench.recording.live.as_ref().map(|l| l.sample_rate());
+        let rate = self.paused_rate();
         self.open_input_for(rate, OpenFor::Resume);
     }
 
@@ -392,7 +392,7 @@ impl TimegrapherApp {
         shown: &str,
         sample_rate: u32,
     ) -> Option<String> {
-        let rate = self.bench.recording.live.as_ref().map(|l| l.sample_rate());
+        let rate = self.paused_rate();
         if Some(sample_rate) != rate {
             return Some(format!(
                 "The microphone opened at {sample_rate} Hz this time, not the {} Hz this session \
