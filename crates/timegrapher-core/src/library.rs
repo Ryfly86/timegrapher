@@ -744,7 +744,7 @@ impl Take {
             parts.push(names.join(", "));
         }
         if let Some(d) = self.duration_s.filter(|_| self.power_reserve.is_none()) {
-            parts.push(length_text(d));
+            parts.push(crate::take_length::length_text(d));
         }
         let test = test.is_some() || self.power_reserve.is_some();
         if let Some((rate, amplitude, beat_error)) = figures.filter(|_| !test) {
@@ -2700,10 +2700,6 @@ pub fn named_start(name: &str) -> Option<String> {
 /// take, or one from another computer. None when a header doesn't give
 /// its length.
 fn sound_length(dir: &Path, m: &Manifest) -> Option<f64> {
-    let seconds = |f: &PathBuf| {
-        let i = crate::audio::info(f).ok()?;
-        Some(i.frames? as f64 / f64::from(i.sample_rate.max(1)))
-    };
     // Each entry is a sound file, or a folder of them read in order; a
     // file two entries name (one recording split in stretches, #1197) is
     // one sound, counted once.
@@ -2721,11 +2717,7 @@ fn sound_length(dir: &Path, m: &Manifest) -> Option<f64> {
             }
         }
     }
-    files
-        .iter()
-        .map(seconds)
-        .sum::<Option<f64>>()
-        .filter(|s| *s > 0.0)
+    crate::take_length::of_files(&files).filter(|s| *s > 0.0)
 }
 
 /// How long a take kept as its analysis ran, from the analysis's own

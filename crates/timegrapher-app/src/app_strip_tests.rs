@@ -1114,3 +1114,58 @@ fn stopped_on_silence_the_strip_ends_with_the_sound() {
     drop(tx);
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// A run-down, stopped: the watch beats 40 s, then the stand is silent
+/// 35 s more (Norm on #2351, acceptance 4). The take's length is its sound,
+/// 1:15, on the Listen card and the strip's Listen hover alike, one call;
+/// Fit's span ends at the watch's last beat, short of it, and the Length
+/// field's hover says so.
+#[test]
+fn a_run_downs_length_is_its_sound_and_fit_ends_at_the_last_beat() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("tg-strip-rundown-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&base);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "rundown".into());
+    let tx = super::tests::queued_capture(&mut app, &base);
+    let cfg = SynthConfig {
+        duration_s: 40.0,
+        rate_s_per_day: 5.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 270.0, |_| 0.0);
+    hear(&mut app, &tx, &audio.samples, 2000);
+    hear(&mut app, &tx, &vec![0.0; 48000 * 35], 42_000);
+    // Listening and Fitted, the hover gives no last beat yet.
+    app.fit_strip();
+    let fitted = "to the watch's last beat";
+    assert!(!app.strip_length_hint().contains(fitted));
+    app.stop();
+    let heard = app.bench.recording.live.as_ref().unwrap().duration_s();
+    assert!((heard - 75.0).abs() < 1e-9, "{heard}");
+    assert_eq!(app.take_length_text(), "1:15");
+    assert_eq!(
+        app.take_length_text(),
+        timegrapher_core::take_length::length_text(heard)
+    );
+    let last = timegrapher_core::beats::last_watch_beat_s(
+        app.bench.recording.live.as_ref().unwrap().beats(),
+    )
+    .expect("the watch's beats");
+    assert!(last < heard - 30.0, "the watch stopped at {last}");
+    app.fit_strip();
+    assert!(app.strip_fitted());
+    assert_eq!(
+        app.take_span(),
+        Some((0.0, last)),
+        "Fit ends at the last beat"
+    );
+    assert_eq!(app.strip_end_s(), last);
+    assert_eq!(app.bench.panes_view.strip.span_s, last);
+    assert!(app.strip_length_hint().contains(fitted));
+    // Unfitted, the hover is the field's alone.
+    app.bench.panes_view.strip_fit = false;
+    assert!(!app.strip_length_hint().contains(fitted));
+    drop(tx);
+    let _ = std::fs::remove_dir_all(base);
+}
