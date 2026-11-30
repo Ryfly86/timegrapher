@@ -49,10 +49,18 @@ class Workflow(unittest.TestCase):
                 text = found[name]
                 # The required check's name (branch protection, release gate).
                 self.assertIn("    name: test (${{ matrix.os }})\n", text)
-                self.assertIn(f"    needs: {halves}\n", text)
                 # Not run when cancelled; not run (so never "passing") when
                 # its halves were skipped; run after a failed half, to fail.
-                self.assertIn(f"    if: ${{{{ !cancelled() && needs.{halves}.result != 'skipped' }}}}\n", text)
+                # macOS's also runs, to say so, when its halves skipped on a
+                # push to main whose tree already passed (tested_at.py), and
+                # so needs the mode job.
+                if name == "test-macos-result":
+                    self.assertIn("    needs: [mode, test-macos]\n", text)
+                    self.assertIn("    if: ${{ !cancelled() && (needs.test-macos.result != 'skipped'"
+                                  " || needs.mode.outputs.macos_tested_at != '') }}\n", text)
+                else:
+                    self.assertIn(f"    needs: {halves}\n", text)
+                    self.assertIn(f"    if: ${{{{ !cancelled() && needs.{halves}.result != 'skipped' }}}}\n", text)
                 self.assertIn(f"          RESULT: ${{{{ needs.{halves}.result }}}}\n", text)
                 self.assertIn('          test "$RESULT" = success\n', text)
                 # Its one step needs no checkout, so any runner will do.
