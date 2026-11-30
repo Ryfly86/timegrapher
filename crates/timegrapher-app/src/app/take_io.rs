@@ -255,6 +255,7 @@ impl TimegrapherApp {
             .live
             .iter_mut()
             .for_each(|l| l.settle());
+        self.read_run_again();
         if self.session.mic() {
             applog::info("microphone stopped and released");
             let now = self
