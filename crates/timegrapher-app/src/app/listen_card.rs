@@ -1168,7 +1168,7 @@ impl TimegrapherApp {
             return self.calibre_line(ui);
         }
         let pal = theme::pal(ui);
-        if self.open_watch().is_some() {
+        if self.card_watch().is_some() {
             // A watch's calibre is the watch's to set.
             calibre_figure(ui, "No Calibre", pal.text_tertiary).on_hover_text(
                 "This watch has no calibre the table knows. Edit… on the watch sets it, and \
@@ -1399,7 +1399,7 @@ impl TimegrapherApp {
             ui.available_width()
         };
         // A watch with no calibre keeps what is set here.
-        let saved_to = match self.open_watch() {
+        let saved_to = match self.card_watch() {
             Some(e) if self.watch_sets_here() => format!(" Saved to {}.", e.watch.name),
             _ => String::new(),
         };
@@ -1457,7 +1457,16 @@ impl TimegrapherApp {
     /// watch with no calibre the table knows, so what is set here is
     /// saved to it, as Edit Watch would.
     pub(super) fn watch_sets_here(&self) -> bool {
-        self.open_watch().is_some() && self.cal.find(&self.bench.take.calibre).is_none()
+        self.card_watch().is_some() && self.cal.find(&self.bench.take.calibre).is_none()
+    }
+
+    /// The watch whose calibre, lift and beat rate the Calibre card
+    /// shows: the watch picked, unless the take on show is a recording
+    /// opened from outside the Watches folder. That stays as it was
+    /// measured until it is kept in the watch (#1966), so the card shows
+    /// the take's own settings and saves nothing to the watch (#2122).
+    pub(super) fn card_watch(&self) -> Option<&library::WatchEntry> {
+        self.open_watch().filter(|_| !self.shown_outside_watches())
     }
 
     /// The card's lift angle and beat rate saved to the watch picked, when
@@ -1556,8 +1565,7 @@ impl TimegrapherApp {
             self.bench_back(false);
         }
         self.bench.test.test_ready = None;
-        self.bench.test.guided_earlier = None;
-        self.bench.test.guided_earlier_file = false;
+        self.set_compare_with(None, false);
         self.bench.test.guided_choices.clear();
         self.bench.test.guided_earlier_for = None;
     }
@@ -1580,6 +1588,17 @@ impl TimegrapherApp {
 
     /// Why Start Test can't start the test set up, if it can't.
     pub(super) fn start_test_why_not(&self) -> Option<String> {
+        // A take still being read to compare with: Start waits for its
+        // result, never taking the one it replaces (#2411).
+        if let Some(r) = self
+            .bench
+            .test
+            .compare_take
+            .as_ref()
+            .filter(|_| self.ready_test() == Some(NewTake::Positions))
+        {
+            return Some(format!("Reading {} to compare with…", r.name));
+        }
         let w = self.open_watch()?;
         if self.ready_test() != Some(NewTake::Positions)
             || !self.bench.test.guided_after
@@ -1599,7 +1618,7 @@ impl TimegrapherApp {
     }
 
     /// Start the test set up, from the Listen card's Start Test.
-    fn start_ready_test(&mut self) {
+    pub(super) fn start_ready_test(&mut self) {
         let Some(kind) = self.ready_test() else {
             return;
         };
@@ -1668,7 +1687,10 @@ impl TimegrapherApp {
         };
         let from_file = self.bench.test.guided_earlier_file;
         let listed = |e: &guided::FullWind| self.bench.test.guided_choices.contains(e);
-        if !same || !(from_file || self.bench.test.guided_earlier.as_ref().is_some_and(listed)) {
+        if !same {
+            // Another watch: a take still being read for the last goes.
+            self.set_compare_with(None, false);
+        } else if !(from_file || self.bench.test.guided_earlier.as_ref().is_some_and(listed)) {
             self.bench.test.guided_earlier = None;
             self.bench.test.guided_earlier_file = false;
         }
@@ -1841,7 +1863,7 @@ impl TimegrapherApp {
     }
 
     pub(super) fn take_shows_rate_and_lift(&self) -> bool {
-        self.open_watch().is_none() || self.cal.find(&self.bench.take.calibre).is_none()
+        self.card_watch().is_none() || self.cal.find(&self.bench.take.calibre).is_none()
     }
 
     /// The lift angle field on the Calibre card, `w` wide, `tail` added to
@@ -2145,7 +2167,7 @@ impl TimegrapherApp {
             // own lift, else the default lift angle, assumed, as Quick
             // Listen starts. A lift typed by hand differs from the one the
             // last calibre gave, and stays.
-            let own = self.open_watch().and_then(|e| e.watch.lift);
+            let own = self.card_watch().and_then(|e| e.watch.lift);
             let l = own.unwrap_or(DEFAULT_LIFT_DEG);
             if self.bench.take.lift_deg != l {
                 self.set_lift(l);
@@ -2155,7 +2177,7 @@ impl TimegrapherApp {
         // In Quick Listen, the calibre's beat rate, else Auto again with
         // none picked; a watch's own beat rate stays the watch's.
         let bph = self.cal.bph(&self.bench.take.calibre);
-        if self.open_watch().is_none()
+        if self.card_watch().is_none()
             && (bph.is_some() || self.bench.take.calibre.is_empty())
             && bph != self.bench.take.bph
         {

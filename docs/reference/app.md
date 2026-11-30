@@ -1955,7 +1955,10 @@ public test corpus. The zip holds the excerpt and `analyze --json` of it
 `results/app.json`, the log and crash records from the last week and the
 stored clock corrections, with the home folder, user name and host name
 removed. Saving opens the zip's folder and the matching GitHub form; the app
-sends nothing itself.
+sends nothing itself. While **Move Watches…** moves the folder a take is in,
+the window reads none of its sound and says so where the waveform goes (a
+waveform already shown stays); once the move ends, the window reads and saves
+the take where it went (#2763, #2764).
 
 **Appearance.** In Settings, under General: Auto follows the desktop's
 light or dark setting; Light and Dark override it.
@@ -2275,6 +2278,15 @@ folder can't be moved while another copy has it open. The Watches view adds watc
     wheels. If the watch beats at another rate than the calibre, a line
     under the menu says so. With none picked and the lift angle left at
     52°, a line says the amplitude is worked out from that default.
+  - **Escapements.** A co-axial calibre is measured in beta (#2313).
+    Its menu line ends "Co-axial (beta)" ("Omega 8500 · 38° · Co-axial
+    (beta)"), and its lift angle shows on the card and is set just as a
+    lever's is. Its hovers and `timegrapher calibres` say how its takes
+    are read (the beat error is the unlock's alone; the amplitude is an
+    estimate). A pin lever or detent calibre is not measured yet: "Not
+    supported yet" stands in its menu line, in the table's Lift Angle
+    column and on the card in place of Lift, and its hover says
+    Timegrapher measures Swiss lever escapements only (#1872, #2331).
   - **Your additions.** Wheel periods, tooth and leaf counts and custom calibres are kept in
     `calibres.json` in the settings folder (core `calibre_store`), which
     the command line and the MCP server read too. Calibres typed in under
@@ -2358,7 +2370,7 @@ it off (only for an input whose automatic gain the app can reach), and
 the **Peak** meter with its dBFS, over a shaded band from −10 to −6
 dBFS. Under them a status line two lines tall says one thing: the green
 dot and "Listening to …", a failure (the red icon, then its words, cut at
-two lines with the whole of it on hover), a warning such as "Clipping:
+two lines with the whole of it on hover), "Opening the microphone…" while the microphone opens, a warning such as "Clipping:
 lower the Input Level.", or "Not listening.". It changes nothing around
 it. At the bottom are two notes and **Not Now** and **Done**; Return
 presses Done and Escape presses Not Now. Choosing another microphone
