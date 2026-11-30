@@ -1333,7 +1333,7 @@ fn a_trial_unseen_at_any_k_in_the_window_is_not_seen() {
             .filter(|f| f.chi2 - best.chi2 <= CLEAR_SE * CLEAR_SE)
             .map(AtK::seen)
             .fold(f64::INFINITY, f64::min);
-        (best.seen() > t && least <= t).then(|| (before, after, least))
+        (best.seen() > t && least <= t).then_some((before, after, least))
     });
     let (before, after, least) = found.expect("no such test in 4,000");
     let r = correct(&before, &after, None, &c.trial(), None, None);
