@@ -98,3 +98,20 @@ impl Default for Keeping {
         }
     }
 }
+
+impl TimegrapherApp {
+    /// The watch Keep in a Watch > New Watch…'s form starts with: the take
+    /// on show's calibre, beat rate and lift angle, as Open Recording's New
+    /// Watch… gives (#2122). A figure the calibre gives stays the
+    /// calibre's, and a lift only assumed is left unset, as there.
+    pub(super) fn new_watch_of_take(&self) -> library::Watch {
+        let take = &self.bench.take;
+        let mut w = library::Watch::new("");
+        w.calibre = Some(take.calibre.clone());
+        w.notes = Some(String::new());
+        w.bph = take.bph.filter(|_| self.cal.bph(&take.calibre).is_none());
+        w.lift =
+            (self.lift_known() && self.cal.lift(&take.calibre).is_none()).then_some(take.lift_deg);
+        w
+    }
+}
