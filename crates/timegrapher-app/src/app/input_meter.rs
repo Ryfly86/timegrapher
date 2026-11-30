@@ -216,7 +216,7 @@ mod tests {
         });
         meter.gain_read_at = Instant::now();
         let ctx = crate::app::tests::themed();
-        let mut frame = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+        let frame = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
             let input = egui::RawInput {
                 events,
                 ..crate::app::tests::screen()
