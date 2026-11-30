@@ -42,7 +42,9 @@ class DraftRule(unittest.TestCase):
         self.assertIn(f"if: &full-suite {FULL}", WORKFLOW)
         found = jobs()
         self.assertIn("quick", found)
-        summaries = {"test-linux-result": "test-linux", "test-macos-result": "test-macos"}
+        # macOS's summary goes by its build job, which runs off a draft
+        # only, as its halves do (they need it).
+        summaries = {"test-linux-result": "test-linux", "test-macos-result": "build-macos"}
         for name, text in found.items():
             if name in ("mode", "quick"):
                 continue
@@ -55,7 +57,8 @@ class DraftRule(unittest.TestCase):
             # A job with no `if`, or one that reads the event's draft
             # state, would run on a draft.
             self.assertIn(rule, ("*full-suite", f"&full-suite {FULL}"), name)
-            self.assertRegex(text, r"(?m)^    needs: mode$", name)
+            needs = r"(?m)^    needs: \[mode, build-macos\]$" if name == "test-macos" else r"(?m)^    needs: mode$"
+            self.assertRegex(text, needs, name)
 
     def test_mode_reads_the_pull_request_live(self):
         # The event's draft state and head can be a few seconds old (#2368):
@@ -253,11 +256,18 @@ class TestTimes(unittest.TestCase):
         self.assertIn("path: target/nextest/*/junit.xml\n", upload)
         self.assertIn("retention-days: 7\n", upload)
         self.assertIn("!cancelled()", upload)
-        for name in ("test", "test-linux", "test-macos"):
+        for name in ("test", "test-linux"):
             text = jobs()[name]
             self.assertTrue("steps: &test-steps" in text or "steps: *test-steps" in text, name)
         # A re-run job replaces its own report instead of failing.
         self.assertIn("overwrite: true\n", upload)
+        # macOS's halves run from the build job's archive, with steps of
+        # their own, and upload the same report.
+        mac = jobs()["test-macos"]
+        mac_upload = mac.split("      - name: Test times\n", 1)[1].split("\n      - ", 1)[0]
+        for line in ("!cancelled()", "path: target/nextest/*/junit.xml\n",
+                     "retention-days: 7\n", "overwrite: true\n"):
+            self.assertIn(line, mac_upload)
 
     def test_each_test_job_names_its_report_apart(self):
         # Two jobs uploading one name would fail the second upload. The

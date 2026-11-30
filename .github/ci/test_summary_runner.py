@@ -20,6 +20,10 @@ WORKFLOW = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
 HOSTED = '"ubuntu-24.04"'
 SELF = '["self-hosted","otg-linux"]'
 SUMMARIES = {"test-linux-result": ("test-linux", "Linux"), "test-macos-result": ("test-macos", "macOS")}
+# macOS's summary also needs its build job, and runs when that ran (its
+# halves are skipped when the build fails, and the summary must fail then).
+NEEDS = {"test-linux-result": "test-linux", "test-macos-result": "[build-macos, test-macos]"}
+RAN = {"test-linux-result": "test-linux", "test-macos-result": "build-macos"}
 
 
 def jobs():
@@ -49,10 +53,10 @@ class Workflow(unittest.TestCase):
                 text = found[name]
                 # The required check's name (branch protection, release gate).
                 self.assertIn("    name: test (${{ matrix.os }})\n", text)
-                self.assertIn(f"    needs: {halves}\n", text)
+                self.assertIn(f"    needs: {NEEDS[name]}\n", text)
                 # Not run when cancelled; not run (so never "passing") when
                 # its halves were skipped; run after a failed half, to fail.
-                self.assertIn(f"    if: ${{{{ !cancelled() && needs.{halves}.result != 'skipped' }}}}\n", text)
+                self.assertIn(f"    if: ${{{{ !cancelled() && needs.{RAN[name]}.result != 'skipped' }}}}\n", text)
                 self.assertIn(f"          RESULT: ${{{{ needs.{halves}.result }}}}\n", text)
                 self.assertIn('          test "$RESULT" = success\n', text)
                 # Its one step needs no checkout, so any runner will do.
@@ -67,7 +71,13 @@ class Workflow(unittest.TestCase):
                     found[name])
                 self.assertIn("    outputs:\n      summary_runner: ${{ steps.summary.outputs.quick }}\n",
                               found[halves])
-                self.assertIn("    steps: *test-steps\n", found[halves])
+                if halves == "test-linux":
+                    self.assertIn("    steps: *test-steps\n", found[halves])
+                else:
+                    # macOS's halves have steps of their own (they run the
+                    # build job's archive), with the same Summary runner.
+                    self.assertIn("      - name: Summary runner\n        id: summary\n", found[halves])
+                    self.assertIn("        run: bash .github/ci/linux_runner.sh\n", found[halves])
 
     def test_the_step_asks_after_a_failure_never_fails_a_half_and_skips_windows(self):
         step = summary_step()
