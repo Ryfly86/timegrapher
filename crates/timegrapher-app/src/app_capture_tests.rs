@@ -772,6 +772,11 @@ fn stop_reads_the_charts_run_again_to_the_end_of_the_sound() {
     // ...then 30 s more queued and taken in at the pause, far faster than
     // it is read as a file.
     send(500, usize::MAX);
+    // A run being read on the engine before it settles, as a frame just
+    // before the Stop may have started: it must not be the run kept.
+    let old_run = app.bench.results.trend.clone();
+    let key = app.trend_now();
+    app.bench.results.bg.trend = Some(take_reads::Job::start(key, &ctx, move || (old_run, 0.0)));
     app.pause();
     let pushed = app.bench.results.trend.last().map_or(0.0, |p| p.t);
     read_run(&mut app);
