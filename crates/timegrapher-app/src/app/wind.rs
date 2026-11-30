@@ -106,9 +106,8 @@ impl TimegrapherApp {
     /// Set the next test against the `i`th of the watch's full-wind tests
     /// on offer.
     pub(super) fn pick_full_wind(&mut self, i: usize) {
-        if let Some(f) = self.bench.test.guided_choices.get(i) {
-            self.bench.test.guided_earlier = Some(f.clone());
-            self.bench.test.guided_earlier_file = false;
+        if let Some(f) = self.bench.test.guided_choices.get(i).cloned() {
+            self.set_compare_with(Some(f), false);
         }
     }
 

@@ -3038,11 +3038,7 @@ impl TimegrapherApp {
             theme::reset_time_gutter(ctx);
         }
         crate::pump::timed("charts' readings", || self.take_reads_shown(ctx));
-        // A test set up against another watch than the one picked now.
-        self.find_full_wind();
-        if let Some(wait) = self.full_wind_recheck(guided::unix_now()) {
-            ctx.request_repaint_after(wait);
-        }
+        self.compare_with_each_frame(ctx);
         let pal = theme::palette(ctx.style().visuals.dark_mode);
         let bar = egui::Frame::new().fill(pal.window);
         egui::TopBottomPanel::top("menus")

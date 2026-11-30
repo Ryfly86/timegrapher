@@ -1556,8 +1556,7 @@ impl TimegrapherApp {
             self.bench_back(false);
         }
         self.bench.test.test_ready = None;
-        self.bench.test.guided_earlier = None;
-        self.bench.test.guided_earlier_file = false;
+        self.set_compare_with(None, false);
         self.bench.test.guided_choices.clear();
         self.bench.test.guided_earlier_for = None;
     }
@@ -1580,6 +1579,17 @@ impl TimegrapherApp {
 
     /// Why Start Test can't start the test set up, if it can't.
     pub(super) fn start_test_why_not(&self) -> Option<String> {
+        // A take still being read to compare with: Start waits for its
+        // result, never taking the one it replaces (#2411).
+        if let Some(r) = self
+            .bench
+            .test
+            .compare_take
+            .as_ref()
+            .filter(|_| self.ready_test() == Some(NewTake::Positions))
+        {
+            return Some(format!("Reading {} to compare with…", r.name));
+        }
         let w = self.open_watch()?;
         if self.ready_test() != Some(NewTake::Positions)
             || !self.bench.test.guided_after
@@ -1599,7 +1609,7 @@ impl TimegrapherApp {
     }
 
     /// Start the test set up, from the Listen card's Start Test.
-    fn start_ready_test(&mut self) {
+    pub(super) fn start_ready_test(&mut self) {
         let Some(kind) = self.ready_test() else {
             return;
         };
@@ -1668,7 +1678,10 @@ impl TimegrapherApp {
         };
         let from_file = self.bench.test.guided_earlier_file;
         let listed = |e: &guided::FullWind| self.bench.test.guided_choices.contains(e);
-        if !same || !(from_file || self.bench.test.guided_earlier.as_ref().is_some_and(listed)) {
+        if !same {
+            // Another watch: a take still being read for the last goes.
+            self.set_compare_with(None, false);
+        } else if !(from_file || self.bench.test.guided_earlier.as_ref().is_some_and(listed)) {
             self.bench.test.guided_earlier = None;
             self.bench.test.guided_earlier_file = false;
         }
