@@ -50,35 +50,87 @@ impl Biquad {
         Self::normalized([1.0, -2.0 * c, 1.0], [1.0 + alpha, -2.0 * c, 1.0 - alpha])
     }
 
-    fn run<'a>(&self, x: impl Iterator<Item = &'a mut f32>) {
+    /// One output of the recurrence. Every run of a section goes through
+    /// it, so the same state and input give the same bits
+    /// ([`Highpass4Reuse`] counts on that).
+    #[inline(always)]
+    fn step(&self, x0: f64, x1: f64, x2: f64, y1: f64, y2: f64) -> f64 {
+        self.b0 * x0 + self.b1 * x1 + self.b2 * x2 - self.a1 * y1 - self.a2 * y2
+    }
+
+    /// One pass over `x`, whose sample i is sample `start + i` of a
+    /// stream, backward if `back`.
+    ///
+    /// On digital silence the tail rings down into f64 subnormals and can
+    /// ring there for ever, each sample many times slower (#2594 lane 46).
+    /// Below `RING_FLOOR` it can only ever be a zero as f32, and is far
+    /// under half an ulp of any sum a sample makes, so it is set to zero:
+    /// the same samples, only a zero's sign moves. It is looked at once in
+    /// `RING_CHECK` samples, off the sum's path, at the first sample the
+    /// pass runs of each block of `RING_CHECK` stream samples
+    /// ([`ring_check_at`]): counted on the stream, not from the pass's
+    /// start, so a pass over a later window that holds the same state at
+    /// the same sample goes on the same way ([`Highpass4Reuse`]).
+    fn run_from(&self, x: &mut [f32], start: u64, back: bool) {
         let (mut x1, mut x2, mut y1, mut y2) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
-        let mut x = x.peekable();
-        while x.peek().is_some() {
-            // On digital silence the tail rings down into f64 subnormals and
-            // can ring there for ever, each sample many times slower (#2594
-            // lane 46). Below `RING_FLOOR` it can only ever be a zero as f32,
-            // and is far under half an ulp of any sum a sample makes, so it
-            // is set to zero: the same samples, only a zero's sign moves.
-            // Looked at once in `RING_CHECK` samples, off the sum's path.
-            if y1.abs() < RING_FLOOR && y2.abs() < RING_FLOOR {
-                (y1, y2) = (0.0, 0.0);
+        let n = x.len();
+        let mut done = 0;
+        while done < n {
+            let i = if back { n - 1 - done } else { done };
+            let a = start + i as u64;
+            if ring_check_at(a, back) {
+                floor_ring(&mut y1, &mut y2);
             }
-            for v in x.by_ref().take(RING_CHECK) {
+            // The rest of this block of stream samples, in the pass's order.
+            let into = (a % RING_CHECK as u64) as usize;
+            let left = if back { into + 1 } else { RING_CHECK - into };
+            let block = left.min(n - done);
+            let span = if back {
+                i + 1 - block..i + 1
+            } else {
+                i..i + block
+            };
+            let mut one = |v: &mut f32| {
                 let x0 = *v as f64;
-                let y0 = self.b0 * x0 + self.b1 * x1 + self.b2 * x2 - self.a1 * y1 - self.a2 * y2;
-                x2 = x1;
-                x1 = x0;
-                y2 = y1;
-                y1 = y0;
+                let y0 = self.step(x0, x1, x2, y1, y2);
+                (x2, x1, y2, y1) = (x1, x0, y1, y0);
                 *v = y0 as f32;
+            };
+            if back {
+                x[span].iter_mut().rev().for_each(&mut one);
+            } else {
+                x[span].iter_mut().for_each(&mut one);
             }
+            done += block;
         }
     }
 
     /// Filter in place forward, then backward (zero phase, squared magnitude).
     pub fn filtfilt(&self, x: &mut [f32]) {
-        self.run(x.iter_mut());
-        self.run(x.iter_mut().rev());
+        self.filtfilt_from(x, 0);
+    }
+
+    /// [`Biquad::filtfilt`] of `x`, whose sample i is sample `start + i`
+    /// of a stream (where the ring floor is looked at).
+    pub fn filtfilt_from(&self, x: &mut [f32], start: u64) {
+        self.run_from(x, start, false);
+        self.run_from(x, start, true);
+    }
+}
+
+/// Whether a pass looks at the ring floor before stream sample `a`: at the
+/// first sample it runs of each block of [`RING_CHECK`] stream samples.
+#[inline(always)]
+fn ring_check_at(a: u64, back: bool) -> bool {
+    let into = a % RING_CHECK as u64;
+    into == if back { RING_CHECK as u64 - 1 } else { 0 }
+}
+
+/// Set a state ringing below [`RING_FLOOR`] to zero.
+#[inline(always)]
+fn floor_ring(y1: &mut f64, y2: &mut f64) {
+    if y1.abs() < RING_FLOOR && y2.abs() < RING_FLOOR {
+        (*y1, *y2) = (0.0, 0.0);
     }
 }
 
@@ -87,8 +139,340 @@ pub const BUTTERWORTH4_Q: [f64; 2] = [0.541_196_1, 1.306_563];
 
 /// 4th-order Butterworth high-pass, zero phase.
 pub fn highpass4(x: &mut [f32], fs: f64, f0: f64) {
+    highpass4_from(x, 0, fs, f0);
+}
+
+/// [`highpass4`] of `x`, whose sample i is sample `start + i` of a stream:
+/// the ring floor is looked at by stream sample ([`Biquad::filtfilt_from`]).
+/// It can differ from [`highpass4`] of the same samples only where a ring
+/// has fallen below 1e-200, by less than that.
+pub fn highpass4_from(x: &mut [f32], start: u64, fs: f64, f0: f64) {
     for q in BUTTERWORTH4_Q {
-        Biquad::highpass(fs, f0, q).filtfilt(x);
+        Biquad::highpass(fs, f0, q).filtfilt_from(x, start);
+    }
+}
+
+/// [`highpass4_from`] of a window that moves along a stream, working out
+/// again only what can differ from the last window's run.
+///
+/// Each of the four passes (two sections, forward then backward) keeps
+/// its outputs over the window as the `f64` its recurrence held, by
+/// stream sample. Where a pass of the next window has the last two
+/// inputs and outputs of the kept run, and the same input from there on,
+/// its whole state is the kept run's, so `Biquad::step` would give the
+/// same bits again: those outputs are kept as they are, and it runs the
+/// recurrence only where the input changed or the state is not yet the
+/// kept one's (near each end of the window, where starting the filter
+/// afresh still shows, and over the new sound). The ring floor is looked
+/// at by stream sample in both, so the state goes on the same way. So the
+/// result is always exactly [`highpass4_from`]'s with the window's
+/// `start`, bit for bit, and while the windows overlap each sample is
+/// filtered about once.
+#[derive(Debug, Clone, Default)]
+pub struct Highpass4Reuse {
+    /// The rate and corner the kept runs were for.
+    key: Option<(u64, u64)>,
+    /// Stream sample of the kept window's first sample.
+    start: u64,
+    /// The kept window's input.
+    input: Slide<f32>,
+    /// Each pass's outputs, in the order [`highpass4`] runs them.
+    passes: [Slide<f64>; 4],
+}
+
+impl Highpass4Reuse {
+    /// [`highpass4_from`] of `x`, whose first sample is sample `start` of
+    /// the stream, with corner `f0` at rate `fs`. Keeps this window's runs
+    /// for the next call.
+    pub fn run(&mut self, x: &[f32], start: u64, fs: f64, f0: f64) -> Vec<f32> {
+        let key = Some((fs.to_bits(), f0.to_bits()));
+        let kept_end = self.start + self.input.len() as u64;
+        // Nothing kept to reuse: a first window, another filter, or a
+        // window starting before the kept one.
+        if self.key != key || start < self.start || start >= kept_end {
+            *self = Highpass4Reuse {
+                key,
+                start,
+                ..Default::default()
+            };
+        }
+        // Drop what this window no longer holds, and make room for the
+        // new sound: samples 0..kept of the window were in the kept one.
+        let cut = (start - self.start) as usize;
+        let kept = (self.input.len() - cut).min(x.len());
+        self.input.slide(cut, kept, x.len());
+        for pass in &mut self.passes {
+            pass.slide(cut, kept, x.len());
+        }
+        self.start = start;
+        // Where the input differs from the kept window's.
+        let mut changed = Changed::default();
+        let held = &mut self.input;
+        for (i, &u) in x.iter().enumerate() {
+            if i >= kept || u.to_bits() != held[i].to_bits() {
+                held[i] = u;
+                if i < kept {
+                    changed.add(i);
+                }
+            }
+        }
+        changed.add_range(kept, x.len());
+        let sections = BUTTERWORTH4_Q.map(|q| Biquad::highpass(fs, f0, q));
+        for k in 0..4 {
+            let (before, rest) = self.passes.split_at_mut(k);
+            let out = &mut rest[0];
+            let section = &sections[k / 2];
+            let back = k % 2 == 1;
+            changed = match before.last() {
+                None => section.run_kept(|i| x[i] as f64, &changed, out, (start, kept), back),
+                Some(prev) => section.run_kept(
+                    |i| prev[i] as f32 as f64,
+                    &changed,
+                    out,
+                    (start, kept),
+                    back,
+                ),
+            };
+        }
+        self.passes[3].iter().map(|&v| v as f32).collect()
+    }
+}
+
+/// A window's worth of samples that slides along a stream, in a ring:
+/// a slide drops samples off the front and makes room at the back
+/// without moving the rest, and holds no more than the window.
+#[derive(Debug, Clone, Default)]
+struct Slide<T> {
+    buf: Vec<T>,
+    /// Where the window starts in `buf`.
+    head: usize,
+    len: usize,
+}
+
+impl<T: Copy + Default> Slide<T> {
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    #[inline(always)]
+    fn at(&self, i: usize) -> usize {
+        let j = self.head + i;
+        if j >= self.buf.len() {
+            j - self.buf.len()
+        } else {
+            j
+        }
+    }
+
+    /// Drop the first `cut` samples, keep the next `kept`, and make the
+    /// window `n` long (the rest to be written before it is read).
+    fn slide(&mut self, cut: usize, kept: usize, n: usize) {
+        if cut > 0 {
+            self.head = self.at(cut.min(self.len));
+        }
+        self.len = kept;
+        if self.buf.len() < n {
+            let mut grown: Vec<T> = (0..kept).map(|i| self[i]).collect();
+            grown.resize(n, T::default());
+            (self.buf, self.head) = (grown, 0);
+        }
+        self.len = n;
+    }
+
+    /// The window, in order.
+    fn iter(&self) -> impl Iterator<Item = &T> {
+        let (a, b) = self.buf.split_at(self.head);
+        let first = b.len().min(self.len);
+        b[..first].iter().chain(&a[..self.len - first])
+    }
+}
+
+impl<T: Copy + Default> std::ops::Index<usize> for Slide<T> {
+    type Output = T;
+    #[inline(always)]
+    fn index(&self, i: usize) -> &T {
+        debug_assert!(i < self.len);
+        &self.buf[self.at(i)]
+    }
+}
+
+impl<T: Copy + Default> std::ops::IndexMut<usize> for Slide<T> {
+    #[inline(always)]
+    fn index_mut(&mut self, i: usize) -> &mut T {
+        debug_assert!(i < self.len);
+        let j = self.at(i);
+        &mut self.buf[j]
+    }
+}
+
+/// The samples of a window, in ranges, where a pass's input or output
+/// differs from the kept window's.
+#[derive(Debug, Default)]
+struct Changed(Vec<(usize, usize)>);
+
+impl Changed {
+    fn add(&mut self, i: usize) {
+        self.add_range(i, i + 1);
+    }
+
+    /// Add `a..b`, which starts at or after every range added before.
+    fn add_range(&mut self, a: usize, b: usize) {
+        if a >= b {
+            return;
+        }
+        match self.0.last_mut() {
+            Some(last) if last.1 >= a => last.1 = last.1.max(b),
+            _ => self.0.push((a, b)),
+        }
+    }
+
+    fn contains(&self, i: usize) -> bool {
+        let r = self.0.partition_point(|&(_, b)| b <= i);
+        self.0.get(r).is_some_and(|&(a, _)| a <= i)
+    }
+
+    /// The first changed sample at or after `i`.
+    fn next_from(&self, i: usize) -> Option<usize> {
+        let r = self.0.partition_point(|&(_, b)| b <= i);
+        self.0.get(r).map(|&(a, _)| a.max(i))
+    }
+
+    /// The last changed sample at or before `i`.
+    fn last_to(&self, i: usize) -> Option<usize> {
+        let r = self.0.partition_point(|&(a, _)| a <= i);
+        r.checked_sub(1).map(|r| (self.0[r].1 - 1).min(i))
+    }
+}
+
+impl Biquad {
+    /// Run the samples `at` names, in that order, from `state` (x1, x2,
+    /// y1, y2) with nothing kept to compare: the new sound. Gives the
+    /// state after them.
+    fn run_new(
+        &self,
+        input: &impl Fn(usize) -> f64,
+        out: &mut Slide<f64>,
+        at: impl Iterator<Item = usize>,
+        start: u64,
+        (mut x1, mut x2, mut y1, mut y2): (f64, f64, f64, f64),
+        back: bool,
+    ) -> (f64, f64, f64, f64) {
+        for i in at {
+            if ring_check_at(start + i as u64, back) {
+                floor_ring(&mut y1, &mut y2);
+            }
+            let x0 = input(i);
+            let y0 = self.step(x0, x1, x2, y1, y2);
+            (x2, x1, y2, y1) = (x1, x0, y1, y0);
+            out[i] = y0;
+        }
+        (x1, x2, y1, y2)
+    }
+
+    /// One pass, backward if `back`, as [`Biquad::run_from`] gives it,
+    /// over a window whose sample i is stream sample `start + i` and whose
+    /// input there reads `input(i)` (the `f64` the recurrence takes it
+    /// as). The ring floor is looked at where `run_from` looks, so the
+    /// next state is the same function of the state, the input and the
+    /// stream sample in both. `out` holds the kept run's outputs for
+    /// samples `0..kept` and gets this run's; `changed` holds where the
+    /// input differs from the kept run's. Gives where the output does.
+    fn run_kept(
+        &self,
+        input: impl Fn(usize) -> f64,
+        changed: &Changed,
+        out: &mut Slide<f64>,
+        (start, kept): (u64, usize),
+        back: bool,
+    ) -> Changed {
+        let n = out.len();
+        let (mut x1, mut x2, mut y1, mut y2) = (0.0f64, 0.0, 0.0, 0.0);
+        let mut differs = Changed::default();
+        // The state the pass holds just after running sample `i1`, with
+        // `i2` and `i3` run just before it (`None` before the window), from
+        // their inputs and outputs: as the run held it, but for a ring
+        // floor looked at before `i1`, which set the older output to zero
+        // where it and the one before it were below `RING_FLOOR`.
+        let state = |out: &Slide<f64>, i1: usize, i2: usize, i3: Option<usize>| {
+            let older = i3.map_or(0.0, |k| out[k]);
+            let floored = ring_check_at(start + i1 as u64, back)
+                && out[i2].abs() < RING_FLOOR
+                && older.abs() < RING_FLOOR;
+            let y2 = if floored { 0.0 } else { out[i2] };
+            (input(i1), input(i2), out[i1], y2)
+        };
+        // The new sound, which the kept run never heard. Backward, it
+        // comes first.
+        if back {
+            let held = (x1, x2, y1, y2);
+            (x1, x2, y1, y2) = self.run_new(&input, out, (kept..n).rev(), start, held, back);
+        }
+        // How many samples in a row just before this one had the kept
+        // run's input and output: three make the state the kept run's,
+        // since `state` gives it from them.
+        let mut same = 0usize;
+        // Where the run has reached among the kept samples, counted in
+        // the order it runs.
+        let mut p = 0;
+        let mut found = Vec::new();
+        while p < kept {
+            let i = if back { kept - 1 - p } else { p };
+            if same >= 3 && !changed.contains(i) {
+                // The state and the input are the kept run's up to the
+                // next changed input: its outputs stand.
+                p = if back {
+                    changed.last_to(i).map_or(kept, |c| kept - 1 - c)
+                } else {
+                    changed.next_from(i).unwrap_or(kept).min(kept)
+                };
+                if p == kept {
+                    break;
+                }
+                (x1, x2, y1, y2) = if back {
+                    let i1 = kept - p;
+                    state(out, i1, i1 + 1, Some(i1 + 2))
+                } else {
+                    state(out, p - 1, p - 2, Some(p - 3))
+                };
+                same = 0;
+                continue;
+            }
+            if ring_check_at(start + i as u64, back) {
+                floor_ring(&mut y1, &mut y2);
+            }
+            let x0 = input(i);
+            let y0 = self.step(x0, x1, x2, y1, y2);
+            let new_bits = out[i].to_bits() != y0.to_bits();
+            same = if new_bits || changed.contains(i) {
+                0
+            } else {
+                same + 1
+            };
+            if new_bits {
+                found.push(i);
+            }
+            (x2, x1, y2, y1) = (x1, x0, y1, y0);
+            out[i] = y0;
+            p += 1;
+        }
+        // The new sound, forward: on from the kept samples' state.
+        if !back && kept < n {
+            // After the kept samples' outputs were left standing, the
+            // state is theirs.
+            if kept >= 2 {
+                (x1, x2, y1, y2) = state(out, kept - 1, kept - 2, kept.checked_sub(3));
+            }
+            let held = (x1, x2, y1, y2);
+            self.run_new(&input, out, kept..n, start, held, back);
+        }
+        if back {
+            found.reverse();
+        }
+        for i in found {
+            differs.add(i);
+        }
+        differs.add_range(kept, n);
+        differs
     }
 }
 
@@ -158,6 +542,179 @@ mod tests {
         assert!((gain(25.0) - 1.0).abs() < 0.01, "{}", gain(25.0));
     }
 
+    /// The bits of `highpass4_from` of `x`, from stream sample `start`.
+    fn plain(x: &[f32], start: usize, fs: f64, f0: f64) -> Vec<u32> {
+        let mut y = x.to_vec();
+        highpass4_from(&mut y, start as u64, fs, f0);
+        y.iter().map(|v| v.to_bits()).collect()
+    }
+
+    /// The `f64` bits each pass of `highpass4_from` holds, run one sample
+    /// at a time: the floor looked at before each stream sample
+    /// `ring_check_at` names, as the definition of what [`Highpass4Reuse`]
+    /// keeps.
+    fn passes_by_sample(x: &[f32], start: u64, fs: f64, f0: f64) -> Vec<Vec<u64>> {
+        let mut input = x.to_vec();
+        let mut passes = Vec::new();
+        for q in BUTTERWORTH4_Q {
+            let f = Biquad::highpass(fs, f0, q);
+            for back in [false, true] {
+                let n = input.len();
+                let mut ys = vec![0.0f64; n];
+                let (mut x1, mut x2, mut y1, mut y2) = (0.0f64, 0.0, 0.0, 0.0);
+                for p in 0..n {
+                    let i = if back { n - 1 - p } else { p };
+                    if ring_check_at(start + i as u64, back) {
+                        floor_ring(&mut y1, &mut y2);
+                    }
+                    let x0 = input[i] as f64;
+                    let y0 = f.step(x0, x1, x2, y1, y2);
+                    (x2, x1, y2, y1) = (x1, x0, y1, y0);
+                    ys[i] = y0;
+                }
+                input = ys.iter().map(|&v| v as f32).collect();
+                passes.push(ys.iter().map(|v| v.to_bits()).collect());
+            }
+        }
+        passes
+    }
+
+    /// Whether every pass `reuse` keeps holds the bits of
+    /// [`passes_by_sample`] of window `x` from stream sample `start`.
+    fn keeps_every_pass(reuse: &Highpass4Reuse, x: &[f32], start: u64, fs: f64) -> bool {
+        let want = passes_by_sample(x, start, fs, 1500.0);
+        reuse.start == start
+            && (0..4).all(|k| {
+                let kept: Vec<u64> = reuse.passes[k].iter().map(|v| v.to_bits()).collect();
+                kept == want[k]
+            })
+    }
+
+    /// Ticks and silences over and over, windows moved by steps of every
+    /// kind: the output and each pass kept are the definition's bits.
+    #[test]
+    fn reused_windows_at_odd_steps_through_repeated_silences_keep_every_bit() {
+        let tick = sine(3000.0, 4800);
+        let mut x = Vec::new();
+        for _ in 0..3 {
+            x.extend(tick.iter().map(|v| v * 0.3));
+            x.extend(std::iter::repeat_n(0.0f32, 3 * 48_000));
+        }
+        let w = 4 * 48_000;
+        for step in [24_000usize, 24_001, 23_999, 4801] {
+            let mut reuse = Highpass4Reuse::default();
+            let mut start = 0;
+            while start + w <= x.len() {
+                let win = &x[start..start + w];
+                let got: Vec<u32> = reuse
+                    .run(win, start as u64, FS, 1500.0)
+                    .iter()
+                    .map(|v| v.to_bits())
+                    .collect();
+                assert!(got == plain(win, start, FS, 1500.0), "step {step}, {start}");
+                assert!(
+                    keeps_every_pass(&reuse, win, start as u64, FS),
+                    "step {step}, {start}"
+                );
+                start += step;
+            }
+        }
+    }
+
+    /// Windows sliding along a stream as the live engine moves them, and
+    /// every other way they can come: each run reusing the last gives
+    /// `highpass4_from`'s bits exactly, through a digital silence long
+    /// enough for the ring floor to act.
+    #[test]
+    fn a_sliding_window_reused_is_highpass4_bit_for_bit() {
+        use crate::synth::{generate, SynthConfig};
+        // Rate, noise, the digital silence and the sample that is no
+        // number: a long silence the floor acts in, and a short one.
+        for (rate, snr_db, silence, nan) in [
+            (44_100u32, 30.0, (6.5, 10.5), 12.5),
+            (48_000, 10.0, (6.5, 10.5), 12.5),
+            (96_000, 0.0, (6.5, 10.5), 12.5),
+            (44_100, 30.0, (8.0, 8.5), 9.0),
+            (48_000, 10.0, (8.0, 8.5), 9.0),
+            (96_000, 0.0, (8.0, 8.5), 9.0),
+        ] {
+            let synth = SynthConfig {
+                duration_s: 14.0,
+                sample_rate: rate,
+                snr_db,
+                ..Default::default()
+            };
+            let mut x = generate(&synth, |_| 280.0, |_| 0.0).samples;
+            let fs = rate as f64;
+            let s = |t: f64| (t * fs) as usize;
+            // A knock, digital silence, and a sample that is no number.
+            x[s(6.0)..s(6.01)].fill(0.9);
+            x[s(silence.0)..s(silence.1)].fill(0.0);
+            x[s(nan)] = f32::NAN;
+            // (window start, end, rate) in seconds, in the order asked.
+            let mut asks = vec![(0.0, 1.0, fs), (0.0, 1.5, fs), (0.0, 3.0, fs)];
+            let mut t = 0.0;
+            while t + 4.0 <= 13.0 {
+                asks.push((t, t + 4.0, fs));
+                t += 0.5;
+            }
+            asks.extend([
+                (9.2, 13.0, fs),       // a step of other than 0.5 s
+                (9.2, 12.0, fs),       // a window ending earlier
+                (9.3, 13.5, 2.0 * fs), // another rate
+                (9.3, 13.5, fs),
+                (2.0, 6.0, fs),   // a window starting before the kept one
+                (13.0, 14.0, fs), // one not overlapping it
+            ]);
+            let mut reuse = Highpass4Reuse::default();
+            for (a, b, fs_ask) in asks {
+                let w = &x[s(a)..s(b)];
+                let got: Vec<u32> = reuse
+                    .run(w, s(a) as u64, fs_ask, 1500.0)
+                    .iter()
+                    .map(|v| v.to_bits())
+                    .collect();
+                let want = plain(w, s(a), fs_ask, 1500.0);
+                assert!(got == want, "{rate} Hz, {a}..{b} s");
+                assert!(
+                    keeps_every_pass(&reuse, w, s(a) as u64, fs_ask),
+                    "{rate} Hz, {a}..{b} s"
+                );
+                // The floor acted: the silence, a second and more from
+                // any sound, is all true zeros.
+                let (q0, q1) = (silence.0.max(a) + 1.1, silence.1.min(b) - 1.1);
+                if q1 > q0 && fs_ask == fs && b <= nan {
+                    let quiet = &want[s(q0) - s(a)..s(q1) - s(a)];
+                    assert!(quiet.iter().all(|&v| v == 0), "{rate} Hz, {a}..{b} s");
+                }
+            }
+        }
+    }
+
+    /// A kept window whose sound is not the stream's any more (a feed
+    /// started again at the same sample count) is not reused where it
+    /// differs.
+    #[test]
+    fn a_reused_window_follows_a_changed_input() {
+        let fs = FS;
+        let x: Vec<f32> = (0..5 * 48_000)
+            .map(|i| ((i as f64 * 0.37).sin() * (i as f64 * 0.0011).cos()) as f32)
+            .collect();
+        let mut reuse = Highpass4Reuse::default();
+        reuse.run(&x[..192_000], 0, fs, 1500.0);
+        let mut y = x[24_000..216_000].to_vec();
+        for v in &mut y[50_000..50_100] {
+            *v = -*v;
+        }
+        y[100_000] = 0.25;
+        let got: Vec<u32> = reuse
+            .run(&y, 24_000, fs, 1500.0)
+            .iter()
+            .map(|v| v.to_bits())
+            .collect();
+        assert!(got == plain(&y, 24_000, fs, 1500.0));
+    }
+
     /// The filter as it ran before the ring floor: every sample summed in
     /// full, subnormals and all.
     fn run_in_full(f: &Biquad, x: &mut [f32]) {
@@ -210,6 +767,96 @@ mod tests {
             if still {
                 assert!(y[quiet.clone()].iter().all(|v| v.to_bits() == 0), "{f:?}");
             }
+        }
+    }
+
+    /// Where the ring floor is looked at moves no sample but for a zero's
+    /// sign: `highpass4_from` at any start gives `highpass4`'s samples,
+    /// through ticks, a digital silence and ticks again.
+    #[test]
+    fn the_floor_counted_from_any_stream_sample_moves_only_a_zeros_sign() {
+        let tick = sine(3000.0, 4800);
+        let mut x = Vec::new();
+        x.extend(tick.iter().map(|v| v * 0.3));
+        x.extend(std::iter::repeat_n(0.0f32, 5 * 48_000));
+        x.extend(tick.iter().map(|v| v * 0.001));
+        let mut at_zero = x.clone();
+        highpass4(&mut at_zero, FS, 1500.0);
+        for start in [1u64, 255, 256, 1000, 48_000 * 3600 + 77] {
+            let mut y = x.clone();
+            highpass4_from(&mut y, start, FS, 1500.0);
+            for (i, (a, b)) in y.iter().zip(&at_zero).enumerate() {
+                assert_eq!(a.abs().to_bits(), b.abs().to_bits(), "{start} sample {i}");
+            }
+        }
+    }
+
+    /// The backward passes' check falls one sample after the onset they
+    /// meet running back out of a long silence (the end of the forward
+    /// pass's ring after the first ticks), where a floor on either past
+    /// output alone, not both, would cut a sample of it: every sample is
+    /// still the full sum's but for a zero's sign.
+    #[test]
+    fn a_backward_check_just_after_an_onset_cuts_nothing() {
+        let tick = sine(3000.0, 4800);
+        for q in BUTTERWORTH4_Q {
+            let f = Biquad::highpass(FS, 1500.0, q);
+            // Lead with as many zeros as put the check the backward pass
+            // makes after its onset (the forward output's last sound
+            // before the silence) on the sample just after it.
+            let take = |lead: usize| {
+                let mut x = vec![0.0f32; lead];
+                x.extend(tick.iter().map(|v| v * 0.3));
+                x.extend(std::iter::repeat_n(0.0f32, 20 * 48_000));
+                x.extend(tick.iter().map(|v| v * 0.001));
+                x
+            };
+            let aligned = (0..RING_CHECK).find_map(|lead| {
+                let mut fwd = take(lead);
+                f.run_from(&mut fwd, 0, false);
+                let half = &fwd[..fwd.len() / 2];
+                let onset = half.iter().rposition(|v| *v != 0.0)?;
+                (onset >= 1 && (onset - 1) % RING_CHECK == RING_CHECK - 1).then_some(lead)
+            });
+            let x = take(aligned.expect("a lead that aligns the check"));
+            let mut full = x.clone();
+            run_in_full(&f, &mut full);
+            let mut y = x.clone();
+            f.filtfilt(&mut y);
+            for (i, (a, b)) in y.iter().zip(&full).enumerate() {
+                assert_eq!(a.abs().to_bits(), b.abs().to_bits(), "{f:?} sample {i}");
+            }
+        }
+    }
+
+    /// A window that ends just after the first check where the floor acts
+    /// (forward), then one that runs on from it: the state rebuilt there
+    /// holds the floored older output, so every kept pass keeps every bit
+    /// (Norm 76).
+    #[test]
+    fn a_reload_on_the_check_where_the_floor_first_acts_keeps_every_bit() {
+        let tick = sine(3000.0, 4800);
+        let mut x: Vec<f32> = tick.iter().map(|v| v * 0.3).collect();
+        x.extend(std::iter::repeat_n(0.0f32, 4 * 48_000));
+        let full = passes_by_sample(&x, 0, FS, 1500.0);
+        let y: Vec<f64> = full[0].iter().map(|&b| f64::from_bits(b)).collect();
+        let c = (2..y.len())
+            .find(|&c| {
+                ring_check_at(c as u64, false)
+                    && y[c - 1] != 0.0
+                    && y[c - 1].abs() < RING_FLOOR
+                    && y[c - 2].abs() < RING_FLOOR
+            })
+            .expect("a check where the floor acts");
+        for (s0, e1) in [(0usize, c + 1), (100, c + 1), (0, c + 2)] {
+            let mut reuse = Highpass4Reuse::default();
+            reuse.run(&x[s0..e1], s0 as u64, FS, 1500.0);
+            let w = &x[s0 + 50..e1 + 1000];
+            reuse.run(w, (s0 + 50) as u64, FS, 1500.0);
+            assert!(
+                keeps_every_pass(&reuse, w, (s0 + 50) as u64, FS),
+                "{s0} {e1}"
+            );
         }
     }
 }
