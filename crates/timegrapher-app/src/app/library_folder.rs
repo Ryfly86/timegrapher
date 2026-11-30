@@ -415,14 +415,16 @@ impl TimegrapherApp {
     fn move_refused(&self, root: &Path) -> Option<&'static str> {
         let recording =
             self.running() && self.session.saved_to().is_some_and(|p| p.starts_with(root));
-        // A test's take written as its analysis alone, or results waiting
-        // to be written again a minute on, is a save too (#2718).
+        // A test's take written as its analysis alone, results waiting to
+        // be written again a minute on, or a finished test's take read
+        // again to write its results, is a save too (#2718).
         let retry = (self.bench.test.reserve.as_ref())
             .and_then(|t| t.unwritten.as_ref())
             .is_some_and(|(p, _)| p.starts_with(root));
         let saving = self.bench.keeping.saving.is_some()
             || self.bench.keeping.analysis_save.is_some()
             || self.kept_saving_under(root)
+            || self.test_read_under(root)
             || retry;
         if self.bench.keeping.take_add.is_some() || self.bench.keeping.take_keep.is_some() {
             return Some(COPYING_INSIDE);
@@ -887,6 +889,13 @@ mod tests {
         assert_eq!(app.move_wait(&root), Some(RECORDING_INSIDE));
         app.bench.test.reserve = None;
         assert_eq!(app.move_wait(&root), None);
+        // A finished test's take read again, its results then written
+        // into it (Felix 135).
+        app.test_read_of(&dir);
+        assert_eq!(app.move_wait(&root), Some(RECORDING_INSIDE));
+        app.test_read_of(&base.join("Elsewhere"));
+        assert_eq!(app.move_wait(&root), None);
+        app.bench.results.bg.test_read = None;
         // The take opened, a stretch masked, then the move starts.
         app.bench.keeping.opened_path = dir.display().to_string();
         app.bench.take.opened_masks = Some(Vec::new());

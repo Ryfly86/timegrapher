@@ -837,17 +837,19 @@ impl TimegrapherApp {
             let d = rfd::FileDialog::new().set_title(title);
             let what = k.what();
             let dir = k.dir.clone();
-            self.pick(Picker::one(
-                d,
-                Pick::Folder,
-                move |a, parent| match move_kept(&dir, &parent) {
+            self.pick(Picker::one(d, Pick::Folder, move |a, parent| {
+                // Not into the Watches folder while it moves (#2718).
+                if a.moving_refuses(&parent) {
+                    return;
+                }
+                match move_kept(&dir, &parent) {
                     Ok(to) => {
                         a.bench.keeping.kept.retain(|k| k.dir != dir);
                         a.info_msg(format!("Moved the unsaved {what} to {}.", to.display()));
                     }
                     Err(e) => a.error(e),
-                },
-            ));
+                }
+            }));
         } else if delete {
             self.bench.keeping.kept_delete_ask = Some(k.dir.clone());
         } else if later {
