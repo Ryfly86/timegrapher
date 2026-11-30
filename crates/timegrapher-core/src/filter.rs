@@ -364,6 +364,19 @@ impl Biquad {
         let n = out.len();
         let (mut x1, mut x2, mut y1, mut y2) = (0.0f64, 0.0, 0.0, 0.0);
         let mut differs = Changed::default();
+        // The state the pass holds just after running sample `i1`, with
+        // `i2` and `i3` run just before it (`None` before the window), from
+        // their inputs and outputs: as the run held it, but for a ring
+        // floor looked at before `i1`, which set the older output to zero
+        // where it and the one before it were below `RING_FLOOR`.
+        let state = |out: &Slide<f64>, i1: usize, i2: usize, i3: Option<usize>| {
+            let older = i3.map_or(0.0, |k| out[k]);
+            let floored = ring_check_at(start + i1 as u64, back)
+                && out[i2].abs() < RING_FLOOR
+                && older.abs() < RING_FLOOR;
+            let y2 = if floored { 0.0 } else { out[i2] };
+            (input(i1), input(i2), out[i1], y2)
+        };
         // The new sound, which the kept run never heard. Backward, it
         // comes first.
         if back {
@@ -378,7 +391,8 @@ impl Biquad {
             }
         }
         // How many samples in a row just before this one had the kept
-        // run's input and output: two make the state the kept run's.
+        // run's input and output: three make the state the kept run's,
+        // since `state` gives it from them.
         let mut same = 0usize;
         // Where the run has reached among the kept samples, counted in
         // the order it runs.
@@ -386,7 +400,7 @@ impl Biquad {
         let mut found = Vec::new();
         while p < kept {
             let i = if back { kept - 1 - p } else { p };
-            if same >= 2 && !changed.contains(i) {
+            if same >= 3 && !changed.contains(i) {
                 // The state and the input are the kept run's up to the
                 // next changed input: its outputs stand.
                 p = if back {
@@ -397,12 +411,12 @@ impl Biquad {
                 if p == kept {
                     break;
                 }
-                let (i1, i2) = if back {
-                    (kept - p, kept - p + 1)
+                (x1, x2, y1, y2) = if back {
+                    let i1 = kept - p;
+                    state(out, i1, i1 + 1, Some(i1 + 2))
                 } else {
-                    (p - 1, p - 2)
+                    state(out, p - 1, p - 2, Some(p - 3))
                 };
-                (x1, x2, y1, y2) = (input(i1), input(i2), out[i1], out[i2]);
                 same = 0;
                 continue;
             }
@@ -429,12 +443,7 @@ impl Biquad {
             // After the kept samples' outputs were left standing, the
             // state is theirs.
             if kept >= 2 {
-                (x1, x2, y1, y2) = (
-                    input(kept - 1),
-                    input(kept - 2),
-                    out[kept - 1],
-                    out[kept - 2],
-                );
+                (x1, x2, y1, y2) = state(out, kept - 1, kept - 2, kept.checked_sub(3));
             }
             for i in kept..n {
                 if ring_check_at(start + i as u64, back) {
@@ -530,6 +539,78 @@ mod tests {
         y.iter().map(|v| v.to_bits()).collect()
     }
 
+    /// The `f64` bits each pass of `highpass4_from` holds, run one sample
+    /// at a time: the floor looked at before each stream sample
+    /// `ring_check_at` names, as the definition of what [`Highpass4Reuse`]
+    /// keeps.
+    fn passes_by_sample(x: &[f32], start: u64, fs: f64, f0: f64) -> Vec<Vec<u64>> {
+        let mut input = x.to_vec();
+        let mut passes = Vec::new();
+        for q in BUTTERWORTH4_Q {
+            let f = Biquad::highpass(fs, f0, q);
+            for back in [false, true] {
+                let n = input.len();
+                let mut ys = vec![0.0f64; n];
+                let (mut x1, mut x2, mut y1, mut y2) = (0.0f64, 0.0, 0.0, 0.0);
+                for p in 0..n {
+                    let i = if back { n - 1 - p } else { p };
+                    if ring_check_at(start + i as u64, back) {
+                        floor_ring(&mut y1, &mut y2);
+                    }
+                    let x0 = input[i] as f64;
+                    let y0 = f.step(x0, x1, x2, y1, y2);
+                    (x2, x1, y2, y1) = (x1, x0, y1, y0);
+                    ys[i] = y0;
+                }
+                input = ys.iter().map(|&v| v as f32).collect();
+                passes.push(ys.iter().map(|v| v.to_bits()).collect());
+            }
+        }
+        passes
+    }
+
+    /// Whether every pass `reuse` keeps holds the bits of
+    /// [`passes_by_sample`] of window `x` from stream sample `start`.
+    fn keeps_every_pass(reuse: &Highpass4Reuse, x: &[f32], start: u64, fs: f64) -> bool {
+        let want = passes_by_sample(x, start, fs, 1500.0);
+        reuse.start == start
+            && (0..4).all(|k| {
+                let kept: Vec<u64> = reuse.passes[k].iter().map(|v| v.to_bits()).collect();
+                kept == want[k]
+            })
+    }
+
+    /// Ticks and silences over and over, windows moved by steps of every
+    /// kind: the output and each pass kept are the definition's bits.
+    #[test]
+    fn reused_windows_at_odd_steps_through_repeated_silences_keep_every_bit() {
+        let tick = sine(3000.0, 4800);
+        let mut x = Vec::new();
+        for _ in 0..3 {
+            x.extend(tick.iter().map(|v| v * 0.3));
+            x.extend(std::iter::repeat_n(0.0f32, 3 * 48_000));
+        }
+        let w = 4 * 48_000;
+        for step in [24_000usize, 24_001, 23_999, 4801] {
+            let mut reuse = Highpass4Reuse::default();
+            let mut start = 0;
+            while start + w <= x.len() {
+                let win = &x[start..start + w];
+                let got: Vec<u32> = reuse
+                    .run(win, start as u64, FS, 1500.0)
+                    .iter()
+                    .map(|v| v.to_bits())
+                    .collect();
+                assert!(got == plain(win, start, FS, 1500.0), "step {step}, {start}");
+                assert!(
+                    keeps_every_pass(&reuse, win, start as u64, FS),
+                    "step {step}, {start}"
+                );
+                start += step;
+            }
+        }
+    }
+
     /// Windows sliding along a stream as the live engine moves them, and
     /// every other way they can come: each run reusing the last gives
     /// `highpass4_from`'s bits exactly, through a digital silence long
@@ -537,7 +618,16 @@ mod tests {
     #[test]
     fn a_sliding_window_reused_is_highpass4_bit_for_bit() {
         use crate::synth::{generate, SynthConfig};
-        for (rate, snr_db) in [(44_100u32, 30.0), (48_000, 10.0), (96_000, 0.0)] {
+        // Rate, noise, the digital silence and the sample that is no
+        // number: a long silence the floor acts in, and a short one.
+        for (rate, snr_db, silence, nan) in [
+            (44_100u32, 30.0, (6.5, 10.5), 12.5),
+            (48_000, 10.0, (6.5, 10.5), 12.5),
+            (96_000, 0.0, (6.5, 10.5), 12.5),
+            (44_100, 30.0, (8.0, 8.5), 9.0),
+            (48_000, 10.0, (8.0, 8.5), 9.0),
+            (96_000, 0.0, (8.0, 8.5), 9.0),
+        ] {
             let synth = SynthConfig {
                 duration_s: 14.0,
                 sample_rate: rate,
@@ -549,9 +639,8 @@ mod tests {
             let s = |t: f64| (t * fs) as usize;
             // A knock, digital silence, and a sample that is no number.
             x[s(6.0)..s(6.01)].fill(0.9);
-            let silence = (6.5, 10.5);
             x[s(silence.0)..s(silence.1)].fill(0.0);
-            x[s(12.5)] = f32::NAN;
+            x[s(nan)] = f32::NAN;
             // (window start, end, rate) in seconds, in the order asked.
             let mut asks = vec![(0.0, 1.0, fs), (0.0, 1.5, fs), (0.0, 3.0, fs)];
             let mut t = 0.0;
@@ -577,10 +666,14 @@ mod tests {
                     .collect();
                 let want = plain(w, s(a), fs_ask, 1500.0);
                 assert!(got == want, "{rate} Hz, {a}..{b} s");
+                assert!(
+                    keeps_every_pass(&reuse, w, s(a) as u64, fs_ask),
+                    "{rate} Hz, {a}..{b} s"
+                );
                 // The floor acted: the silence, a second and more from
                 // any sound, is all true zeros.
                 let (q0, q1) = (silence.0.max(a) + 1.1, silence.1.min(b) - 1.1);
-                if q1 > q0 && fs_ask == fs && b <= 12.5 {
+                if q1 > q0 && fs_ask == fs && b <= nan {
                     let quiet = &want[s(q0) - s(a)..s(q1) - s(a)];
                     assert!(quiet.iter().all(|&v| v == 0), "{rate} Hz, {a}..{b} s");
                 }
@@ -684,6 +777,44 @@ mod tests {
             highpass4_from(&mut y, start, FS, 1500.0);
             for (i, (a, b)) in y.iter().zip(&at_zero).enumerate() {
                 assert_eq!(a.abs().to_bits(), b.abs().to_bits(), "{start} sample {i}");
+            }
+        }
+    }
+
+    /// The backward passes' check falls one sample after the onset they
+    /// meet running back out of a long silence (the end of the forward
+    /// pass's ring after the first ticks), where a floor on either past
+    /// output alone, not both, would cut a sample of it: every sample is
+    /// still the full sum's but for a zero's sign.
+    #[test]
+    fn a_backward_check_just_after_an_onset_cuts_nothing() {
+        let tick = sine(3000.0, 4800);
+        for q in BUTTERWORTH4_Q {
+            let f = Biquad::highpass(FS, 1500.0, q);
+            // Lead with as many zeros as put the check the backward pass
+            // makes after its onset (the forward output's last sound
+            // before the silence) on the sample just after it.
+            let take = |lead: usize| {
+                let mut x = vec![0.0f32; lead];
+                x.extend(tick.iter().map(|v| v * 0.3));
+                x.extend(std::iter::repeat_n(0.0f32, 20 * 48_000));
+                x.extend(tick.iter().map(|v| v * 0.001));
+                x
+            };
+            let aligned = (0..RING_CHECK).find_map(|lead| {
+                let mut fwd = take(lead);
+                f.run_from(&mut fwd, 0, false);
+                let half = &fwd[..fwd.len() / 2];
+                let onset = half.iter().rposition(|v| *v != 0.0)?;
+                (onset >= 1 && (onset - 1) % RING_CHECK == RING_CHECK - 1).then_some(lead)
+            });
+            let x = take(aligned.expect("a lead that aligns the check"));
+            let mut full = x.clone();
+            run_in_full(&f, &mut full);
+            let mut y = x.clone();
+            f.filtfilt(&mut y);
+            for (i, (a, b)) in y.iter().zip(&full).enumerate() {
+                assert_eq!(a.abs().to_bits(), b.abs().to_bits(), "{f:?} sample {i}");
             }
         }
     }
