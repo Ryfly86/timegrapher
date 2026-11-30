@@ -531,19 +531,19 @@ impl TimegrapherApp {
         }
     }
 
+    /// The take's length as the Listen card and the strip's Listen hover
+    /// give it: its sound so far ([`timegrapher_core::take_length`], #2351).
+    pub(super) fn take_length_text(&self) -> String {
+        timegrapher_core::take_length::length_text(self.heard_s())
+    }
+
     /// The Listen card's rows under its caption: Listen or Stop and Save,
     /// with the take's length and state beside them, then Average Over and
     /// Wind side by side (#1915). On a compact card, the length goes in
     /// Listen's hover.
     pub(super) fn listen_buttons(&mut self, ui: &mut egui::Ui, compact: bool) {
         let area = ui.max_rect();
-        let length = length_text(
-            self.bench
-                .recording
-                .live
-                .as_ref()
-                .map_or(0.0, |l| l.duration_s()),
-        );
+        let length = self.take_length_text();
         let state = self.state_words();
         let top = egui::Rect::from_min_size(area.min, Vec2::new(area.width(), theme::FIGURE_ROW_H));
         let foot = egui::Rect::from_min_max(
