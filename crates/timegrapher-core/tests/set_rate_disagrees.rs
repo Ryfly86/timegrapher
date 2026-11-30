@@ -103,34 +103,128 @@ fn the_rule() {
     assert_eq!(neighbours(80_000), (Some(72_000), None));
     let m = Some(17_570.4);
     for guess in [17_280, 18_000] {
-        assert_eq!(disagrees(Some(17_570), true, guess, Some(0.0), m), None);
+        assert_eq!(
+            disagrees(Some(17_570), (true, false), guess, Some(0.0), m),
+            None
+        );
     }
     assert_eq!(
-        disagrees(Some(17_570), true, 21_600, Some(0.0), m),
+        disagrees(Some(17_570), (true, false), 21_600, Some(0.0), m),
         Some(21_600)
     );
     assert_eq!(
-        disagrees(Some(18_000), true, 17_280, Some(-2_064.0), m),
+        disagrees(Some(18_000), (true, false), 17_280, Some(-2_064.0), m),
         Some(17_280)
     );
     assert_eq!(
-        disagrees(Some(18_000), true, 18_000, Some(-2_064.0), m),
+        disagrees(Some(18_000), (true, false), 18_000, Some(-2_064.0), m),
         Some(17_570)
     );
     assert_eq!(
-        disagrees(Some(18_000), true, 18_000, Some(-1_000.0), m),
+        disagrees(Some(18_000), (true, false), 18_000, Some(-1_000.0), m),
         None
     );
     assert_eq!(
-        disagrees(Some(18_000), true, 18_000, Some(1_000.1), m),
+        disagrees(Some(18_000), (true, false), 18_000, Some(1_000.1), m),
         Some(17_570)
     );
-    assert_eq!(disagrees(Some(18_000), true, 18_000, None, m), None);
-    assert_eq!(disagrees(None, true, 21_600, Some(-2_064.0), m), None);
     assert_eq!(
-        disagrees(Some(18_000), false, 21_600, Some(-2_064.0), m),
+        disagrees(Some(18_000), (true, false), 18_000, None, m),
         None
     );
+    assert_eq!(
+        disagrees(None, (true, false), 21_600, Some(-2_064.0), m),
+        None
+    );
+    assert_eq!(
+        disagrees(Some(18_000), (false, false), 21_600, Some(-2_064.0), m),
+        None
+    );
+    assert_eq!(
+        disagrees(Some(18_000), (true, true), 21_600, Some(-2_064.0), m),
+        None
+    );
+}
+
+/// A live analyzer at the rate set `set`, fed `audio` in 0.1 s blocks
+/// up to `secs`.
+fn live_to(audio: &Audio, set: u32, secs: f64) -> LiveAnalyzer {
+    let mut l = LiveAnalyzer::new(
+        audio.sample_rate,
+        LiveConfig {
+            analysis: AnalysisConfig {
+                bph: Some(set),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    let n = ((secs * f64::from(audio.sample_rate)) as usize).min(audio.samples.len());
+    for c in audio.samples[..n].chunks(4800) {
+        l.push(c);
+    }
+    l
+}
+
+/// `audio`'s first `secs`.
+fn first(audio: &Audio, secs: f64) -> Audio {
+    let n = (secs * f64::from(audio.sample_rate)) as usize;
+    Audio {
+        samples: audio.samples[..n].to_vec(),
+        sample_rate: audio.sample_rate,
+    }
+}
+
+/// Nothing is named while the verdict waits, under 10 s of sound
+/// (`measure::awaiting_verdict`), and the same rate is named once it is
+/// judged, by `analyze` and live alike (Vernon 147 on #2699): at 5 s
+/// and at 12 s, for both of the cases that are new.
+#[test]
+fn nothing_is_named_before_the_verdict() {
+    for (sound, rate, set, want) in [
+        (17_570, 0.0, 18_000, 17_570),
+        (28_800, -2_174.0, 28_800, 28_075),
+    ] {
+        let audio = watch(sound, rate);
+        for (secs, named_then) in [(5.0, None), (12.0, Some(want))] {
+            let at_s = format!("{sound} at {rate} set {set}, {secs} s");
+            let s = at(&first(&audio, secs), set);
+            assert_eq!(
+                (s.bph_heard, named(&s.caveats)),
+                (named_then, named_then),
+                "analyze, {at_s}"
+            );
+            let r = live_to(&audio, set, secs).reading(10.0);
+            assert_eq!(
+                named(&r.caveats),
+                named_then,
+                "live, {at_s}: {:?}",
+                r.caveats
+            );
+        }
+    }
+}
+
+/// A lock that heard a watch names nothing in a reading whose own
+/// verdict hears none: 17,570 set to 18,000 for 20 s, then 20 s of
+/// noise. The last 10 s hear no watch, though the lock is out of reach.
+#[test]
+fn live_names_nothing_where_its_reading_hears_no_watch() {
+    let mut audio = watch(17_570, 0.0);
+    let fs = audio.sample_rate as usize;
+    let rms =
+        (audio.samples[..20 * fs].iter().map(|v| v * v).sum::<f32>() / (20 * fs) as f32).sqrt();
+    let mut x: u64 = 12_345;
+    for s in &mut audio.samples[20 * fs..] {
+        x = x
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        *s = 1.5 * rms * ((x >> 33) as f32 / (1u64 << 31) as f32 - 0.5);
+    }
+    let l = live_to(&audio, 18_000, 40.0);
+    let r = l.reading(10.0);
+    assert!(!r.watch_heard, "{:?}", r.caveats);
+    assert_eq!(named(&r.caveats), None, "{:?}", r.caveats);
 }
 
 /// Live judges the set rate as `analyze` does, once per lock: 17,570 set
@@ -160,4 +254,20 @@ fn live_agrees_with_analyze() {
             assert_eq!(named(&r.caveats), want, "live, set {set}, {average_s} s");
         }
     }
+}
+
+/// On Auto no rate is set, so nothing disagrees with one, however far
+/// the watch reads from every standard rate: 28,800 at −2174 s/d on Auto
+/// is read off standard (`off_standard_rate`) and carries no
+/// `set_rate_disagrees` and no `bph_heard` (Vernon 147, M5).
+#[test]
+fn auto_off_standard_names_no_set_rate() {
+    let audio = watch(28_800, -2_174.0);
+    let s = analyze(&audio, &AnalysisConfig::default()).summary;
+    assert!(
+        timegrapher_core::measure::off_standard(&s.caveats).is_some(),
+        "{:?}",
+        s.caveats
+    );
+    assert_eq!((s.bph_heard, named(&s.caveats)), (None, None));
 }

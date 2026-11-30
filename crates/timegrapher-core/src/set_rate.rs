@@ -256,8 +256,10 @@ pub fn neighbours(bph: u32) -> (Option<u32>, Option<u32>) {
 
 /// The beat rate heard that a set rate disagrees with, bph, the one rule
 /// for `bph_heard` and the caveat `set_rate_disagrees` on every surface
-/// (Norm 73 and Norm 84 on #2326): none on Auto (`set` none) and none
-/// where no watch is heard (`watch_heard` false). The set rate disagrees
+/// (Norm 73 and Norm 84 on #2326): none on Auto (`set` none), and none
+/// unless a watch is heard: `(watch_heard, awaiting)` is the reading's
+/// verdict, no watch heard or none yet under 10 s of sound
+/// ([`crate::measure::awaiting_verdict`]). The set rate disagrees
 /// (a) where the rate `guessed` from the sound, read without the set
 /// rate, is neither of its [`neighbours`], and then the guess is named,
 /// since a fit at the set rate can echo it; or (b) where the rate read at
@@ -267,12 +269,12 @@ pub fn neighbours(bph: u32) -> (Option<u32>, Option<u32>) {
 /// stays: only the caveat is added.
 pub fn disagrees(
     set: Option<u32>,
-    watch_heard: bool,
+    (watch_heard, awaiting): (bool, bool),
     guessed: u32,
     lock_rate: Option<f64>,
     measured_bph: Option<f64>,
 ) -> Option<u32> {
-    let set = set.filter(|_| watch_heard)?;
+    let set = set.filter(|_| watch_heard && !awaiting)?;
     let (below, above) = neighbours(set);
     if Some(guessed) != below && Some(guessed) != above {
         return Some(guessed);

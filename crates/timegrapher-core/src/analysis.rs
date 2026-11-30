@@ -738,8 +738,8 @@ fn set_rate_heard(
             })
     });
     let measured = crate::timing::MeasuredRate::of(bph, rate, None).map(|m| m.bph);
-    let watch = heard.no_watch.is_none() && !heard.awaiting;
-    crate::set_rate::disagrees(cfg.bph, watch, guessed, lock_rate, measured)
+    let verdict = (heard.no_watch.is_none(), heard.awaiting);
+    crate::set_rate::disagrees(cfg.bph, verdict, guessed, lock_rate, measured)
 }
 
 /// A whole take's assessment, from its `jumps` and the jumps that name

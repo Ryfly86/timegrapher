@@ -82,14 +82,18 @@ impl LiveAnalyzer {
     /// reading judges it: judged once per lock, on its rate
     /// ([`Self::lock_and_rate_at`]) and the rate guessed when it locked
     /// on, so a watch running down keeps one verdict; only where the
-    /// reading hears a watch (`watch_heard`). Under (b) the lock's beat
+    /// reading hears a watch (`watch_heard`) and the take's verdict no
+    /// longer waits at `t` ([`measure::awaiting_verdict`] on the sound
+    /// heard, as [`Self::verdict_at`] reads it). Under (b) the lock's beat
     /// rate heard is named. None on Auto and for an imported beat log's
     /// beats, which no lock of this engine's holds.
     pub(super) fn set_rate_heard(&self, t: f64, watch_heard: bool) -> Option<u32> {
         let set = self.cfg.analysis.bph?;
         let (lock, rate) = self.lock_and_rate_at(t)?;
         let measured = crate::timing::MeasuredRate::of(lock.bph, rate, None).map(|m| m.bph);
-        crate::set_rate::disagrees(Some(set), watch_heard, lock.guessed?, rate, measured)
+        let awaiting = measure::awaiting_verdict(self.heard_cuts().heard_s(t));
+        let verdict = (watch_heard, awaiting);
+        crate::set_rate::disagrees(Some(set), verdict, lock.guessed?, rate, measured)
     }
 
     /// Whether the lock that holds at `t` (the latest found by then) is
