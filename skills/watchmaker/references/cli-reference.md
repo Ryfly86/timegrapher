@@ -422,7 +422,8 @@ JSON body:
 
 | Field | Meaning |
 | --- | --- |
-| `duration_s`, `sample_rate`, `bph`, `lift_deg` | The recording and settings |
+| `duration_s` | The stretch read, on true time: the clock's correction and any gaps in; not the take's length, which the text's `Recording` line gives as its sound, frames ÷ sample rate on the sound card's clock, #2351 |
+| `sample_rate`, `bph`, `lift_deg` | The recording and settings |
 | `beats_found`, `clean_fraction` | Beats, and the fraction matched well |
 | `clock` | Null, or `{ points, rejected, span_s, ppm, rate_error_s_per_day, residual_ms, tracks_drift }`. `ppm` positive: sound card fast. `rate_error_s_per_day` is what the card adds to an uncorrected rate: negative for a fast card, whose rates read slow |
 | `overall` | As for `analyze` (rate corrected when `clock` is given) |

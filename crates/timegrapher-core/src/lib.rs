@@ -94,6 +94,7 @@ pub mod stream;
 pub mod synth;
 pub mod take;
 pub mod take_context;
+pub mod take_length;
 pub mod take_path;
 pub mod templates;
 pub mod test_marks;

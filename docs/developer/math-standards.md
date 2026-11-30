@@ -59,6 +59,7 @@ Each word below means exactly this, everywhere: in the code, the docs, the app a
 | **Sound card** | The microphone's converter that turns sound into samples. Its crystal sets audio seconds. | `capture.rs` |
 | **Sample** | One measurement of the microphone signal. The sound card takes a fixed number a second, its sample rate. | `audio.rs` |
 | **Sound** | The samples of a take's part files, in order. | `audio.rs` |
+| **Length** | A take's length is the length of its sound: frames recorded ÷ sample rate, on the sound card's clock, shown in whole seconds, rounded. Every surface that names a take's length gives this one figure; a span on true time, or the Paper Strip's span after Fit, is another quantity with its own name (#2351). | `take_length::length_s` |
 | **Position** | How the watch lies: dial up or down, or crown up, down, left or right (DU, DD, CU, CD, CL, CR). | `session::Position` |
 
 ### The watch's figures
