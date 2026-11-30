@@ -1613,8 +1613,6 @@ impl TimegrapherApp {
         let Some(kind) = self.ready_test() else {
             return;
         };
-        // A take read to compare with that has just landed is set first.
-        self.poll_compare_take();
         self.find_full_wind();
         if self.start_test_why_not().is_some() {
             return;

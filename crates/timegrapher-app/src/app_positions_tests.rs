@@ -1002,8 +1002,39 @@ fn a_take_still_read_for_compare_with_never_replaces_a_newer_pick() {
     frames(&mut app, &ctx, 1);
     assert!(app.bench.test.compare_take.is_none(), "collected");
     assert_eq!(app.start_test_why_not(), None);
-    assert_eq!(earlier(&app), Some(a));
+    assert_eq!(earlier(&app), Some(a.clone()));
     let _ = std::fs::remove_dir_all(&dir);
+    // A take still being read is let go, and never lands, when Clear is
+    // pressed, when 24 Hours After is toggled (as another watch picked
+    // is), and when the test set up is left.
+    let lets_go: [(&str, fn(&mut TimegrapherApp)); 3] = [
+        ("Clear", |app| {
+            app.positions_pane_action(guided::Action::ClearEarlier, None)
+        }),
+        ("24 Hours After", |app| {
+            app.find_full_wind_at(0.0);
+            app.bench.test.guided_after = !app.bench.test.guided_after;
+            app.find_full_wind_at(0.0);
+        }),
+        ("left", |app| app.leave_ready_test()),
+    ];
+    for (what, go) in lets_go {
+        app.new_take(NewTake::Positions, false);
+        let (tx, reading) = super::compare_take::Reading::pending("A");
+        app.bench.test.compare_take = Some(reading);
+        go(&mut app);
+        assert!(app.bench.test.compare_take.is_none(), "{what}: let go");
+        let _ = tx.send(Ok(a.clone()));
+        frames(&mut app, &ctx, 1);
+        assert_eq!(earlier(&app), None, "{what}: never lands");
+    }
+    // A take being read holds back only a Positions Test: another test
+    // set up starts as it would.
+    app.new_take(NewTake::Poise, false);
+    assert_eq!(app.ready_test(), Some(NewTake::Poise));
+    let (_tx, reading) = super::compare_take::Reading::pending("A");
+    app.bench.test.compare_take = Some(reading);
+    assert_eq!(app.start_test_why_not(), None);
 }
 
 /// A test set up just before the full-wind test's 12 hour mark can
