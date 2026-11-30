@@ -1042,16 +1042,23 @@ impl TimegrapherApp {
             self.clear_trends();
         }
         if let Some(take) = shown {
-            let masked = self.bench.take.masked.clone();
-            self.bench.take.carried_positions = Some((
-                self.positions_now(),
-                self.bench.take.opened_positions.clone(),
-            ));
-            self.bench.take.reread_with = Some(self.watch_setup());
-            self.analyse_whole(&take, None);
-            self.bench.take.reread_with = None;
-            self.put_masked(masked);
+            self.read_on_show_again(&take);
         }
+    }
+
+    /// The take on show, `take`, read again with the settings on show
+    /// now, its positions and masks kept: for a new beat rate, or a new
+    /// escapement (#2600).
+    pub(super) fn read_on_show_again(&mut self, take: &Path) {
+        let masked = self.bench.take.masked.clone();
+        self.bench.take.carried_positions = Some((
+            self.positions_now(),
+            self.bench.take.opened_positions.clone(),
+        ));
+        self.bench.take.reread_with = Some(self.watch_setup());
+        self.analyse_whole(take, None);
+        self.bench.take.reread_with = None;
+        self.put_masked(masked);
     }
 
     /// Set the beat rate, and the live analysis's; true when the beats heard

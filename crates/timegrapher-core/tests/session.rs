@@ -2145,3 +2145,268 @@ fn a_saved_stretch_looks_back_past_a_mask() {
         assert!(m.jitter_us.is_some(), "noise {noise}: judged");
     }
 }
+
+/// A stretch whose beats were found by a lock at 21600 bph, read at a
+/// test's 28800 (Norm on #2448), as a guided test reads a position
+/// measured while listening heard another watch: no watch at the test's
+/// rate, no readings, and the caveat names the 21600 heard. Read at its
+/// own rate, the same beats keep their figures.
+#[test]
+fn beats_heard_at_another_rate_give_no_readings_at_the_tests() {
+    use timegrapher_core::measure::Caveat;
+    let cfg = SynthConfig {
+        duration_s: 30.0,
+        bph: 21_600,
+        rate_s_per_day: 5.0,
+        ..Default::default()
+    };
+    let mut log = log_of(&cfg, 280.0, "other-rate");
+    assert_eq!(log.bph, 21_600);
+    let read = |log: &timegrapher_core::stream::BeatLog| {
+        let mut m = session::measure(log, None, 5.0, 30.0);
+        m.judge_lock(None, log);
+        m
+    };
+    let own = read(&log);
+    assert!(own.watch_heard && own.rate_s_per_day.is_some(), "{own:?}");
+    assert!(!own
+        .caveats
+        .iter()
+        .any(|c| matches!(c, Caveat::OtherRateHeard { .. })));
+    log.bph = 28_800;
+    let mut m = session::measure(&log, None, 5.0, 30.0);
+    assert!(m.rate_s_per_day.is_some(), "the fit before it is judged");
+    m.judge_lock(None, &log);
+    assert!(!m.watch_heard);
+    assert_eq!(
+        (
+            m.rate_s_per_day,
+            m.amplitude_deg,
+            m.beat_error(),
+            m.confidence
+        ),
+        (None, None, None, None)
+    );
+    assert!(
+        m.caveats
+            .contains(&Caveat::OtherRateHeard { heard: 21_600 }),
+        "{:?}",
+        m.caveats
+    );
+}
+
+/// With a beat rate set, a reading against it is the reading (Norm on
+/// #2223, Norm 66 on #2655): a 17280 bph watch read at a set 18000
+/// keeps its figures, about -3451 s/d, and names no other rate heard.
+#[test]
+fn a_watch_read_at_a_set_rate_one_step_off_keeps_its_figures() {
+    use timegrapher_core::measure::Caveat;
+    let watch = SynthConfig {
+        duration_s: 60.0,
+        bph: 17_280,
+        ..Default::default()
+    };
+    let path = temp_wav("set-one-step-off");
+    write_wav(&path, &generate(&watch, |_| 280.0, |_| 0.0)).unwrap();
+    let mut cfg = StreamConfig::default();
+    cfg.analysis.bph = Some(18_000);
+    let log = analyze_file(&path, &cfg, |_| {}).unwrap();
+    std::fs::remove_file(&path).ok();
+    assert_eq!(log.bph, 18_000);
+    let mut m = session::measure(&log, None, 5.0, 60.0);
+    m.judge_lock(Some(18_000), &log);
+    let rate = m.rate_s_per_day.expect("a rate against the rate set");
+    assert!((rate + 3451.0).abs() < 20.0, "{rate}");
+    assert!(m.watch_heard && m.amplitude_deg.is_some(), "{m:?}");
+    assert!(!m
+        .caveats
+        .iter()
+        .any(|c| matches!(c, Caveat::OtherRateHeard { .. })));
+}
+
+/// The rate listening locks on to in a stretch of a recording (Norm on
+/// #2448): a 21600 bph watch's sound locks at 21600; an empty stand, or
+/// the stretch masked, at none.
+#[test]
+fn the_rate_listening_locks_on_to_in_a_stretch() {
+    use timegrapher_core::stream::rate_locked_in;
+    let a = timegrapher_core::analysis::AnalysisConfig::default();
+    let watch = SynthConfig {
+        duration_s: 30.0,
+        bph: 21_600,
+        ..Default::default()
+    };
+    let path = temp_wav("locked-watch");
+    write_wav(&path, &generate(&watch, |_| 280.0, |_| 0.0)).unwrap();
+    let files = [path.clone()];
+    assert_eq!(
+        rate_locked_in(&files, (10.0, 30.0), &[], &a).unwrap(),
+        Some(21_600)
+    );
+    let masked = [(5.0, 31.0)];
+    assert_eq!(
+        rate_locked_in(&files, (10.0, 30.0), &masked, &a).unwrap(),
+        None
+    );
+    std::fs::remove_file(&path).ok();
+    let mut quiet = generate(&watch, |_| 280.0, |_| 0.0);
+    quiet.samples.iter_mut().for_each(|v| *v = 0.0);
+    let path = temp_wav("locked-quiet");
+    write_wav(&path, &quiet).unwrap();
+    assert_eq!(
+        rate_locked_in(std::slice::from_ref(&path), (10.0, 30.0), &[], &a).unwrap(),
+        None
+    );
+    std::fs::remove_file(&path).ok();
+}
+
+/// A stretch heard at another rate says so where a no-watch row says
+/// what it found (Hugh on #2448), not "No regular beat found".
+#[test]
+fn a_stretch_heard_at_another_rate_says_the_rate_heard() {
+    let cfg = SynthConfig {
+        duration_s: 30.0,
+        bph: 21_600,
+        ..Default::default()
+    };
+    let mut log = log_of(&cfg, 280.0, "other-rate-words");
+    log.bph = 28_800;
+    let mut m = session::measure(&log, None, 5.0, 30.0);
+    m.judge_lock(None, &log);
+    let want = "Heard at 21600 bph, not at the test's beat rate";
+    assert_eq!(session::no_regular_beat_in(&m, None), want);
+    assert_eq!(session::no_regular_beat_in(&m, Some(28_800)), want);
+}
+
+/// Two watches one after the other, `first` for `a_s` seconds then
+/// `second` for `b_s`, written as one recording.
+fn two_watches(first: u32, a_s: f64, second: u32, b_s: f64, tag: &str) -> PathBuf {
+    let part = |bph, duration_s| {
+        let cfg = SynthConfig {
+            duration_s,
+            bph,
+            ..Default::default()
+        };
+        generate(&cfg, |_| 280.0, |_| 0.0)
+    };
+    let mut audio = part(first, a_s);
+    audio.samples.extend(part(second, b_s).samples);
+    let path = temp_wav(tag);
+    write_wav(&path, &audio).unwrap();
+    path
+}
+
+/// [`timegrapher_core::stream::rate_locked_in`] names the rate locked
+/// on to most often, whichever came first (Trevor 140 on #2655); leaves
+/// out every pass whose window reaches into a mask, though no one mask
+/// holds a whole window; and gives none for a stretch under live's
+/// share of a window.
+#[test]
+fn the_rate_locked_on_to_most_often_in_a_stretch_of_two_watches() {
+    use timegrapher_core::stream::rate_locked_in;
+    let a = timegrapher_core::analysis::AnalysisConfig::default();
+    let later = two_watches(28_800, 8.0, 21_600, 20.0, "two-later");
+    let earlier = two_watches(28_800, 20.0, 21_600, 8.0, "two-earlier");
+    let locked = |p: &PathBuf, span, masked: &[(f64, f64)]| {
+        rate_locked_in(std::slice::from_ref(p), span, masked, &a).unwrap()
+    };
+    assert_eq!(
+        locked(&later, (0.0, 28.0), &[]),
+        Some(21_600),
+        "most often, last"
+    );
+    assert_eq!(
+        locked(&earlier, (0.0, 28.0), &[]),
+        Some(28_800),
+        "most often, first"
+    );
+    // 3 s masks end to end over the first watch: each pass reaching into
+    // one is left out, so only the second watch is heard.
+    let masks: Vec<(f64, f64)> = (0..7)
+        .map(|i| (3.0 * i as f64, 3.0 * (i + 1) as f64))
+        .collect();
+    assert_eq!(
+        locked(&earlier, (0.0, 28.0), &masks),
+        Some(21_600),
+        "masked"
+    );
+    // 2.5 s: under 3 s of a 4 s window, so no pass.
+    assert_eq!(locked(&earlier, (10.0, 12.5), &[]), None, "too short");
+    std::fs::remove_file(&later).ok();
+    std::fs::remove_file(&earlier).ok();
+}
+
+/// [`session::Measurement::heard_at_another_rate`] clears every figure
+/// and every caveat on one, keeps the caveats on the take as a whole and
+/// the evidence of what was heard, and names the rate heard.
+#[test]
+fn heard_at_another_rate_clears_every_figure() {
+    use timegrapher_core::measure::Caveat;
+    let cfg = SynthConfig {
+        duration_s: 60.0,
+        ..Default::default()
+    };
+    let log = log_of(&cfg, 280.0, "clears");
+    let mut m = session::measure(&log, None, 5.0, 60.0);
+    m.caveats.push(Caveat::LiftUnknown);
+    m.caveats.push(Caveat::Breaks { count: 1 });
+    let before = format!("{m:?}");
+    for (name, v) in [
+        ("rate", m.rate_s_per_day),
+        ("rate median", m.rate_window_median_s_per_day),
+        ("rate p05", m.rate_p05),
+        ("rate p95", m.rate_p95),
+        ("amplitude", m.amplitude_deg),
+        ("amplitude even", m.amplitude_even_deg),
+        ("amplitude odd", m.amplitude_odd_deg),
+        ("amplitude p05", m.amplitude_p05),
+        ("amplitude p95", m.amplitude_p95),
+        ("beat error", m.beat_error_ms),
+        ("unlock beat error", m.beat_error_unlock_ms),
+        ("unlock coverage", m.unlock_coverage),
+    ] {
+        assert!(v.is_some(), "{name} before: {before}");
+    }
+    assert!(
+        m.beat_error_source.is_some() && m.confidence.is_some(),
+        "{before}"
+    );
+    let (beats, jitter) = (m.beats, m.jitter_us);
+    m.heard_at_another_rate(21_600);
+    for (name, v) in [
+        ("rate", m.rate_s_per_day),
+        ("rate median", m.rate_window_median_s_per_day),
+        ("rate p05", m.rate_p05),
+        ("rate p95", m.rate_p95),
+        ("amplitude", m.amplitude_deg),
+        ("amplitude even", m.amplitude_even_deg),
+        ("amplitude odd", m.amplitude_odd_deg),
+        ("amplitude p05", m.amplitude_p05),
+        ("amplitude p95", m.amplitude_p95),
+        ("beat error", m.beat_error_ms),
+        ("unlock beat error", m.beat_error_unlock_ms),
+        ("unlock coverage", m.unlock_coverage),
+    ] {
+        assert!(v.is_none(), "{name} after");
+    }
+    assert!(m.beat_error_source.is_none() && m.confidence.is_none());
+    assert!(!m.watch_heard);
+    let empty = format!(
+        "{:?}",
+        timegrapher_core::twostate::find(&[], &Default::default())
+    );
+    assert_eq!(format!("{:?}", m.rate_states), empty);
+    assert_eq!(format!("{:?}", m.amplitude_states), empty);
+    assert_eq!(
+        m.caveats,
+        [
+            Caveat::OtherRateHeard { heard: 21_600 },
+            Caveat::Breaks { count: 1 }
+        ]
+    );
+    assert_eq!(
+        (m.beats, m.jitter_us),
+        (beats, jitter),
+        "the evidence stays"
+    );
+}
