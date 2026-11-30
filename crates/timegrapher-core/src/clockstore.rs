@@ -527,6 +527,32 @@ impl ClockStore {
         }
     }
 
+    /// Add or replace the entry a person names as `d.device` (`clock set`,
+    /// `clock from-log`): one measured on an endpoint is [`ClockStore::set`]
+    /// as it is; else the entry kept for that id (with or without its
+    /// `host:`), else the one entry of that name, is replaced, keeping its
+    /// input's id and name. A name several stored entries share is refused,
+    /// as `--device` refuses it ([`ClockStore::named`]); with no entry of
+    /// that name it is kept by name alone. Returns the entry as kept.
+    pub fn set_named(&mut self, mut d: DeviceClock) -> Result<DeviceClock, String> {
+        if d.id.is_none() {
+            match self.named(&d.device) {
+                Ok(e) => (d.id, d.device) = (e.id.clone(), e.device.clone()),
+                Err(e)
+                    if self
+                        .devices
+                        .iter()
+                        .any(|o| o.device.eq_ignore_ascii_case(&d.device)) =>
+                {
+                    return Err(e);
+                }
+                Err(_) => {}
+            }
+        }
+        self.set(d.clone());
+        Ok(d)
+    }
+
     /// Remove the entry a person names as `which`: the one kept for that
     /// endpoint id, else the one kept by that name alone, else the one
     /// kept for an input of that name. Whether there was one; an error
@@ -966,6 +992,36 @@ mod tests {
         assert!(!s.remove_input(&entry("USB Audio", 20.0)), "not hw:A's");
         assert!(s.remove_input(&a));
         assert_eq!(s.label(&s.devices[0]), "Built-in");
+    }
+
+    /// A correction typed in (or from a log) for an input already
+    /// measured on its endpoint replaces that entry, by its name or its
+    /// id, keeping the id, so it is the one used; a name two endpoints'
+    /// entries share is refused; a new name is kept by name alone.
+    #[test]
+    fn a_correction_typed_in_replaces_the_measured_one() {
+        let mut s = ClockStore::default();
+        s.set(entry("USB Audio", 20.0).with_id(Some("alsa:hw:A".into())));
+        let a = input(Some("alsa:hw:A"), "USB Audio");
+        for (which, ppm) in [("USB Audio", 3.0), ("alsa:hw:A", 4.0), ("hw:A", 5.0)] {
+            s.set_named(entry(which, ppm)).unwrap();
+            assert_eq!(s.devices.len(), 1, "{which}");
+            assert_eq!(s.devices[0].input(), a, "{which}");
+            assert_eq!(s.for_input(&a, true).clock().map(|d| d.ppm), Some(ppm));
+        }
+        s.set(entry("USB Audio", -30.0).with_id(Some("alsa:hw:B".into())));
+        let e = s.set_named(entry("USB Audio", 1.0)).unwrap_err();
+        assert!(e.starts_with("2 clock corrections are stored"), "{e}");
+        assert_eq!(s.devices.len(), 2);
+        s.set_named(entry("Built-in", 2.0)).unwrap();
+        assert_eq!(
+            s.get("Built-in").map(|d| (d.id.clone(), d.ppm)),
+            Some((None, 2.0))
+        );
+        // Measured on an endpoint: its own entry, as `set`.
+        s.set_named(entry("USB Audio", 7.0).with_id(Some("alsa:hw:B".into())))
+            .unwrap();
+        assert_eq!(s.named("alsa:hw:B").map(|d| d.ppm), Ok(7.0));
     }
 
     /// The endpoint id is kept in the file, and left out for an entry

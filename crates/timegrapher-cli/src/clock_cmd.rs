@@ -145,10 +145,7 @@ pub fn describe(d: &DeviceClock, name: &str) -> String {
 }
 
 fn store(d: DeviceClock, json: bool) -> Result<(), String> {
-    let ((), _, p) = ClockStore::update(|s| {
-        s.set(d.clone());
-        Ok(())
-    })?;
+    let (d, _, p) = ClockStore::update(|s| s.set_named(d))?;
     if json {
         output::print("clock", json!({}), &json!({ "stored": d, "store": p }))
     } else {
@@ -183,10 +180,7 @@ fn report(
         if let Some(w) = fit.unsure() {
             return Err(refusal(d, &w));
         }
-        let ((), _, p) = ClockStore::update(|s| {
-            s.set(d.clone());
-            Ok(())
-        })?;
+        let ((), _, p) = ClockStore::update(|s| s.set_named(d.clone()).map(drop))?;
         Some(p)
     } else {
         None

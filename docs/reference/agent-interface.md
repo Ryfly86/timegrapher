@@ -273,6 +273,9 @@ of its name, and none when entries are kept for several inputs of that
 name. A take whose `session.json` has `"device_twin": true` (another input
 offered then had its name) is read as the app read it live: an entry kept
 by name alone is not used for it. `forget` takes the name, or the id where two entries share a name.
+`set` and `from-log --save` take the input's name or id too: they replace
+the entry already kept for that input (keeping its id), refuse a name
+several stored inputs share, and keep a new name by name alone.
 On Linux, two cards of one name get their ids in the order they were
 plugged in.
 
