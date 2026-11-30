@@ -1303,15 +1303,15 @@ fn analyse_as(
                 continue;
             }
             let explained = explained.min(1.0);
-            if model == NullModel::Timing && rate_swing(&shape, period) < MIN_RATE_SWING_S_PER_DAY {
-                continue;
-            }
             let (lo, hi) = shape
                 .iter()
                 .filter(|v| v.is_finite())
                 .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| {
                     (a.min(v), b.max(v))
                 });
+            if model == NullModel::Timing && !timing_line_shows(&shape, period, hi - lo) {
+                continue;
+            }
             // The shape seen in the raster is from the series before subtraction.
             let f = fold(&detrended, period, bins);
             let resolution = period * period / span;
@@ -1836,6 +1836,28 @@ fn rate_at(before: Option<f64>, here: f64, after: Option<f64>, dt: f64) -> f64 {
 /// power fills the band as 1/f², so a share of it is no measure of a
 /// line (a 5 s escape wheel line of 0.5 s/d explains 0.006% of 2 h).
 pub const MIN_RATE_SWING_S_PER_DAY: f64 = 0.05;
+
+/// The smallest timing swing (ms, highest to lowest of the cycle) a line
+/// on the timing shorter than [`crate::longrun::TIMING_UNIT_BELOW_S`] must
+/// have to be named: half a unit of the place its size is written to
+/// ([`crate::session::size_text`], 0.001 ms), so a line named never
+/// reads "0.000 ms" (#2394). Such a line is sized in ms, not s/d, so the
+/// rate's floor ([`MIN_RATE_SWING_S_PER_DAY`]) is no measure of it: a rate
+/// swing of 0.05 s/d on a 3 s cycle is a timing swing of 0.0003 ms.
+pub const MIN_TIMING_SWING_MS: f64 = 0.0005;
+
+/// Whether a line on the timing, of `shape` over `period_s` with
+/// `peak_to_peak` seconds highest to lowest, is big enough to name in the
+/// unit its size is shown in ([`crate::longrun::RateComponent::size`]):
+/// its timing swing below [`crate::longrun::TIMING_UNIT_BELOW_S`], its rate
+/// swing from there up.
+pub fn timing_line_shows(shape: &[f64], period_s: f64, peak_to_peak: f64) -> bool {
+    if period_s < crate::longrun::TIMING_UNIT_BELOW_S {
+        peak_to_peak * 1000.0 >= MIN_TIMING_SWING_MS
+    } else {
+        rate_swing(shape, period_s) >= MIN_RATE_SWING_S_PER_DAY
+    }
+}
 
 /// How far off a listed wheel's turn, as a fraction of it, a cycle may be
 /// for that wheel to be named as its nearest ([`wheel_of`]). Adjacent
@@ -2937,6 +2959,46 @@ mod slow_tests {
     fn the_rate_swing_floor_is_half_the_rates_place() {
         let place = 10f64.powi(-(crate::figure_text::base_digits::RATE as i32));
         assert!((MIN_RATE_SWING_S_PER_DAY - 0.5 * place).abs() < 1e-12);
+    }
+
+    /// A short timing line's floor is half a unit of the place its ms size
+    /// is written to (#2394).
+    #[test]
+    fn the_timing_swing_floor_is_half_the_shown_ms_place() {
+        use crate::figure_text::{base_digits, difference_digits};
+        let place = 10f64.powi(-(difference_digits(base_digits::BEAT_ERROR) as i32));
+        assert!((MIN_TIMING_SWING_MS - 0.5 * place).abs() < 1e-15);
+        assert_eq!(
+            crate::session::size_text(MIN_TIMING_SWING_MS, "ms"),
+            "0.001 ms"
+        );
+    }
+
+    /// Below 30 s a line is gated on its timing swing in ms, the size it
+    /// is shown in; from 30 s on, on its rate swing in s/d (#2394).
+    #[test]
+    fn a_timing_line_is_gated_in_the_unit_it_is_shown_in() {
+        let sine = |p_s: f64| -> Vec<f64> {
+            (0..64)
+                .map(|i| p_s * (2.0 * std::f64::consts::PI * i as f64 / 64.0).sin())
+                .collect()
+        };
+        // 3 s: 0.06 s/d of rate swing is a timing swing near 0.0003 ms,
+        // which would read "0.000 ms". Not named.
+        let p = 3.0;
+        let a = 0.06 * p / (2.0 * std::f64::consts::PI * 86400.0) / 2.0;
+        let shape = sine(a);
+        assert!(rate_swing(&shape, p) >= MIN_RATE_SWING_S_PER_DAY);
+        assert!(!timing_line_shows(&shape, p, 2.0 * a));
+        // 3 s at 0.0006 ms: named, and reads "0.001 ms".
+        let a = 0.0006e-3 / 2.0;
+        assert!(timing_line_shows(&sine(a), p, 2.0 * a));
+        // 60 s: the rate's floor still rules.
+        let p = 60.0;
+        let a = 0.04 * p / (2.0 * std::f64::consts::PI * 86400.0) / 2.0;
+        assert!(!timing_line_shows(&sine(a), p, 2.0 * a));
+        let a = 0.06 * p / (2.0 * std::f64::consts::PI * 86400.0) / 2.0;
+        assert!(timing_line_shows(&sine(a), p, 2.0 * a));
     }
 
     /// The timing's search ends at 1.2 detrend windows ([`SLOPED_REACH`]); the readings'
