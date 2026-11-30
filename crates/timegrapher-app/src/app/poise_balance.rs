@@ -219,7 +219,7 @@ pub(super) fn balance_view(
         pick: None,
     };
     let pressed = draw_balance(ui, drawing, &shown, "poise balance", share.is_none());
-    let mut action = pressed.and_then(|p| match p {
+    let action = pressed.and_then(|p| match p {
         Pressed::Screw(i, deg) => Some(BalanceAction::Screw(i, deg)),
         Pressed::At(_) => None,
     });
