@@ -106,6 +106,8 @@ pub(super) enum BalanceAction {
     Count(usize),
     /// A screw (as kept) dragged to a place seen from the back.
     Screw(usize, f64),
+    /// A screw (as kept) marked a timing screw, or a poising screw again.
+    Timing(usize, bool),
     RecordTrial,
 }
 
@@ -221,6 +223,7 @@ pub(super) fn balance_view(
     let pressed = draw_balance(ui, drawing, &shown, "poise balance", share.is_none());
     let action = pressed.and_then(|p| match p {
         Pressed::Screw(i, deg) => Some(BalanceAction::Screw(i, deg)),
+        Pressed::Timing(i, on) => Some(BalanceAction::Timing(i, on)),
         Pressed::At(_) => None,
     });
     let controls = egui::Rect::from_min_max(egui::pos2(rect.left(), drawing.bottom()), rect.max);
@@ -261,7 +264,8 @@ fn balance_controls(ui: &mut egui::Ui, input: &BalanceIn) -> Option<BalanceActio
         .selected_text(kind.words())
         .show_ui(ui, |ui| {
             for k in Kind::ALL {
-                ui.selectable_value(&mut kind, k, k.words());
+                ui.selectable_value(&mut kind, k, k.words())
+                    .on_hover_text(k.hint());
             }
         })
         .response
@@ -272,7 +276,7 @@ fn balance_controls(ui: &mut egui::Ui, input: &BalanceIn) -> Option<BalanceActio
     if b.kind.has_screws() {
         let mut n = b.screws_back_deg.len();
         ui.label(
-            RichText::new("Screw Count")
+            RichText::new(b.kind.count_words())
                 .small()
                 .color(theme::pal(ui).text_secondary),
         );
@@ -285,10 +289,7 @@ fn balance_controls(ui: &mut egui::Ui, input: &BalanceIn) -> Option<BalanceActio
                 }
             })
             .response
-            .on_hover_text(
-                "Screw Count: the screws round the rim, evenly spaced when set; drag each \
-                 to its real place",
-            );
+            .on_hover_text(count_hint(b.kind));
         if n != b.screws_back_deg.len() {
             action = Some(BalanceAction::Count(n));
         }
@@ -309,11 +310,32 @@ fn balance_controls(ui: &mut egui::Ui, input: &BalanceIn) -> Option<BalanceActio
     action
 }
 
+/// The count's hover: what the parts are, and on screws how a timing
+/// screw is marked.
+fn count_hint(kind: Kind) -> String {
+    let parts = kind.part().1;
+    let timing = if kind.has_timing_screws() {
+        "; right-click a screw to mark it a timing screw"
+    } else {
+        ""
+    };
+    format!(
+        "{}: the {parts} round the rim, evenly spaced when set; drag each to its real \
+         place{timing}",
+        kind.count_words()
+    )
+}
+
+/// What a timing screw's hover says.
+const TIMING_HINT: &str = "Timing Screw: a correction never uses it";
+
 /// Where a press on the drawing went.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Pressed {
     /// A screw (as kept) dragged to a place.
     Screw(usize, f64),
+    /// A screw (as kept) marked a timing screw, or not, from its menu.
+    Timing(usize, bool),
     /// A click at a place, on a screw if near one.
     At(f64),
 }
@@ -344,10 +366,20 @@ fn pointer(
             d.1 = deg;
         }
         if response.clicked() {
+            // A trial's place snaps to a poising screw only.
             let at = b
-                .screw_near(deg, reach)
+                .poising_near(deg, reach)
                 .map_or(deg, |i| b.screws_back_deg[i]);
             pressed = Some(Pressed::At(at));
+        }
+        if drag && response.secondary_clicked() {
+            let menu = b.screw_near(deg, reach);
+            ui.data_mut(|d| d.insert_temp(id.with("menu"), menu));
+        }
+    }
+    if drag && b.kind.has_timing_screws() {
+        if let Some(t) = timing_menu(ui, response, b, id) {
+            pressed = Some(t);
         }
     }
     if response.drag_stopped() {
@@ -361,6 +393,33 @@ fn pointer(
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
     }
     (pressed, dragging)
+}
+
+/// A screw's menu, opened by a right-click on it: Timing Screw on or off.
+fn timing_menu(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    b: &Balance,
+    id: egui::Id,
+) -> Option<Pressed> {
+    let menu: Option<usize> = ui.data(|d| d.get_temp(id.with("menu"))).flatten();
+    let mut pressed = None;
+    response.context_menu(|ui| {
+        let Some(i) = menu.filter(|&i| i < b.screws_back_deg.len()) else {
+            ui.close();
+            return;
+        };
+        let mut on = b.is_timing(i);
+        if ui
+            .checkbox(&mut on, "Timing Screw")
+            .on_hover_text(TIMING_HINT)
+            .clicked()
+        {
+            pressed = Some(Pressed::Timing(i, on));
+            ui.close();
+        }
+    });
+    pressed
 }
 
 fn draw_balance(
@@ -420,12 +479,23 @@ fn draw_balance(
         let deg = dragging.filter(|d| d.0 == i).map_or(kept, |d| d.1);
         let on = lit.iter().any(|l| l.0 == i);
         let fill = if on { pal.text } else { pal.card };
-        painter.circle(
-            wheel.at(deg, wheel.rim),
-            SCREW_R,
-            fill,
-            egui::Stroke::new(1.0_f32, line),
-        );
+        let at = wheel.at(deg, wheel.rim);
+        if b.is_timing(i) {
+            // A timing screw is a square, never lit (#2704 item 3).
+            let square = egui::Rect::from_center_size(at, Vec2::splat(2.0 * SCREW_R));
+            painter.rect(
+                square,
+                0.0,
+                pal.card,
+                egui::Stroke::new(1.0_f32, line),
+                egui::StrokeKind::Middle,
+            );
+            let hover = ui.id().with((salt, "timing", i));
+            ui.interact(square, hover, egui::Sense::hover())
+                .on_hover_text(TIMING_HINT);
+        } else {
+            painter.circle(at, SCREW_R, fill, egui::Stroke::new(1.0_f32, line));
+        }
         // Clear of the pick ring round a screw, SCREW_R + 4 out.
         painter.text(
             wheel.at(deg, wheel.rim + SCREW_R + 4.0 + NAME_GAP),
@@ -561,19 +631,15 @@ fn correction_marks(
     }
     for &(i, level) in lit {
         let Some(&deg) = places.get(i) else { continue };
-        let (from, to) = match act {
-            Act::TurnedIn => (ARROW_TO, ARROW_FROM),
-            _ => (ARROW_FROM, ARROW_TO),
+        // An arrow the way the weight moves: out where the trial added at
+        // its place (a screw or nut out, a weight's mass out), else in.
+        let (from, to) = if act.adds() {
+            (ARROW_FROM, ARROW_TO)
+        } else {
+            (ARROW_TO, ARROW_FROM)
         };
         match act {
-            Act::TurnedIn | Act::TurnedOut => {
-                painter.arrow(
-                    wheel.at(deg, wheel.rim + from),
-                    wheel.at(deg, wheel.rim + to) - wheel.at(deg, wheel.rim + from),
-                    stroke,
-                );
-            }
-            _ => {
+            Act::WasherAdded | Act::WasherRemoved => {
                 let sign = if act == Act::WasherAdded { "+" } else { "−" };
                 painter.text(
                     wheel.at(deg, wheel.rim + (ARROW_FROM + ARROW_TO) / 2.0),
@@ -581,6 +647,13 @@ fn correction_marks(
                     sign,
                     egui::FontId::proportional(14.0),
                     pal.text,
+                );
+            }
+            _ => {
+                painter.arrow(
+                    wheel.at(deg, wheel.rim + from),
+                    wheel.at(deg, wheel.rim + to) - wheel.at(deg, wheel.rim + from),
+                    stroke,
                 );
             }
         }
@@ -841,6 +914,11 @@ impl TimegrapherApp {
                 }
             }
             BalanceAction::Screw(i, deg) => b.move_screw(i, deg),
+            BalanceAction::Timing(i, on) => {
+                if let Err(e) = b.set_timing(i, on) {
+                    return self.error(format!("Couldn't mark the screw: {e}"));
+                }
+            }
             BalanceAction::RecordTrial => return self.open_trial_dialog(b, heavy_deg),
         }
         self.set_watch_balance(b);
@@ -860,15 +938,15 @@ impl TimegrapherApp {
         }
     }
 
-    /// Open Record Trial…: at the heavy spot's place, on its nearest screw
-    /// where the balance has screws.
+    /// Open Record Trial…: at the heavy spot's place, on its nearest
+    /// poising screw where the balance has screws.
     fn open_trial_dialog(&mut self, balance: Balance, heavy_deg: Option<f64>) {
         let (Some(take), Some(h)) = (self.poise_take(), heavy_deg) else {
             return;
         };
         let heavy = back_view_deg(h);
         let back_deg = balance
-            .screw_near(heavy, 180.0)
+            .poising_near(heavy, 180.0)
             .map_or(heavy, |i| balance.screws_back_deg[i]);
         let act = balance.kind.acts()[0];
         self.bench.test.poise_trial.dialog = Some(TrialDialog {
@@ -912,7 +990,7 @@ impl TimegrapherApp {
                     .kind
                     .acts()
                     .iter()
-                    .map(|&a| (a, a.words(), ""))
+                    .map(|&a| (a, a.words(), a.hint()))
                     .collect();
                 theme::segmented(ui, &mut d.act, &acts);
             });
@@ -967,12 +1045,17 @@ fn trial_watch<'a>(
     }
 }
 
-/// Where the trial dialog's place is, in words: Heavy, a screw by its
-/// number, or the place as a heavy spot is named.
+/// Where the trial dialog's place is, in words: Heavy, a screw (or nut,
+/// or weight) by its number, or the place as a heavy spot is named.
 fn trial_place(d: &TrialDialog) -> String {
     let b = &d.balance;
     if let Some(i) = b.screws_back_deg.iter().position(|&s| s == d.back_deg) {
-        return format!("Screw {}", b.numbers()[i]);
+        let part = b.kind.part().0;
+        let mut title = part.chars();
+        let title: String = title
+            .next()
+            .map_or_else(String::new, |c| c.to_uppercase().chain(title).collect());
+        return format!("{title} {}", b.numbers()[i]);
     }
     if d.back_deg == back_view_deg(d.heavy_deg) {
         return "Heavy".into();

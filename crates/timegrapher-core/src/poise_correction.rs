@@ -52,6 +52,55 @@ pub enum Balance {
     /// places; `adds` is whether the trial added weight at its screw
     /// (turned out, or a washer put under it) rather than took it off.
     Screws { places_deg: Vec<f64>, adds: bool },
+    /// Nuts moved along their radius (Rolex Microstella): the same math
+    /// as screws, the words carrying the nuts' caveats (Norm 92 on #2704,
+    /// R2 to R4). `adds` is whether the trial moved its nut out.
+    Nuts { places_deg: Vec<f64>, adds: bool },
+    /// Off-centre weights turned on their posts (Patek Philippe Gyromax):
+    /// the trial a half turn of one weight, so H is radial; the share is
+    /// split onto the weights as on screws, but each is given its level
+    /// only, never an amount in trials (R5, R6). `adds` is whether the
+    /// trial turned its weight's mass out (slot turned in).
+    TurningWeights { places_deg: Vec<f64>, adds: bool },
+}
+
+/// What a balance's parts are called, one and more than one: the one
+/// place for these words.
+pub(crate) const SCREWS: (&str, &str) = ("screw", "screws");
+pub(crate) const NUTS: (&str, &str) = ("nut", "nuts");
+pub(crate) const WEIGHTS: (&str, &str) = ("weight", "weights");
+
+impl Balance {
+    /// The places a share is split onto: none on a rim.
+    fn places(&self) -> Option<&[f64]> {
+        match self {
+            Balance::Rim => None,
+            Balance::Screws { places_deg, .. }
+            | Balance::Nuts { places_deg, .. }
+            | Balance::TurningWeights { places_deg, .. } => Some(places_deg),
+        }
+    }
+
+    /// Whether the trial added weight at its place.
+    fn adds(&self) -> bool {
+        match self {
+            Balance::Rim => false,
+            Balance::Screws { adds, .. }
+            | Balance::Nuts { adds, .. }
+            | Balance::TurningWeights { adds, .. } => *adds,
+        }
+    }
+
+    /// What one of the parts the share is split onto is called, and more
+    /// than one.
+    fn part(&self) -> (&'static str, &'static str) {
+        match self {
+            Balance::Rim => ("", ""),
+            Balance::Screws { .. } => SCREWS,
+            Balance::Nuts { .. } => NUTS,
+            Balance::TurningWeights { .. } => WEIGHTS,
+        }
+    }
 }
 
 /// The trial correction: where it was made and on what balance.
@@ -68,7 +117,7 @@ impl Trial {
     /// Whether the trial took weight off at its place: then it moves u
     /// away from that place, and a trial that adds moves u towards it.
     fn removes(&self) -> bool {
-        !matches!(self.balance, Balance::Screws { adds: true, .. })
+        !self.balance.adds()
     }
 }
 
@@ -762,9 +811,9 @@ fn share(best: &AtK, near: &[&AtK], trial: &Trial, t: f64) -> Option<Share> {
     let offset_deg = arg(c0);
     let point = c0[0].hypot(c0[1]);
     let place_deg = (trial.place_deg + offset_deg).rem_euclid(360.0);
-    let (step, screws) = match &trial.balance {
-        Balance::Rim => (round_down(low), None),
-        Balance::Screws { places_deg, .. } => (point, screw_split(point, place_deg, places_deg)),
+    let (step, screws) = match trial.balance.places() {
+        None => (round_down(low), None),
+        Some(places_deg) => (point, screw_split(point, place_deg, places_deg)),
     };
     Some(Share {
         point,
@@ -827,6 +876,37 @@ fn test_name(t: Test) -> &'static str {
     }
 }
 
+/// What a share on nuts adds (Norm 92 on #2704): the split assumes the
+/// nuts alike (R4), and one nut moved also moves the rate, which a pair
+/// moved together restores without moving the poise (R3).
+const NUTS_TEXT: &str = " Assumes the nuts are alike. This also changes the rate. To restore \
+                         it, move an opposite pair equally the same way, which leaves the poise.";
+
+/// The step on turning weights (Norm 92 on #2704, R6): each weight either
+/// side of the place with its level only, never an amount in trials; a
+/// part turn also moves a weight sideways, so re-test.
+fn turning_text(w: &ScrewSplit) -> String {
+    let lit: Vec<(f64, Level)> = [(w.first_deg, w.first_level), (w.second_deg, w.second_level)]
+        .into_iter()
+        .filter_map(|(d, l)| Some((d, l?)))
+        .collect();
+    let at = |v: Vec<String>| v.join(" and ");
+    let places = at(lit
+        .iter()
+        .map(|(d, _)| format!("{}°", fixed_text(*d, 0)))
+        .collect());
+    let levels = at(lit.iter().map(|(_, l)| l.words().to_string()).collect());
+    let lead = match lit.len() {
+        0 => return "Less than Very Small on each weight either side of that place.".into(),
+        1 => format!("On the weight at {places}: {levels}"),
+        _ => format!("On the weights at {places}: {levels}"),
+    };
+    format!(
+        "{lead}, the same way as the trial. Turn each part way. A part turn also moves the \
+         weight sideways, so re-test."
+    )
+}
+
 /// The short form where no amount can be given (Hugh 79 on #2690).
 const CANT_SAY: &str = "Still needed: can't say";
 
@@ -845,9 +925,15 @@ impl Correction {
                     Test::After
                 })
             ),
-            Outcome::NotSeen => "The trial did not move the reading clearly. Make a larger \
-                                 trial of the same kind at the same place, then re-test."
-                .into(),
+            Outcome::NotSeen => match self.trial.balance {
+                Balance::TurningWeights { .. } => "The trial did not move the reading clearly. \
+                                                   A half turn is the most one weight gives, so \
+                                                   re-test with more positions."
+                    .into(),
+                _ => "The trial did not move the reading clearly. Make a larger trial of the \
+                      same kind at the same place, then re-test."
+                    .into(),
+            },
             Outcome::NoShare { why } => self.no_share_text(*why),
         }
     }
@@ -906,11 +992,18 @@ impl Correction {
         } else {
             "clockwise"
         };
+        // On turning weights no amount is given in trials (R6).
+        let amount = match self.trial.balance {
+            Balance::TurningWeights { .. } => String::new(),
+            _ => format!(
+                "{} to {} times the trial, ",
+                fixed_text(lo, 1),
+                fixed_text(hi, 1)
+            ),
+        };
         out.push(format!(
-            "Still needed: {} to {} times the trial, {} ± {}° {turn} from the trial's place, \
-             seen from the back. That place hangs lowest with {} at the top.",
-            fixed_text(lo, 1),
-            fixed_text(hi, 1),
+            "Still needed: {amount}{} ± {}° {turn} from the trial's place, seen from the back. \
+             That place hangs lowest with {} at the top.",
             fixed_text(s.offset_deg.abs(), 0),
             fixed_text(within, 0),
             poise::hour_code(s.place_deg),
@@ -927,6 +1020,7 @@ impl Correction {
     }
 
     fn step_text(&self, s: &Share) -> String {
+        let (_, parts) = self.trial.balance.part();
         match (&self.trial.balance, s.screws) {
             (Balance::Rim, _) if s.step <= 0.0 => {
                 "The range reaches 0, so no removal is offered. Re-test with more positions.".into()
@@ -935,18 +1029,25 @@ impl Correction {
                 "Removal can't be undone: remove {} times the trial there, then re-test.",
                 fixed_text(s.step, 1)
             ),
-            (Balance::Screws { .. }, Some(w)) => format!(
-                "On the screws at {}° and {}°: {} and {} times the trial, the same way as the \
-                 trial.",
-                fixed_text(w.first_deg, 0),
-                fixed_text(w.second_deg, 0),
-                fixed_text(w.first, 1),
-                fixed_text(w.second, 1),
+            (Balance::TurningWeights { .. }, Some(w)) => turning_text(&w),
+            (b, Some(w)) => {
+                let mut out = format!(
+                    "On the {parts} at {}° and {}°: {} and {} times the trial, the same way as \
+                     the trial.",
+                    fixed_text(w.first_deg, 0),
+                    fixed_text(w.second_deg, 0),
+                    fixed_text(w.first, 1),
+                    fixed_text(w.second, 1),
+                );
+                if matches!(b, Balance::Nuts { .. }) {
+                    out.push_str(NUTS_TEXT);
+                }
+                out
+            }
+            (_, None) => format!(
+                "No two {parts} less than 180° apart lie either side of that place, so it can't \
+                 be split between {parts}."
             ),
-            (Balance::Screws { .. }, None) => "No two screws less than 180° apart lie either \
-                                               side of that place, so it can't be split between \
-                                               screws."
-                .into(),
         }
     }
 

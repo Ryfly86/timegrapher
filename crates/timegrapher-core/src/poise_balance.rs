@@ -8,7 +8,7 @@
 //! turns one back.
 
 use crate::library::Library;
-use crate::poise_correction::{self, from_back_view_deg, Level, ScrewSplit};
+use crate::poise_correction::{self, back_view_deg, from_back_view_deg, Level, ScrewSplit};
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
@@ -20,20 +20,41 @@ pub const SCREW_COUNTS: RangeInclusive<usize> = 2..=24;
 /// screws, evenly spaced from 12H, until the user sets the count.
 pub const FIRST_SCREW_COUNT: usize = 16;
 
+/// The nuts a balance of [`Kind::Nuts`] is first given: two pairs
+/// (minus4plus6.com, "Regulating a Rolex"; Monochrome Watches, "The Rolex
+/// regulator", 2019; Norm 92 on #2704, fact 4).
+pub const FIRST_NUT_COUNT: usize = 4;
+
+/// The weights a balance of [`Kind::TurningWeights`] is first given: 4, 6
+/// or 8, most often 8 (Wikipedia, "Gyromax"; relojes-especiales.com,
+/// "Volante Gyromax", 2012; Norm 92 on #2704, fact 4).
+pub const FIRST_WEIGHT_COUNT: usize = 8;
+
 /// The kinds of balance a watchmaker corrects differently (the reporter
 /// on #2672): material comes off a plain rim; a screw is turned in or out,
-/// or a washer put under it or taken away.
+/// or a washer put under it or taken away; a nut is moved in or out along
+/// its radius (Rolex Microstella); an off-centre weight is turned on its
+/// post (Patek Philippe Gyromax). The last two are Norm 92's ruling on
+/// #2704 (R1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     PlainRim,
     Screws,
     ScrewsWithWashers,
+    Nuts,
+    TurningWeights,
 }
 
 impl Kind {
     /// Every kind, in the order offered.
-    pub const ALL: [Kind; 3] = [Kind::PlainRim, Kind::Screws, Kind::ScrewsWithWashers];
+    pub const ALL: [Kind; 5] = [
+        Kind::PlainRim,
+        Kind::Screws,
+        Kind::ScrewsWithWashers,
+        Kind::Nuts,
+        Kind::TurningWeights,
+    ];
 
     /// The kind in words, Title Case.
     pub fn words(self) -> &'static str {
@@ -41,11 +62,75 @@ impl Kind {
             Kind::PlainRim => "Plain Rim",
             Kind::Screws => "Screws",
             Kind::ScrewsWithWashers => "Screws with Washers",
+            Kind::Nuts => "Nuts",
+            Kind::TurningWeights => "Turning Weights",
         }
     }
 
+    /// What the kind is, for a hover.
+    pub fn hint(self) -> &'static str {
+        match self {
+            Kind::PlainRim => "Plain Rim: no screws; a trial takes material off the rim",
+            Kind::Screws => "Screws: a trial turns one screw in or out",
+            Kind::ScrewsWithWashers => {
+                "Screws with Washers: a trial puts a washer under one screw or takes one away"
+            }
+            Kind::Nuts => {
+                "Nuts: a trial moves one nut in or out along its radius, as on a Microstella \
+                 balance"
+            }
+            Kind::TurningWeights => {
+                "Turning Weights: a trial turns one off-centre weight a half turn on its post, \
+                 as on a Gyromax balance"
+            }
+        }
+    }
+
+    /// Whether the kind has parts on the rim a trial is made at: screws,
+    /// nuts or weights. Each one's place is kept in
+    /// [`Balance::screws_back_deg`].
     pub fn has_screws(self) -> bool {
         self != Kind::PlainRim
+    }
+
+    /// What one of its parts is called, and more than one, lower case:
+    /// "screw", "nut" or "weight". Empty on a plain rim.
+    pub fn part(self) -> (&'static str, &'static str) {
+        match self {
+            Kind::PlainRim => ("", ""),
+            Kind::Screws | Kind::ScrewsWithWashers => poise_correction::SCREWS,
+            Kind::Nuts => poise_correction::NUTS,
+            Kind::TurningWeights => poise_correction::WEIGHTS,
+        }
+    }
+
+    /// The name of how many parts it has, Title Case: "Screw Count",
+    /// "Nut Count" or "Weight Count".
+    pub fn count_words(self) -> &'static str {
+        match self {
+            Kind::PlainRim => "",
+            Kind::Screws | Kind::ScrewsWithWashers => "Screw Count",
+            Kind::Nuts => "Nut Count",
+            Kind::TurningWeights => "Weight Count",
+        }
+    }
+
+    /// How many parts a balance of this kind is first given.
+    pub fn first_count(self) -> usize {
+        match self {
+            Kind::PlainRim => 0,
+            Kind::Screws | Kind::ScrewsWithWashers => FIRST_SCREW_COUNT,
+            Kind::Nuts => FIRST_NUT_COUNT,
+            Kind::TurningWeights => FIRST_WEIGHT_COUNT,
+        }
+    }
+
+    /// Whether some of its screws can be marked timing (meantime) screws,
+    /// which a correction never uses (#2704 item 3). Only screwed
+    /// balances: on nuts and turning weights every weight both times and
+    /// poises (Norm 92 on #2704, R8).
+    pub fn has_timing_screws(self) -> bool {
+        matches!(self, Kind::Screws | Kind::ScrewsWithWashers)
     }
 
     /// What a trial on this kind can be, in the order offered.
@@ -54,6 +139,8 @@ impl Kind {
             Kind::PlainRim => &[Act::Removed],
             Kind::Screws => &[Act::TurnedIn, Act::TurnedOut],
             Kind::ScrewsWithWashers => &[Act::WasherAdded, Act::WasherRemoved],
+            Kind::Nuts => &[Act::MovedIn, Act::MovedOut],
+            Kind::TurningWeights => &[Act::SlotTurnedOut, Act::SlotTurnedIn],
         }
     }
 }
@@ -64,9 +151,15 @@ pub struct Balance {
     pub kind: Kind,
     /// Each screw's place, degrees 0 to 360, as stored: a screw keeps its
     /// index as it is dragged, and [`Balance::numbers`] gives the numbers
-    /// shown. Empty for a plain rim.
+    /// shown. Empty for a plain rim. On nuts and turning weights, each
+    /// nut's or weight's place.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub screws_back_deg: Vec<f64>,
+    /// The timing (meantime) screws, by their index in
+    /// `screws_back_deg`, in order: a correction never uses them (#2704
+    /// item 3). Only on a kind that [`Kind::has_timing_screws`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timing_screws: Vec<usize>,
 }
 
 /// `n` screws evenly spaced, the first at 12H.
@@ -83,40 +176,96 @@ fn from_twelve(deg: f64) -> f64 {
 impl Balance {
     /// A balance of `kind`, its screws (if it has them) evenly spaced.
     pub fn new(kind: Kind) -> Balance {
-        let mut b = Balance {
+        Balance {
             kind,
-            screws_back_deg: Vec::new(),
-        };
-        b.set_kind(kind);
-        b
-    }
-
-    /// Change the kind: a plain rim loses its screws; a kind with screws
-    /// keeps those it has, or is given [`FIRST_SCREW_COUNT`] evenly spaced.
-    pub fn set_kind(&mut self, kind: Kind) {
-        self.kind = kind;
-        if !kind.has_screws() {
-            self.screws_back_deg.clear();
-        } else if self.screws_back_deg.is_empty() {
-            self.screws_back_deg = even_screws(FIRST_SCREW_COUNT);
+            screws_back_deg: even_screws(kind.first_count()),
+            timing_screws: Vec::new(),
         }
     }
 
-    /// Set the number of screws: they go back to evenly spaced. Refused
-    /// outside [`SCREW_COUNTS`] or on a plain rim.
+    /// Change the kind: a plain rim loses its screws; a kind with the
+    /// same parts (screws, with or without washers) keeps those it has;
+    /// any other is given its [`Kind::first_count`] evenly spaced. Timing
+    /// screws are kept only where the new kind has them.
+    pub fn set_kind(&mut self, kind: Kind) {
+        let same_parts = self.kind.part() == kind.part();
+        self.kind = kind;
+        if !same_parts {
+            self.screws_back_deg = even_screws(kind.first_count());
+        }
+        if !kind.has_timing_screws() {
+            self.timing_screws.clear();
+        }
+    }
+
+    /// Set the number of screws: they go back to evenly spaced, none a
+    /// timing screw. Refused outside [`SCREW_COUNTS`] or on a plain rim.
     pub fn set_count(&mut self, n: usize) -> Result<(), String> {
         if !self.kind.has_screws() {
             return Err("a plain rim has no screws".into());
         }
         if !SCREW_COUNTS.contains(&n) {
             return Err(format!(
-                "a balance has {} to {} screws",
+                "a balance has {} to {} {}",
                 SCREW_COUNTS.start(),
-                SCREW_COUNTS.end()
+                SCREW_COUNTS.end(),
+                self.kind.part().1
             ));
         }
         self.screws_back_deg = even_screws(n);
+        self.timing_screws.clear();
         Ok(())
+    }
+
+    /// Whether screw `i` (as stored) is a timing screw.
+    pub fn is_timing(&self, i: usize) -> bool {
+        self.timing_screws.contains(&i)
+    }
+
+    /// Mark screw `i` (as stored) a timing screw, or a poising screw again.
+    /// Refused on a kind without timing screws, for a screw it hasn't, or
+    /// where fewer than two poising screws would be left to correct on.
+    pub fn set_timing(&mut self, i: usize, timing: bool) -> Result<(), String> {
+        if !self.kind.has_timing_screws() {
+            return Err(format!(
+                "a balance of {} has no timing screws",
+                self.kind.words()
+            ));
+        }
+        if i >= self.screws_back_deg.len() {
+            return Err("there is no such screw".into());
+        }
+        if !timing {
+            self.timing_screws.retain(|&t| t != i);
+            return Ok(());
+        }
+        if self.is_timing(i) {
+            return Ok(());
+        }
+        if self.poising().len() <= 2 {
+            return Err("two screws must be left to correct the poise on".into());
+        }
+        self.timing_screws.push(i);
+        self.timing_screws.sort_unstable();
+        Ok(())
+    }
+
+    /// The timing screw at `back_deg`, where there is one: a trial's
+    /// place snaps to a screw's, so only a rounding apart.
+    fn timing_at(&self, back_deg: f64) -> Option<usize> {
+        self.timing_screws.iter().copied().find(|&i| {
+            self.screws_back_deg
+                .get(i)
+                .is_some_and(|&d| from_twelve(d - back_deg) < 1e-9)
+        })
+    }
+
+    /// The stored screws a correction may use, in stored order: every
+    /// screw but the timing screws.
+    pub fn poising(&self) -> Vec<usize> {
+        (0..self.screws_back_deg.len())
+            .filter(|&i| !self.is_timing(i))
+            .collect()
     }
 
     /// Put screw `i` (as stored) at `back_deg`.
@@ -133,13 +282,20 @@ impl Balance {
     /// `watch.toml` edited by hand can hold anything else, and is then
     /// read as if no balance were given ([`crate::library::Watch::balance`]).
     pub fn usable(&self) -> bool {
-        match self.kind {
-            Kind::PlainRim => self.screws_back_deg.is_empty(),
-            _ => {
-                SCREW_COUNTS.contains(&self.screws_back_deg.len())
-                    && self.screws_back_deg.iter().all(|d| d.is_finite())
+        let n = self.screws_back_deg.len();
+        let t = &self.timing_screws;
+        let timing_ok = t.is_empty()
+            || (self.kind.has_timing_screws()
+                && t.windows(2).all(|w| w[0] < w[1])
+                && t.iter().all(|&i| i < n)
+                && n - t.len() >= 2);
+        timing_ok
+            && match self.kind {
+                Kind::PlainRim => n == 0,
+                _ => {
+                    SCREW_COUNTS.contains(&n) && self.screws_back_deg.iter().all(|d| d.is_finite())
+                }
             }
-        }
     }
 
     /// Each stored screw's number, 1 to N: clockwise seen from the back,
@@ -165,8 +321,7 @@ impl Balance {
     }
 
     /// The screws' places as a heavy spot's place is named (degrees from
-    /// 12H seen from the dial, the hour at the top when it hangs lowest),
-    /// as the correction takes them.
+    /// 12H seen from the dial, the hour at the top when it hangs lowest).
     pub fn screws_named(&self) -> Vec<f64> {
         self.screws_back_deg
             .iter()
@@ -174,9 +329,16 @@ impl Balance {
             .collect()
     }
 
+    /// The poising screws' places, named as [`Balance::screws_named`]
+    /// names them, as the correction takes them: never a timing screw.
+    pub fn poising_named(&self) -> Vec<f64> {
+        let named = self.screws_named();
+        self.poising().into_iter().map(|i| named[i]).collect()
+    }
+
     /// The stored screws a split puts weight on, each with its level: the
-    /// one or two to work on. One with nothing to do (no level) is left
-    /// out.
+    /// one or two to work on, never a timing screw. One with nothing to
+    /// do (no level) is left out.
     pub fn split_screws(&self, split: &ScrewSplit) -> Vec<(usize, Level)> {
         let named = self.screws_named();
         let mut out = Vec::new();
@@ -187,7 +349,8 @@ impl Balance {
             let Some(level) = level else { continue };
             let deg = deg.rem_euclid(360.0);
             out.extend(
-                (0..named.len())
+                self.poising()
+                    .into_iter()
                     .filter(|&i| named[i].rem_euclid(360.0) == deg)
                     .map(|i| (i, level)),
             );
@@ -195,14 +358,15 @@ impl Balance {
         out
     }
 
-    /// The screw or screws nearest a heavy spot named `bearing_deg`: those
-    /// the heavy spot falls between, by [`poise_correction::screw_split`],
-    /// that would carry a share of it. Empty on a plain rim.
+    /// The poising screw or screws nearest a heavy spot named
+    /// `bearing_deg`: those the heavy spot falls between, by
+    /// [`poise_correction::screw_split`], that would carry a share of it.
+    /// Empty on a plain rim.
     pub fn heavy_screws(&self, bearing_deg: f64) -> Vec<usize> {
         if !self.kind.has_screws() {
             return Vec::new();
         }
-        poise_correction::screw_split(1.0, bearing_deg, &self.screws_named())
+        poise_correction::screw_split(1.0, bearing_deg, &self.poising_named())
             .map(|w| self.split_screws(&w).into_iter().map(|(i, _)| i).collect())
             .unwrap_or_default()
     }
@@ -210,10 +374,26 @@ impl Balance {
     /// The stored screw nearest `back_deg`, where it is within `reach_deg`:
     /// where a click on the drawing snaps to.
     pub fn screw_near(&self, back_deg: f64, reach_deg: f64) -> Option<usize> {
-        let gap = |d: f64| from_twelve(d - back_deg);
-        (0..self.screws_back_deg.len())
-            .filter(|&i| gap(self.screws_back_deg[i]) <= reach_deg)
-            .min_by(|&a, &b| gap(self.screws_back_deg[a]).total_cmp(&gap(self.screws_back_deg[b])))
+        self.near(back_deg, reach_deg, 0..self.screws_back_deg.len())
+    }
+
+    /// The poising screw nearest `back_deg`, within `reach_deg`: where a
+    /// trial's place snaps to, never a timing screw.
+    pub fn poising_near(&self, back_deg: f64, reach_deg: f64) -> Option<usize> {
+        self.near(back_deg, reach_deg, self.poising())
+    }
+
+    fn near(
+        &self,
+        back_deg: f64,
+        reach_deg: f64,
+        among: impl IntoIterator<Item = usize>,
+    ) -> Option<usize> {
+        let gap = |i: usize| from_twelve(self.screws_back_deg[i] - back_deg);
+        among
+            .into_iter()
+            .filter(|&i| gap(i) <= reach_deg)
+            .min_by(|&a, &b| gap(a).total_cmp(&gap(b)))
     }
 }
 
@@ -226,6 +406,13 @@ pub enum Act {
     TurnedOut,
     WasherAdded,
     WasherRemoved,
+    /// A nut moved in towards the staff (Norm 92 on #2704, R2).
+    MovedIn,
+    MovedOut,
+    /// A weight turned a half turn on its post so its slot faces out and
+    /// its mass in (R5). A part turn is never a trial.
+    SlotTurnedOut,
+    SlotTurnedIn,
 }
 
 impl Act {
@@ -237,13 +424,39 @@ impl Act {
             Act::TurnedOut => "Turned Out",
             Act::WasherAdded => "Washer Added",
             Act::WasherRemoved => "Washer Removed",
+            Act::MovedIn => "Moved In",
+            Act::MovedOut => "Moved Out",
+            Act::SlotTurnedOut => "Slot Turned Out",
+            Act::SlotTurnedIn => "Slot Turned In",
         }
     }
 
-    /// Whether it added weight at its place: a screw turned out, or a
-    /// washer put under it.
+    /// What the act was, for a hover where its words don't say it all;
+    /// empty where they do.
+    pub fn hint(self) -> &'static str {
+        match self {
+            Act::MovedIn => "One nut moved in towards the staff",
+            Act::MovedOut => "One nut moved out away from the staff",
+            Act::SlotTurnedOut => {
+                "One weight turned a half turn, from slot facing in to slot facing out: its \
+                 mass moves in"
+            }
+            Act::SlotTurnedIn => {
+                "One weight turned a half turn, from slot facing out to slot facing in: its \
+                 mass moves out"
+            }
+            _ => "",
+        }
+    }
+
+    /// Whether it added weight at its place: a screw turned out, a washer
+    /// put under it, a nut moved out, or a weight's mass turned out (its
+    /// slot turned in).
     pub fn adds(self) -> bool {
-        matches!(self, Act::TurnedOut | Act::WasherAdded)
+        matches!(
+            self,
+            Act::TurnedOut | Act::WasherAdded | Act::MovedOut | Act::SlotTurnedIn
+        )
     }
 }
 
@@ -281,6 +494,12 @@ impl KeptTrial {
         if !back_deg.is_finite() || !balance.usable() {
             return Err("the trial needs a place on a balance that can be drawn".into());
         }
+        if let Some(i) = balance.timing_at(back_deg) {
+            return Err(format!(
+                "screw {} is a timing screw: a trial is made on a poising screw",
+                balance.numbers()[i]
+            ));
+        }
         Ok(KeptTrial {
             format: TRIAL_FORMAT.into(),
             place_deg: from_back_view_deg(back_deg),
@@ -293,12 +512,18 @@ impl KeptTrial {
     pub fn trial(&self) -> poise_correction::Trial {
         poise_correction::Trial {
             place_deg: self.place_deg,
-            balance: match self.balance.kind {
-                Kind::PlainRim => poise_correction::Balance::Rim,
-                _ => poise_correction::Balance::Screws {
-                    places_deg: self.balance.screws_named(),
-                    adds: self.act.adds(),
-                },
+            balance: {
+                let (places_deg, adds) = (self.balance.poising_named(), self.act.adds());
+                match self.balance.kind {
+                    Kind::PlainRim => poise_correction::Balance::Rim,
+                    Kind::Screws | Kind::ScrewsWithWashers => {
+                        poise_correction::Balance::Screws { places_deg, adds }
+                    }
+                    Kind::Nuts => poise_correction::Balance::Nuts { places_deg, adds },
+                    Kind::TurningWeights => {
+                        poise_correction::Balance::TurningWeights { places_deg, adds }
+                    }
+                }
             },
         }
     }
@@ -333,6 +558,7 @@ impl KeptTrial {
         if !t.place_deg.is_finite()
             || !t.balance.usable()
             || !t.balance.kind.acts().contains(&t.act)
+            || t.balance.timing_at(back_view_deg(t.place_deg)).is_some()
         {
             return Err(format!("{}: not a trial this build can use", p.display()));
         }

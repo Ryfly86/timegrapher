@@ -974,3 +974,163 @@ fn answer_follows_each_test(
         was = want.text;
     }
 }
+
+/// Each timing screw drawn: a square of a screw's size.
+fn timing_squares(shapes: &[egui::epaint::ClippedShape]) -> Vec<egui::Pos2> {
+    shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Rect(r) if (r.rect.width() - 2.0 * SCREW_R).abs() < 1e-3 => {
+                Some(r.rect.center())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A timing screw (#2704 item 3) is drawn as a square and never picked
+/// out: the heavy spot's screws are the poising screws either side.
+#[test]
+fn a_timing_screw_is_drawn_square_and_never_picked_out() {
+    let mut b = screwed(8);
+    // 12H at the top hangs at 6H seen from the back: screw 5 (stored 4).
+    let (shapes, _, _) = drawn(&input(Some(b.clone())), Some(0.0), 400.0, &[]);
+    assert_eq!(lit(&shapes), vec![4]);
+    assert!(timing_squares(&shapes).is_empty());
+    b.set_timing(4, true).unwrap();
+    let (shapes, _, rect) = drawn(&input(Some(b.clone())), Some(0.0), 400.0, &[]);
+    let c = centre(rect, &input(Some(b.clone())));
+    let squares = timing_squares(&shapes);
+    assert_eq!(squares.len(), 1);
+    assert!(squares[0].y > c.y + 20.0, "at 6H: {squares:?}");
+    assert_eq!(screws(&shapes).len(), 7);
+    // The circles drawn skip the square, so the poising screws either
+    // side, stored 3 and 5, are drawn 4th and 5th.
+    assert_eq!(lit(&shapes), vec![3, 4]);
+    let mut want = b.heavy_screws(0.0);
+    want.sort();
+    assert_eq!(want, vec![3, 5]);
+}
+
+/// A right-click on a screw opens its menu, whose Timing Screw marks it.
+#[test]
+fn a_right_click_on_a_screw_marks_it_a_timing_screw() {
+    let b = input(Some(screwed(4)));
+    let (shapes, _, _) = drawn(&b, None, 400.0, &[]);
+    let at = screws(&shapes)[1].0;
+    let button = |p: egui::Pos2, which, down: bool| egui::Event::PointerButton {
+        pos: p,
+        button: which,
+        pressed: down,
+        modifiers: Default::default(),
+    };
+    let right = egui::PointerButton::Secondary;
+    let open = vec![
+        vec![egui::Event::PointerMoved(at)],
+        // Down and up in one frame: each frame is a second, longer than a
+        // click may be held.
+        vec![button(at, right, true), button(at, right, false)],
+        vec![],
+        vec![],
+    ];
+    let (shapes, action, _) = drawn(&b, None, 400.0, &open);
+    assert_eq!(action, None);
+    let item = text_at(&shapes, "Timing Screw");
+    let left = egui::PointerButton::Primary;
+    let mut events = open.clone();
+    events.extend([
+        vec![egui::Event::PointerMoved(item)],
+        vec![button(item, left, true), button(item, left, false)],
+        vec![],
+    ]);
+    let (_, action, _) = drawn(&b, None, 400.0, &events);
+    assert_eq!(action, Some(BalanceAction::Timing(1, true)));
+    // Nuts have no timing screws, so no menu.
+    let nuts = input(Some(Balance::new(Kind::Nuts)));
+    let (shapes, _, _) = drawn(&nuts, None, 400.0, &open);
+    assert!(!texts(&shapes).iter().any(|t| t.0 == "Timing Screw"));
+}
+
+/// Timing screws are kept with the watch; a kind of other parts starts
+/// its own count and drops them; nuts refuse one.
+#[test]
+fn timing_screws_and_new_kinds_are_kept_with_the_watch() {
+    let (mut app, base, w) = with_library("timing");
+    app.apply_balance_action(BalanceAction::Kind(Kind::Screws), None);
+    app.apply_balance_action(BalanceAction::Count(6), None);
+    app.apply_balance_action(BalanceAction::Timing(2, true), None);
+    let mut want = screwed(6);
+    want.set_timing(2, true).unwrap();
+    assert_eq!(kept_balance(&w), Some(want));
+    app.apply_balance_action(BalanceAction::Kind(Kind::Nuts), None);
+    assert_eq!(kept_balance(&w), Some(Balance::new(Kind::Nuts)));
+    app.apply_balance_action(BalanceAction::Timing(0, true), None);
+    assert_eq!(kept_balance(&w), Some(Balance::new(Kind::Nuts)), "refused");
+    app.apply_balance_action(BalanceAction::Kind(Kind::TurningWeights), None);
+    assert_eq!(
+        kept_balance(&w).map(|b| b.screws_back_deg.len()),
+        Some(balance_core::FIRST_WEIGHT_COUNT)
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Each arrow drawn, as its tail and tip: the tip is the point three of
+/// its lines share (the shaft and the head's two).
+fn arrows(shapes: &[egui::epaint::ClippedShape], c: egui::Pos2) -> Vec<(f32, f32)> {
+    let ends: Vec<[egui::Pos2; 2]> = shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::LineSegment { points, stroke } if (stroke.width - 2.0).abs() < 1e-3 => {
+                Some(*points)
+            }
+            _ => None,
+        })
+        .collect();
+    let count = |p: egui::Pos2| {
+        ends.iter()
+            .flatten()
+            .filter(|q| (**q - p).length() < 1e-3)
+            .count()
+    };
+    ends.iter()
+        .filter(|[a, b]| count(*a) == 1 && count(*b) == 3)
+        .map(|[a, b]| ((*a - c).length(), (*b - c).length()))
+        .collect()
+}
+
+/// A share on nuts or turning weights is drawn with an arrow on each
+/// either side, the way the trial moved the weight: out where it added
+/// (a nut moved out, a weight's slot turned in), else in.
+#[test]
+fn a_share_on_nuts_or_weights_points_the_way_the_trial_moved_the_weight() {
+    for (kind, act, out) in [
+        (Kind::Nuts, Act::MovedOut, true),
+        (Kind::Nuts, Act::MovedIn, false),
+        (Kind::TurningWeights, Act::SlotTurnedIn, true),
+        (Kind::TurningWeights, Act::SlotTurnedOut, false),
+        (Kind::Screws, Act::TurnedIn, false),
+    ] {
+        let b = Balance::new(kind);
+        let split = ScrewSplit {
+            first_deg: b.screws_named()[0],
+            first: 0.8,
+            second_deg: b.screws_named()[1],
+            second: 0.6,
+            first_level: Some(Level::Medium),
+            second_level: Some(Level::Medium),
+        };
+        let trial = KeptTrial::new(b.screws_back_deg[0], act, &b).unwrap();
+        let mut inp = input(Some(b.clone()));
+        inp.correction = Some(correction(
+            Outcome::Share(share_at(Some(split), None)),
+            &trial,
+        ));
+        inp.trial = Some(trial);
+        let (shapes, _, rect) = drawn(&inp, Some(90.0), 420.0, &[]);
+        let got = arrows(&shapes, centre(rect, &inp));
+        assert_eq!(got.len(), 2, "{kind:?} {act:?}");
+        for (tail, tip) in got {
+            assert_eq!(tip > tail, out, "{kind:?} {act:?}: {tail} {tip}");
+        }
+    }
+}
