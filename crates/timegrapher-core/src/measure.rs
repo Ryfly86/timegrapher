@@ -1156,7 +1156,7 @@ impl Caveat {
                 format!("{sides} faint side{} left out", plural(*sides))
             }
             Caveat::DropNotApart { sides, .. } => {
-                format!("{sides} side{} with no separate drop", plural(*sides))
+                format!("{sides} side{} left out, drop not distinct", plural(*sides))
             }
             Caveat::AmplitudeOutOfRange(_) => out_of_range_short(lift_deg),
             Caveat::SetRateDisagrees { heard } => format!("{heard} bph heard"),

@@ -334,7 +334,10 @@ fn a_louder_sound_past_the_snap_window_is_not_climbed_onto() {
     let snap = (crate::beats::DROP_SNAP_S * fs).round() as usize;
     let lo = origin - snap;
     let (top, _) = crate::dsp::argmax(&s, lo, origin + snap + 1).unwrap();
-    assert_eq!(top, lo, "the louder sound stands highest at the window's end");
+    assert_eq!(
+        top, lo,
+        "the louder sound stands highest at the window's end"
+    );
     assert!(s[lo - 1] > s[lo], "and rises past it");
     let e = edges(&t, fs, origin, 0.02).expect("edges");
     assert!(e.not_apart, "{e:?}");
