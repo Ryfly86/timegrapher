@@ -172,6 +172,58 @@ class Script(unittest.TestCase):
         got = self.run_script("known | sort -nu | tr '\\n' ' '")
         self.assertEqual(got.stdout.strip(), "1 2 3 5 6")
 
+    def fake(self, name, body):
+        (self.bin / name).write_text("#!/usr/bin/env bash\n" + body)
+        (self.bin / name).chmod(0o755)
+
+    @NEEDS_BASH
+    def test_install_with_count_0_stops_before_any_change(self):
+        self.runners(1, 2)
+        self.fake("id", "echo 0\n")
+        self.fake("apt-get", 'echo "apt-get $*" >> "$LOG"\n')
+        got = self.run_script("cmd_install - 0", count=2)
+        self.assertNotEqual(got.returncode, 0)
+        self.assertIn("COUNT must be 1 or more", got.stderr)
+        self.assertEqual(self.calls("apt-get"), [])
+        self.assertEqual(self.calls("systemctl"), [])
+
+    @NEEDS_BASH
+    def test_the_removal_token_falls_back_to_roots_own_gh(self):
+        for sudo_user in ({"SUDO_USER": "root"}, {}):
+            with self.subTest(sudo_user=sudo_user):
+                self.log.write_text("")
+                got = self.run_script("remove_token", FAKE_TOKEN_FOR="me", **sudo_user)
+                self.assertEqual(got.stdout.strip(), "removal-token")
+                # Root's own login, not through sudo as root.
+                self.assertEqual(self.calls("sudo-as"), [])
+                self.assertEqual(len(self.calls("gh me api -X POST")), 1)
+
+    @NEEDS_BASH
+    def test_uninstall_reaches_runners_above_the_saved_count(self):
+        self.runners(1, 2, 3, 4, 5)
+        for k in range(1, 6):
+            svc = self.home / f"runner-{k}" / "svc.sh"
+            svc.write_text('#!/usr/bin/env bash\necho "svc.sh $(basename "$PWD") $*" >> "$LOG"\n')
+            svc.chmod(0o755)
+        self.fake("id", "echo 0\n")
+        self.fake("userdel", 'echo "userdel $*" >> "$LOG"\n')
+        self.fake("mountpoint", "exit 1\n")
+        hook = self.tmp / "hook" / "job-started.sh"
+        hook.parent.mkdir()
+        got = self.run_script(f'HOOK="{hook}"\nCMD=otg-runner-test-absent\n'
+                              "cmd_uninstall removal-token", count=3)
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertEqual(self.calls("config.sh"),
+                         [f"config.sh runner-{k} remove --token removal-token" for k in range(1, 6)])
+
+    @NEEDS_BASH
+    def test_present_reads_only_numbered_runner_services(self):
+        (self.tmp / "unit-list").write_text("".join(
+            SVC.format(k) + "\n" for k in ("x", "4a", "", "5", "12")))
+        got = self.run_script("present | tr '\\n' ' '")
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertEqual(got.stdout.strip(), "5 12")
+
     def test_install_removes_the_runners_above_count_after_setting_up_the_kept_ones(self):
         text = SCRIPT.read_text(encoding="utf-8")
         body = text.split("cmd_install() {", 1)[1].split("\n}\n", 1)[0]
