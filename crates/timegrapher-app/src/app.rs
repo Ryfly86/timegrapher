@@ -3197,6 +3197,7 @@ impl eframe::App for TimegrapherApp {
         self.poll_take_keep();
         self.poll_take_add();
         self.reread_library_on_focus(ctx);
+        self.report_reads_held();
         if let Some(m) = self.report.ui(ctx) {
             self.info_msg(m);
         }
