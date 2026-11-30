@@ -449,24 +449,31 @@ impl ClockStore {
         }
         // Every entry of the name, as `for_input` finds them: exact, else
         // ignoring case; named as a list names them.
-        let of = |same: &dyn Fn(&str) -> bool| -> Vec<String> {
-            let d = self.devices.iter().filter(|d| same(&d.device));
-            d.map(|d| self.label(d)).collect()
+        let of = |same: &dyn Fn(&str) -> bool| -> Vec<&DeviceClock> {
+            self.devices.iter().filter(|d| same(&d.device)).collect()
         };
         let mut found = of(&|n| n == which);
         if found.is_empty() {
             found = of(&|n| n.eq_ignore_ascii_case(which));
         }
-        match found.len() {
-            0 | 1 => Err(format!(
+        if found.len() < 2 {
+            return Err(format!(
                 "no clock correction stored for '{which}'; see `timegrapher clock list`"
-            )),
-            n => Err(format!(
-                "{n} clock corrections are stored for inputs named '{which}' ({}); give the \
-                 id of the one to use",
-                found.join(", ")
-            )),
+            ));
         }
+        let names: Vec<String> = found.iter().map(|d| self.label(d)).collect();
+        let by_name = match found.iter().any(|d| d.id.is_none()) {
+            true => {
+                " The one kept by name alone is used once the others of its name are forgotten."
+            }
+            false => "",
+        };
+        Err(format!(
+            "{} clock corrections are stored for inputs named '{which}': {}. Give the id of the \
+             one to use.{by_name}",
+            found.len(),
+            names.join(", ")
+        ))
     }
 
     /// The correction kept for `input`, `twin` when another input listed
@@ -867,8 +874,8 @@ mod tests {
         assert_eq!(
             s.named("USB Audio"),
             Err(
-                "2 clock corrections are stored for inputs named 'USB Audio' (USB Audio (hw:A), \
-                 USB Audio (hw:B)); give the id of the one to use"
+                "2 clock corrections are stored for inputs named 'USB Audio': USB Audio (hw:A), \
+                 USB Audio (hw:B). Give the id of the one to use."
                     .into()
             )
         );
@@ -945,8 +952,9 @@ mod tests {
         assert_eq!(
             pair.named("Mic"),
             Err(
-                "2 clock corrections are stored for inputs named 'Mic' (Mic (hw:M), Mic (by \
-                 name)); give the id of the one to use"
+                "2 clock corrections are stored for inputs named 'Mic': Mic (hw:M), Mic (by \
+                 name). Give the id of the one to use. The one kept by name alone is used once \
+                 the others of its name are forgotten."
                     .into()
             )
         );
