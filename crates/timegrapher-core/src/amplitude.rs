@@ -70,8 +70,8 @@ pub struct Edges {
     /// Median of the template's first 3 ms.
     pub floor: f32,
     /// The walk back from the drop's peak met a valley still above half
-    /// its height (#2641): the drop is not apart from the sound before it
-    /// by the test beat timing uses ([`crate::beats::DROP_DIP`]), and
+    /// its height, past which the sound stands higher than the drop's peak
+    /// (#2641): the drop is not apart from the louder sound before it, and
     /// `drop` is read on the drop's own rise from that valley. Such a side
     /// gives no amplitude.
     pub not_apart: bool,
@@ -153,12 +153,14 @@ fn edges_after(
 /// before it ([`Edges::not_apart`]). Walking back from the peak while the
 /// rise stays above half its height over `floor`, within `reach` samples:
 /// the edge is where it crosses half height, as on every lever drop. A
-/// valley met first, still above half, means the drop and the sound
-/// before it are not two sounds by [`crate::beats::DROP_DIP`] (one half:
-/// a valley above half the drop's height is one above that share of the
-/// lower of the two). The walk stops there, never crossing into the
-/// earlier sound, and the edge is where the drop's own rise crosses
-/// halfway from the valley to the peak (#2641, Norm's ruling).
+/// valley met on the way, still above half, is a lump in one sound (two
+/// sounds need a dip to half the lower, `beats::DROP_DIP`). The walk
+/// crosses it when the lump past it is no higher than the drop's peak,
+/// ripples on a flat top included. Where that lump stands higher, the
+/// sound beat timing calls the drop is not the top of its own sound: the
+/// walk stops at the valley, never crossing into the louder lump, and the
+/// edge is where the drop's own rise crosses halfway from the valley to
+/// the peak (#2641, Norm 71's ruling as amended by Norm 89).
 fn drop_edge(
     t: &[f32],
     peak: usize,
@@ -170,10 +172,25 @@ fn drop_edge(
     let start = peak.saturating_sub(reach).max(1);
     let mut i = peak;
     while i > start && t[i - 1] > half {
-        let valley = t[i - 1] > t[i];
-        if valley && t[i] - floor > crate::beats::DROP_DIP * (t[peak] - floor) {
-            let level = t[i] + 0.5 * (t[peak] - t[i]);
-            return Some((crossing(i, peak + 1, level)?, true));
+        if t[i - 1] > t[i] {
+            // A valley above half: one sound with a lump in it, by
+            // DROP_DIP's own test. The walk stops only where the lump
+            // past it stands higher than the drop's peak.
+            let mut j = i - 1;
+            while j > 0 && t[j - 1] > t[j] {
+                j -= 1;
+            }
+            if t[j] > t[peak] {
+                // On the drop's own rise; at the peak itself where the
+                // valley is the peak, so it has no rise of its own.
+                let level = t[i] + 0.5 * (t[peak] - t[i]);
+                let edge = if i == peak {
+                    peak as f64
+                } else {
+                    crossing(i, peak + 1, level)?
+                };
+                return Some((edge, true));
+            }
         }
         i -= 1;
     }
