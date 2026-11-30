@@ -1037,7 +1037,7 @@ mod tests {
         // A pane's picture picked before the move, drawn once it began: an
         // SVG is written as it is drawn, a PNG once its screenshot is in.
         let mut app = app.into_inner().unwrap();
-        let svg = root.join("charts.svg");
+        let svg = root.join("pane.svg");
         app.start_export(Pane::Charts, svg.clone());
         let ctx = egui::Context::default();
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(10.0, 10.0));
@@ -1047,7 +1047,7 @@ mod tests {
             Some(MOVING_NOW)
         );
         assert!(!svg.exists() && app.bench.panes_view.export.is_none());
-        let png = to.join("charts.png");
+        let png = to.join("pane.png");
         app.start_export(Pane::Charts, png.clone());
         app.pane_drawn_for_export(&ctx, rect, Vec::new(), Color32::WHITE);
         let shot = egui::RawInput {
