@@ -2275,12 +2275,12 @@ folder can't be moved while another copy has it open. The Watches view adds watc
     wheels. If the watch beats at another rate than the calibre, a line
     under the menu says so. With none picked and the lift angle left at
     52°, a line says the amplitude is worked out from that default.
-  - **Escapements.** A co-axial calibre is read for in beta
-    (#2313): its menu line ends "Co-axial (beta)" ("Omega 8500 · 38° ·
-    Co-axial (beta)"), its lift angle shows on the card, and is set
-    there, as a lever's is, and its hovers and `timegrapher calibres` say how its takes
+  - **Escapements.** A co-axial calibre is measured in beta (#2313).
+    Its menu line ends "Co-axial (beta)" ("Omega 8500 · 38° · Co-axial
+    (beta)"), and its lift angle shows on the card and is set just as a
+    lever's is. Its hovers and `timegrapher calibres` say how its takes
     are read (the beat error is the unlock's alone; the amplitude is an
-    estimate). A pin lever or detent calibre is not read for yet: "Not
+    estimate). A pin lever or detent calibre is not measured yet: "Not
     supported yet" stands in its menu line, in the table's Lift Angle
     column and on the card in place of Lift, and its hover says
     Timegrapher measures Swiss lever escapements only (#1872, #2331).
