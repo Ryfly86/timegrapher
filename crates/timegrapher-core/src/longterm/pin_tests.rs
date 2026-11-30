@@ -441,3 +441,114 @@ fn a_skipped_harmonic_is_left_out_of_the_sum_and_the_term_count() {
         "{full:?}"
     );
 }
+
+/// A short timing line's floor is half a unit of the place its ms size
+/// is written to (#2394).
+#[test]
+fn the_timing_swing_floor_is_half_the_shown_ms_place() {
+    use crate::figure_text::{base_digits, difference_digits};
+    let place = 10f64.powi(-(difference_digits(base_digits::BEAT_ERROR) as i32));
+    assert!((MIN_TIMING_SWING_MS - 0.5 * place).abs() < 1e-15);
+    assert_eq!(
+        crate::session::size_text(MIN_TIMING_SWING_MS, "ms"),
+        "0.001 ms"
+    );
+}
+
+/// Below 30 s a line is gated on its timing swing in ms, the size it
+/// is shown in; from 30 s on, on its rate swing in s/d (#2394).
+#[test]
+fn a_timing_line_is_gated_in_the_unit_it_is_shown_in() {
+    let sine = |p_s: f64| -> Vec<f64> {
+        (0..64)
+            .map(|i| p_s * (2.0 * std::f64::consts::PI * i as f64 / 64.0).sin())
+            .collect()
+    };
+    // 3 s: 0.06 s/d of rate swing is a timing swing near 0.0003 ms,
+    // which would read "0.000 ms". Not named.
+    let p = 3.0;
+    let a = 0.06 * p / (2.0 * std::f64::consts::PI * 86400.0) / 2.0;
+    let shape = sine(a);
+    assert!(rate_swing(&shape, p) >= MIN_RATE_SWING_S_PER_DAY);
+    assert!(!timing_line_shows(&shape, p, 2.0 * a));
+    // 3 s at 0.0006 ms: named, and reads "0.001 ms".
+    let a = 0.0006e-3 / 2.0;
+    assert!(timing_line_shows(&sine(a), p, 2.0 * a));
+    // 60 s: the rate's floor still rules.
+    let p = 60.0;
+    let a = 0.04 * p / (2.0 * std::f64::consts::PI * 86400.0) / 2.0;
+    assert!(!timing_line_shows(&sine(a), p, 2.0 * a));
+    let a = 0.06 * p / (2.0 * std::f64::consts::PI * 86400.0) / 2.0;
+    assert!(timing_line_shows(&sine(a), p, 2.0 * a));
+}
+
+/// The cut between a line sized in ms and one in s/d is at exactly 30 s,
+/// one rule for the shown unit and the floor (#2394).
+#[test]
+fn a_line_is_sized_in_ms_below_exactly_30_s() {
+    use crate::longrun::{sized_in_ms, TIMING_UNIT_BELOW_S};
+    assert_eq!(TIMING_UNIT_BELOW_S, 30.0);
+    assert!(sized_in_ms(29.999));
+    assert!(!sized_in_ms(30.0));
+    // At 30 s the rate floor rules, not the ms one: 0.001 ms on 30 s is
+    // 0.009 s/d, under 0.05.
+    let a = 0.001e-3 / 2.0;
+    let shape: Vec<f64> = (0..64)
+        .map(|i| a * (std::f64::consts::TAU * i as f64 / 64.0).sin())
+        .collect();
+    assert!(timing_line_shows(&shape, 29.999, 2.0 * a));
+    assert!(!timing_line_shows(&shape, 30.0, 2.0 * a));
+}
+
+/// A short line exactly at the floor is named; a hair under it is not.
+#[test]
+fn a_short_line_at_the_floor_is_named() {
+    let at = MIN_TIMING_SWING_MS / 1000.0;
+    assert!(timing_line_shows(&[0.0, at], 5.0, at));
+    assert!(!timing_line_shows(&[0.0, at], 5.0, at * (1.0 - 1e-9)));
+}
+
+/// A timing grid of `f` (seconds of timing at t) with faint white noise.
+fn timing_take(f: impl Fn(f64) -> f64) -> Grid {
+    let mut z = Rng::new(41);
+    let (step, n) = (0.5, 3600);
+    Grid {
+        t0: 0.0,
+        step,
+        y: (0..n)
+            .map(|i| f(i as f64 * step) + 1e-9 * z.normal())
+            .collect(),
+    }
+}
+
+/// Through the search: a 20 s timing line of 0.001 ms, a rate swing of
+/// only 0.027 s/d, is named (the rate floor held it back); a 4 s square
+/// line, fitted at 0.00046 ms, whose steep edges swing the rate 0.056 s/d,
+/// is not: the rate floor named it, and it read "0.000 ms" (#2394).
+#[test]
+fn the_search_gates_a_short_line_on_its_ms_swing() {
+    let cfg = LongConfig::default();
+    let named = |g: &Grid| -> Vec<f64> {
+        analyse_timing(g, &cfg)
+            .components
+            .iter()
+            .map(|c| c.period_s)
+            .collect()
+    };
+    let small = timing_take(|t| 0.5e-6 * (std::f64::consts::TAU * t / 20.0).sin());
+    let found = named(&small);
+    assert!(
+        found.iter().any(|p| (p - 20.0).abs() < 0.5),
+        "20 s at 0.001 ms not named: {found:?}"
+    );
+    let square = |t: f64| if t % 4.0 < 2.0 { 0.18e-6 } else { -0.18e-6 };
+    let r = analyse_timing(&timing_take(square), &cfg);
+    assert!(
+        r.components.iter().all(|c| (c.period_s - 4.0).abs() > 0.2),
+        "4 s under 0.0005 ms named: {:?}",
+        r.components
+            .iter()
+            .map(|c| (c.period_s, c.peak_to_peak, rate_swing(&c.shape, c.period_s)))
+            .collect::<Vec<_>>()
+    );
+}

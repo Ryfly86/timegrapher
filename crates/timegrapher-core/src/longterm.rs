@@ -1303,15 +1303,15 @@ fn analyse_as(
                 continue;
             }
             let explained = explained.min(1.0);
-            if model == NullModel::Timing && rate_swing(&shape, period) < MIN_RATE_SWING_S_PER_DAY {
-                continue;
-            }
             let (lo, hi) = shape
                 .iter()
                 .filter(|v| v.is_finite())
                 .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| {
                     (a.min(v), b.max(v))
                 });
+            if model == NullModel::Timing && !timing_line_shows(&shape, period, hi - lo) {
+                continue;
+            }
             // The shape seen in the raster is from the series before subtraction.
             let f = fold(&detrended, period, bins);
             let resolution = period * period / span;
@@ -1836,6 +1836,29 @@ fn rate_at(before: Option<f64>, here: f64, after: Option<f64>, dt: f64) -> f64 {
 /// power fills the band as 1/f², so a share of it is no measure of a
 /// line (a 5 s escape wheel line of 0.5 s/d explains 0.006% of 2 h).
 pub const MIN_RATE_SWING_S_PER_DAY: f64 = 0.05;
+
+/// The smallest timing swing (ms, highest to lowest of the cycle) a line
+/// on the timing shorter than [`crate::longrun::TIMING_UNIT_BELOW_S`] must
+/// have to be named: half a unit of the place its size is written to
+/// ([`crate::session::size_text`], 0.001 ms), so a line named never
+/// reads "0.000 ms" (#2394). Such a line is sized in ms, not s/d, so the
+/// rate's floor ([`MIN_RATE_SWING_S_PER_DAY`]) is no measure of it: a rate
+/// swing of 0.05 s/d on a 3 s cycle is a timing swing of 0.0003 ms.
+pub const MIN_TIMING_SWING_MS: f64 = 0.0005;
+
+/// Whether a line on the timing, of `shape` over `period_s` with
+/// `peak_to_peak` seconds highest to lowest, is big enough to name in the
+/// unit its size is shown in ([`crate::longrun::sized_in_ms`], as
+/// [`crate::longrun::RateComponent::size`] reads it): its timing swing
+/// below [`crate::longrun::TIMING_UNIT_BELOW_S`], its rate swing from
+/// there up.
+pub fn timing_line_shows(shape: &[f64], period_s: f64, peak_to_peak: f64) -> bool {
+    if crate::longrun::sized_in_ms(period_s) {
+        peak_to_peak * 1000.0 >= MIN_TIMING_SWING_MS
+    } else {
+        rate_swing(shape, period_s) >= MIN_RATE_SWING_S_PER_DAY
+    }
+}
 
 /// How far off a listed wheel's turn, as a fraction of it, a cycle may be
 /// for that wheel to be named as its nearest ([`wheel_of`]). Adjacent
