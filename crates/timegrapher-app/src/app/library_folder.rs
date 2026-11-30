@@ -254,12 +254,17 @@ impl TimegrapherApp {
     /// restart. Its cache keeps this quick: only a take whose files
     /// changed is read again. The take the session was saved in is looked
     /// at again too. Then the clocks of takes its scans left for later.
+    /// Not while the folder is moved: a scan would open the old folder's
+    /// files while they are copied and then removed (Windows can't remove
+    /// a file held open), and list a folder half removed. Unlocked for the
+    /// move, it writes no cache there (#2664). The move's end reads the
+    /// folder again either way.
     pub(super) fn reread_library_on_focus(&mut self, ctx: &egui::Context) {
         let back = ctx.input(|i| {
             i.events
                 .iter()
                 .any(|e| matches!(e, egui::Event::WindowFocused(true)))
-        });
+        }) && self.bench.keeping.library_moving.is_none();
         if let (true, Ok(Some(l))) = (back, &mut self.library) {
             l.scan();
         }
@@ -280,13 +285,15 @@ impl TimegrapherApp {
     }
 
     /// [`Self::read_clocks_later`], leaving out the take in `writing`.
+    /// No scan while the folder is moved, as on focus (#2664).
     fn read_clocks_but(&mut self, writing: Option<PathBuf>, ctx: &egui::Context) {
+        let moving = self.bench.keeping.library_moving.is_some();
         let x = &mut self.watches_view.take_readings;
         x.poll();
         let Ok(Some(l)) = &mut self.library else {
             return;
         };
-        if x.clocks_read() {
+        if x.clocks_read() && !moving {
             l.scan();
         }
         let unread: Vec<PathBuf> = l
@@ -453,9 +460,13 @@ impl TimegrapherApp {
                 self.error("Moving your watches stopped without finishing.".into());
             }
         }
-        // Ended either way: the Watches list's readings go on (#2645).
+        // Ended either way: the Watches list's readings go on (#2645), and
+        // the end is drawn at once. This runs after the panes drew this
+        // frame, so without asking, the frame showing it waits for input
+        // (#2668).
         if self.bench.keeping.library_moving.is_none() {
             self.watches_view.take_readings.hold(false);
+            ctx.request_repaint();
         }
     }
 }
@@ -730,6 +741,81 @@ mod tests {
             "let go"
         );
         app.watches_view.take_readings.wait();
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// While the Watches folder is moved, neither the window coming back
+    /// to the front nor a clock landing scans it, so none opens its files
+    /// as they are copied and removed; nothing is written there either.
+    /// The move's end reads the folder again, and is drawn without input
+    /// (#2664, #2668).
+    #[test]
+    fn nothing_scans_the_watches_folder_while_it_is_moved() {
+        let base = std::env::temp_dir().join(format!("tg-app-move-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Timegrapher Data");
+        drop(library::Library::create(&root).unwrap());
+        let takes = root.join(library::UNSORTED).join(library::TAKES);
+        let dir = takes.join("t");
+        crate::take_readings::clock_take(&dir, 8000);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root.clone()));
+        let ctx = egui::Context::default();
+        // Its clock asked for and read, not yet taken in.
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            app.read_clocks_but(None, ctx)
+        });
+        let x = &mut app.watches_view.take_readings;
+        for _ in 0..1200 {
+            if x.clocks_waiting() == 0 {
+                break;
+            }
+            x.poll();
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(x.clocks_waiting(), 0, "clock read");
+        // Another take added from outside, then the move starts.
+        crate::take_readings::clock_take(&takes.join("u"), 8000);
+        let cache = root.join(library::CACHE_FILE);
+        let before = std::fs::read(&cache).unwrap();
+        let (tx, rx) = mpsc::channel();
+        // Held where it is, unlocked as `move_library` does: its end
+        // reads the same folder.
+        if let Ok(Some(l)) = &mut app.library {
+            l.unlock();
+        }
+        app.bench.keeping.library_moving = Some((root.clone(), rx));
+        let listed = |app: &TimegrapherApp| match &app.library {
+            Ok(Some(l)) => (l.unsorted.takes.len(), l.clocks_unread().len()),
+            _ => unreachable!(),
+        };
+        let back = egui::RawInput {
+            events: vec![egui::Event::WindowFocused(true)],
+            ..Default::default()
+        };
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            app.read_clocks_but(None, ctx)
+        });
+        assert_eq!(listed(&app), (1, 1), "not scanned as the clock lands");
+        let _ = ctx.run(back.clone(), |ctx| app.reread_library_on_focus(ctx));
+        assert_eq!(listed(&app), (1, 1), "nor on focus");
+        assert_eq!(std::fs::read(&cache).unwrap(), before, "nothing written");
+        // Still moving, the next look is asked for later; once it ends,
+        // its end is drawn at once (a frame drawn before this frame's
+        // panes knew), and the folder is read again.
+        let wake =
+            |out: egui::FullOutput| out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        // A frame with no input first: the focus asks for one at once.
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let out = ctx.run(egui::RawInput::default(), |ctx| app.poll_library_move(ctx));
+        assert!(wake(out) > Duration::from_millis(100), "a look later");
+        tx.send(Ok(None)).unwrap();
+        let out = ctx.run(egui::RawInput::default(), |ctx| app.poll_library_move(ctx));
+        assert!(app.bench.keeping.library_moving.is_none());
+        assert_eq!(wake(out), Duration::ZERO, "drawn again at once");
+        assert_eq!(listed(&app).0, 2, "read again");
+        let _ = ctx.run(back, |ctx| app.reread_library_on_focus(ctx));
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
     }
