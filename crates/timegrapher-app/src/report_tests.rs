@@ -369,6 +369,49 @@ fn saving_writes_the_trimmed_part_and_opens_the_form() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A save under way holds the zip's folder and the take it reads from,
+/// and ends, letting Move Watches… go ahead, even after the window is
+/// shut with Cancel: Cancel doesn't stop a save already begun (#2754).
+#[test]
+fn a_save_holds_its_zip_and_its_take_until_it_ends_even_shut() {
+    let dir = scratch("save-holds");
+    let (takes, out) = (dir.join("takes"), dir.join("out"));
+    std::fs::create_dir_all(&takes).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    let ctx = themed();
+    let mut d = ReportDialog::default();
+    d.show(Kind::Reading, Some(take(&takes, 4.0)), Shown::default());
+    frame(&mut d, &ctx, Vec::new());
+    d.listened = true;
+    assert!(!d.saving_under(&dir), "nothing saved yet");
+    d.save_to(out.join("r.zip"));
+    assert!(d.saving_under(&out), "its zip");
+    assert!(d.saving_under(&takes), "the take it reads");
+    assert!(!d.saving_under(&dir.join("elsewhere")));
+    d.close();
+    let mut said = None;
+    for _ in 0..600 {
+        let (m, _) = frame(&mut d, &ctx, Vec::new());
+        if m.is_some() {
+            said = m;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(said.is_some(), "its end is said with the window shut");
+    assert!(!d.saving_under(&dir), "it holds nothing once it ends");
+    assert!(out.join("r.zip").is_file());
+    // A kept take (its analysis alone) is held by its folder.
+    let kept = dir.join("kept take");
+    let mut src = take(&takes, 4.0);
+    src.kept = Some(kept.clone());
+    src.files.clear();
+    d.show(Kind::Reading, Some(src), Shown::default());
+    d.save_to(out.join("k.zip"));
+    assert!(d.saving_under(&kept));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// What saving came to: the size, a warning over GitHub's limit, or why
 /// it failed.
 #[test]
