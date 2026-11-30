@@ -255,4 +255,57 @@ mod tests {
         let meter = &app.bench.recording.meter;
         assert!(meter.gain_error.is_some(), "a set was asked");
     }
+
+    /// A single click on the slider's track sets the level there (Hugh 95).
+    #[test]
+    fn a_click_on_the_slider_sets_the_level() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.bench.recording.device = Some("stand".into());
+        let meter = &mut app.bench.recording.meter;
+        meter.gain_device = Some("stand".into());
+        meter.gain = Some(InputGain::SoundServer {
+            server: "PulseAudio".into(),
+        });
+        meter.gain_state = Some(GainState {
+            level: 0.55,
+            text: "55%".into(),
+            agc: None,
+        });
+        meter.gain_read_at = Instant::now();
+        let ctx = crate::app::tests::themed();
+        let frame = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..crate::app::tests::screen()
+            };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.microphone_page(ui));
+            })
+        };
+        let out = frame(&mut app, Vec::new());
+        let label = out
+            .shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == "55%" => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()))
+                }
+                _ => None,
+            })
+            .expect("55% drawn");
+        let at = egui::pos2(label.left() - 120.0, label.center().y);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(&mut app, vec![egui::Event::PointerMoved(at), button(true)]);
+        frame(&mut app, vec![button(false)]);
+        frame(&mut app, Vec::new());
+        assert!(
+            app.bench.recording.meter.gain_error.is_some(),
+            "a set was asked"
+        );
+    }
 }
