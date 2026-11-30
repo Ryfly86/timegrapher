@@ -3038,6 +3038,12 @@ impl TimegrapherApp {
             theme::reset_time_gutter(ctx);
         }
         crate::pump::timed("charts' readings", || self.take_reads_shown(ctx));
+        // A take read to compare with lands whichever panes show, so Start
+        // Test never waits on a read already done (#2411).
+        self.poll_compare_take();
+        if self.bench.test.compare_take.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
         // A test set up against another watch than the one picked now.
         self.find_full_wind();
         if let Some(wait) = self.full_wind_recheck(guided::unix_now()) {

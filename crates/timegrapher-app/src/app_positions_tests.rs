@@ -992,9 +992,15 @@ fn a_take_still_read_for_compare_with_never_replaces_a_newer_pick() {
     assert_eq!(app.ready_test(), Some(NewTake::Positions), "still waiting");
     assert!(app.bench.test.guided.is_none());
     assert!(app.bench.recording.capture.is_none(), "nothing began");
-    // A lands: Start takes A.
+    // A lands with the Positions Test pane hidden, so Compare With is
+    // never drawn: the window's frame collects it all the same, and
+    // Start takes A.
+    app.show_pane(Pane::PositionsTest, false);
     let _ = tx.send(Ok(a.clone()));
-    app.poll_compare_take();
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    frames(&mut app, &ctx, 1);
+    assert!(app.bench.test.compare_take.is_none(), "collected");
     assert_eq!(app.start_test_why_not(), None);
     assert_eq!(earlier(&app), Some(a));
     let _ = std::fs::remove_dir_all(&dir);
