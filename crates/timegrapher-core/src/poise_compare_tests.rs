@@ -283,7 +283,7 @@ fn t8_an_amplitude_wave_is_named_first() {
             assert!(amplitude_wave);
             assert!(
                 c.text.contains(
-                    "Possible causes: the amplitude changing round the dial, the hairspring"
+                    "Possible causes are the amplitude changing round the dial, the hairspring"
                 ),
                 "{}",
                 c.text
@@ -333,6 +333,14 @@ fn the_words_name_both_tests_and_never_a_cause() {
         }
         o => panic!("{o:?}"),
     }
+    assert_eq!(
+        c.text,
+        "Full wind at 280° against 24 h after winding at 171°. One heavy spot on the balance \
+         explains both tests. Heavy spot hangs lowest with 4H30 at the top (137 ± 6°). Any part \
+         that does not follow the balance's amplitude is under 2.3 s/d. This is consistent with \
+         the balance; it is not proof. Compares two tests of the same watch, with nothing \
+         adjusted between them."
+    );
     assert!(c.text.ends_with(line), "{}", c.text);
     let v = Case {
         v: 4.0,
@@ -342,10 +350,14 @@ fn the_words_name_both_tests_and_never_a_cause() {
     let (full, low) = states(&mut rng, &v);
     let c = compare(&full, &low, None);
     assert!(matches!(c.outcome, Outcome::Disagree { .. }), "{}", c.text);
-    assert!(c.text.contains(
-        "Possible causes: the hairspring (off centre, or not breathing true), the regulator \
-         pins (play, or the spring bearing on one pin), or the amplitude changing round the dial."
-    ));
+    assert_eq!(
+        c.text,
+        "Full wind at 280° against 24 h after winding at 170°. One heavy spot does not explain \
+         both tests. Part of the position error doesn't follow the balance's amplitude. Possible \
+         causes are the hairspring (off centre, or not breathing true), the regulator pins (play, \
+         or the spring bearing on one pin), or the amplitude changing round the dial. Compares \
+         two tests of the same watch, with nothing adjusted between them."
+    );
     for never in ["likely", "is out", "probably"] {
         assert!(!c.text.contains(never), "{}", c.text);
     }
@@ -802,6 +814,8 @@ fn a_session_names_the_test_that_lacks_a_fit() {
                 }
             }
         );
+        // Both tests are on the sides, fuller first, never one twice.
+        assert_eq!((c.full.wind_h, c.low.wind_h), (Some(0.0), Some(24.0)));
     }
 }
 
@@ -816,6 +830,11 @@ fn a_zero_pm_or_a_nan_rate_is_no_fit() {
     let mut l = low.clone();
     l.points[1].rate_s_per_day = f64::NAN;
     assert_eq!(lacks(&l), Some(Lacks::Fit));
+    assert_eq!(
+        compare(&full, &l, None).text,
+        "Full wind at 281° against 24 h after winding at 170°. Can't compare the tests: in the \
+         test 24 h after winding, the positions can't fix a wave."
+    );
     assert!(lacks(&full).is_none());
 }
 
@@ -909,4 +928,48 @@ fn t10_the_bound_holds_a_part_along_the_heavy_spot() {
     .flatten()
     .collect();
     assert!(missed.is_empty(), "{missed:?}");
+}
+
+/// The bound's set of lift scales is those within 4 of the separate fit's
+/// least χ², not every one. With f the same at a test's every position the
+/// separate fit is the two tests fitted alone and its χ² is flat in k, so
+/// the amplitude here changes 30° round the dial, which fixes k: some
+/// agreeing tests' bound is then below the largest over all 33 (seed
+/// 4318).
+#[test]
+fn the_bound_is_over_the_two_se_set_of_k_only() {
+    let mut rng = Rng::new(4318);
+    let c = Case {
+        amp_wave: 30.0,
+        amps: (300.0, 150.0),
+        ..BASE
+    };
+    let mut narrower = 0;
+    for _ in 0..TRIALS {
+        let (full, low) = states(&mut rng, &c);
+        let Outcome::Agree {
+            other_under_s_per_day: x,
+            ..
+        } = compare(&full, &low, None).outcome
+        else {
+            continue;
+        };
+        let d = data(&full, &low, None);
+        let seps = profile(&d, &widened(&d, None), true, None);
+        let least = seps.iter().map(|f| f.chi2).fold(f64::INFINITY, f64::min);
+        let bound = |f: &Fitted| {
+            let cv = [[f.cov[4][4], f.cov[4][5]], [f.cov[5][4], f.cov[5][5]]];
+            let (v, _) = poise::turn_of(f.beta[4], f.beta[5], Some(cv));
+            v.value + CLEAR_SE * v.se.unwrap()
+        };
+        let within = seps
+            .iter()
+            .filter(|f| f.chi2 - least <= 4.0)
+            .map(bound)
+            .fold(0.0, f64::max);
+        let every = seps.iter().map(bound).fold(0.0, f64::max);
+        assert!((x - within).abs() < 1e-9, "{x} {within}");
+        narrower += usize::from(x < every - 1e-6);
+    }
+    assert!(narrower > 0);
 }

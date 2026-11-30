@@ -615,11 +615,7 @@ impl Recorder {
     /// The audio files so far, in order (after [`Recorder::flush`] they
     /// hold everything written).
     pub fn segment_paths(&self) -> Vec<PathBuf> {
-        let at = |n: &String| match self.released_at(n) {
-            Some(p) => p.to_path_buf(),
-            None => self.dir.join(n),
-        };
-        self.segments.iter().map(at).collect()
+        self.read_from()
     }
 
     /// Note an event (a change of position, say) at the current audio time.
