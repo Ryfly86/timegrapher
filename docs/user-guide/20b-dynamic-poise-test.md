@@ -158,8 +158,13 @@ side. Where no heavy spot is named, the view says so.
 
 Under the drawing, for the watch picked in Watches (chapter 22):
 
-- **Plain Rim**, **Screws** or **Screws with Washers**: the kind of
-  balance. It is kept with the watch.
+- **Plain Rim**, **Screws**, **Screws with Washers**, **Nuts** or
+  **Turning Weights**: the kind of
+  balance. It is kept with the watch. Where the watch's calibre has a
+  balance its sources describe (a Rolex 3135, for example, has four
+  nuts), a watch you haven't set one for starts from that kind and
+  count; drag them to where they really are, and from then on the
+  watch keeps its own.
 - **Screw Count**, for a balance with screws, from 2 to 24. Setting it
   spaces the screws evenly; drag each screw round the rim to where it
   really is, with the balance at rest and in beat, as it sits in the

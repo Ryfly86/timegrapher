@@ -100,6 +100,7 @@ fn screwed(n: usize) -> Balance {
 fn input(balance: Option<Balance>) -> BalanceIn {
     BalanceIn {
         balance,
+        from_calibre: None,
         correction: None,
         trial: None,
         can_trial: Err("not here".into()),
@@ -696,6 +697,36 @@ fn the_balance_set_in_the_view_is_kept_with_the_watch() {
     // Record Trial… with no kept test opens nothing.
     app.apply_balance_action(BalanceAction::RecordTrial, Some(0.0));
     assert!(app.bench.test.poise_trial.dialog.is_none());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A watch of a calibre whose sources give its balance (#2704 item 1)
+/// starts from that kind and count, its hover naming the calibre; the
+/// first change keeps the whole balance with the watch, which wins from
+/// then on, and the hover says so.
+#[test]
+fn a_watch_starts_from_its_calibres_balance_until_it_keeps_its_own() {
+    let (mut app, base, w) = with_library("calibre");
+    let mut watch = library::Watch::read(&w).unwrap();
+    watch.calibre = Some("Rolex 3135".into());
+    match &mut app.library {
+        Ok(Some(lib)) => lib.update(&watch).unwrap(),
+        _ => panic!("no library"),
+    }
+    let ctx = egui::Context::default();
+    let shown = app.poise_balance_in(&ctx, &[], None);
+    let b = shown.balance.clone().unwrap();
+    assert_eq!((b.kind, b.screws_back_deg.len()), (Kind::Nuts, 4));
+    assert_eq!(shown.from_calibre.as_deref(), Some("Rolex 3135"));
+    assert!(kind_hint(shown.from_calibre.as_deref()).contains("Rolex 3135"));
+    assert_eq!(kept_balance(&w), None, "shown, not kept");
+    app.apply_balance_action(BalanceAction::Screw(1, 100.0), None);
+    let mut moved = b;
+    moved.move_screw(1, 100.0);
+    assert_eq!(kept_balance(&w), Some(moved.clone()));
+    let shown = app.poise_balance_in(&ctx, &[], None);
+    assert_eq!((shown.balance, shown.from_calibre), (Some(moved), None));
+    assert!(kind_hint(None).ends_with("kept with the watch"));
     let _ = std::fs::remove_dir_all(&base);
 }
 

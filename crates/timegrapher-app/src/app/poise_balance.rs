@@ -10,7 +10,7 @@
 use super::*;
 use std::sync::mpsc::Receiver;
 use timegrapher_core::poise_balance::{self as balance_core, Act, Balance, KeptTrial, Kind};
-use timegrapher_core::poise_balance::{Tested, TrialTests};
+use timegrapher_core::poise_balance::{StartsFrom, Tested, TrialTests};
 use timegrapher_core::poise_case;
 use timegrapher_core::poise_compare::State;
 use timegrapher_core::poise_correction::{self, back_view_deg, Correction, Outcome, Share};
@@ -94,6 +94,9 @@ pub(super) struct TrialDialog {
 /// it did, and whether Record Trial… can be pressed.
 pub(super) struct BalanceIn {
     pub(super) balance: Option<Balance>,
+    /// The calibre the balance is shown from, by name, until the watch
+    /// keeps one of its own (core `poise_balance::of_watch`, #2704).
+    pub(super) from_calibre: Option<String>,
     pub(super) correction: Option<Correction>,
     pub(super) trial: Option<KeptTrial>,
     pub(super) can_trial: Result<(), String>,
@@ -269,7 +272,7 @@ fn balance_controls(ui: &mut egui::Ui, input: &BalanceIn) -> Option<BalanceActio
             }
         })
         .response
-        .on_hover_text("Balance: the kind of balance this watch has, kept with the watch");
+        .on_hover_text(kind_hint(input.from_calibre.as_deref()));
     if kind != b.kind {
         action = Some(BalanceAction::Kind(kind));
     }
@@ -308,6 +311,18 @@ fn balance_controls(ui: &mut egui::Ui, input: &BalanceIn) -> Option<BalanceActio
         action = Some(BalanceAction::RecordTrial);
     }
     action
+}
+
+/// The kind's hover: kept with the watch, or, until then, the calibre's
+/// as its sources give it.
+fn kind_hint(from_calibre: Option<&str>) -> String {
+    match from_calibre {
+        Some(c) => format!(
+            "Balance: the kind and count the sources give for the {c}, screws evenly \
+             spaced; kept with the watch once changed here"
+        ),
+        None => "Balance: the kind of balance this watch has, kept with the watch".into(),
+    }
 }
 
 /// The count's hover: what the parts are, and on screws how a timing
@@ -750,11 +765,13 @@ impl TimegrapherApp {
         readings: &[Reading],
         heavy_deg: Option<f64>,
     ) -> BalanceIn {
-        let balance = self.poise_watch().map(|e| {
-            e.watch
-                .balance()
-                .unwrap_or_else(|| Balance::new(Kind::PlainRim))
-        });
+        let (balance, from_calibre) = match self.poise_watch() {
+            Some(e) => match balance_core::of_watch(&e.watch, &self.cal.user) {
+                (b, StartsFrom::Calibre(name)) => (Some(b), Some(name)),
+                (b, _) => (Some(b), None),
+            },
+            None => (None, None),
+        };
         let (correction, trial) = self.trial_answer(ctx, readings).unzip();
         let read_only = match &self.library {
             Ok(Some(l)) => l.read_only.clone(),
@@ -772,6 +789,7 @@ impl TimegrapherApp {
         };
         BalanceIn {
             balance,
+            from_calibre,
             correction,
             trial,
             can_trial,
@@ -931,11 +949,10 @@ impl TimegrapherApp {
 
     /// Do what a press on the Balance view asked for.
     pub(super) fn apply_balance_action(&mut self, action: BalanceAction, heavy_deg: Option<f64>) {
-        let Some(mut b) = self.poise_watch().map(|e| {
-            e.watch
-                .balance()
-                .unwrap_or_else(|| Balance::new(Kind::PlainRim))
-        }) else {
+        let Some(mut b) = self
+            .poise_watch()
+            .map(|e| balance_core::of_watch(&e.watch, &self.cal.user).0)
+        else {
             return;
         };
         match action {

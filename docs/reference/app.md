@@ -1033,7 +1033,15 @@ screwed balance with its timing screws as poising screws. A watch
 without it reads as before. One this build can't read (a kind added later,
 a wrong type, a count or place out of range) is read as no balance, hides
 nothing else, and is written back as it was until a balance is set. Builds
-before this one drop `[balance]` when they save the watch. **Record Trial…** is greyed, its
+before this one drop `[balance]` when they save the watch. A watch with no
+`[balance]` it can read, whose calibre's row gives a sourced balance
+(`balance` in the calibre table, #2704: Rolex 3135 and 3235, Patek Philippe
+324 S C), starts from that kind and count, evenly spaced from 12H (core
+`poise_balance::of_watch`); the kind's hover then names the calibre. Nothing
+is written until the user changes the kind, the count or a place: then the
+whole balance is kept as the watch's `[balance]`, which wins from then on.
+Where a balance's screws sit is a fact about one watch, never the
+calibre's. **Record Trial…** is greyed, its
 hover saying why, until a kept Dynamic Poise take of a picked watch with a
 heavy spot named is on show and nothing is listening. Its dialog shows the
 drawing again: a click sets **Where** (snapped to the nearest poising screw
