@@ -133,6 +133,9 @@ pub struct Share {
     /// On screws, the share put onto the two screws either side of the
     /// place ([`screw_split`]).
     pub screws: Option<ScrewSplit>,
+    /// The level of the step ([`Level::of`]), where there is no split onto
+    /// screws (each screw then has its own) and the step is not 0.
+    pub level: Option<Level>,
     /// Where the trial moved the reading more than its ± from where it was
     /// made: by how much, degrees, −180 to 180.
     pub moved_off_deg: Option<f64>,
@@ -146,6 +149,60 @@ pub struct ScrewSplit {
     pub first: f64,
     pub second_deg: f64,
     pub second: f64,
+    /// Each screw's level ([`Level::of`] its share), none where its share
+    /// rounds to 0.0 and it has nothing to do.
+    pub first_level: Option<Level>,
+    pub second_level: Option<Level>,
+}
+
+/// The edges between the five levels, in times the trial (Peter's pick,
+/// 2026-11-30 00:23Z, on #2672): under 0.25 Very Small, under 0.5 Small,
+/// under 1 Medium, under 2 Large, and 2 or more Very Large.
+pub const LEVEL_EDGES: [f64; 4] = [0.25, 0.5, 1.0, 2.0];
+
+/// How much is still needed, in five levels, read from the step offered
+/// (a rim's: the range's low end) or each screw's share, never from the
+/// point alone. No level is given before a trial.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    VerySmall,
+    Small,
+    Medium,
+    Large,
+    VeryLarge,
+}
+
+impl Level {
+    /// The level of `share` times the trial, by [`LEVEL_EDGES`]: each
+    /// edge belongs to the level above it.
+    pub fn of(share: f64) -> Level {
+        let above = LEVEL_EDGES.iter().filter(|&&e| share >= e).count();
+        [
+            Level::VerySmall,
+            Level::Small,
+            Level::Medium,
+            Level::Large,
+            Level::VeryLarge,
+        ][above]
+    }
+
+    /// The level in words, Title Case.
+    pub fn words(self) -> &'static str {
+        match self {
+            Level::VerySmall => "Very Small",
+            Level::Small => "Small",
+            Level::Medium => "Medium",
+            Level::Large => "Large",
+            Level::VeryLarge => "Very Large",
+        }
+    }
+
+    /// The level of a share that is shown, or none where it rounds to 0.0
+    /// (a step of nothing).
+    fn shown(share: f64) -> Option<Level> {
+        (share >= 0.05).then(|| Level::of(share))
+    }
 }
 
 /// The answer.
@@ -193,6 +250,9 @@ pub struct Correction {
     pub seen_chi2: f64,
     pub caveats: Vec<Caveat>,
     pub text: String,
+    /// The answer in one line, for a heavy-spot line
+    /// ([`Correction::still_needed`]).
+    pub short_text: String,
 }
 
 /// The place `bearing_deg` as drawn on the balance seen from the back,
@@ -235,6 +295,12 @@ pub fn screw_split(share: f64, place_deg: f64, screws_deg: &[f64]) -> Option<Scr
         first: share * sin(span - into) / sin(span),
         second_deg: s[(first + 1) % n],
         second: share * sin(into) / sin(span),
+        first_level: None,
+        second_level: None,
+    })
+    .map(|mut w| {
+        (w.first_level, w.second_level) = (Level::shown(w.first), Level::shown(w.second));
+        w
     })
 }
 
@@ -266,6 +332,7 @@ pub fn correct(
         seen_chi2: agree_chi2(),
         caveats: caveats(&tests, slope, prior),
         text: String::new(),
+        short_text: String::new(),
     };
     c.outcome = match judge(&tests, trial, slope) {
         Ok(j) => {
@@ -276,6 +343,7 @@ pub fn correct(
         Err(why) => Outcome::NoShare { why },
     };
     c.text = c.sentence();
+    c.short_text = c.still_needed();
     c
 }
 
@@ -518,6 +586,19 @@ fn prepare(s: &State, slope: Option<Slope>) -> Option<Prepared> {
     Some(Prepared { pts, amps, input })
 }
 
+/// A test's rows at lift scale `k`: [1, f(k·θ)·cos α, f(k·θ)·sin α].
+fn rows_at(t: &Prepared, k: f64) -> Vec<Vec<f64>> {
+    t.pts
+        .iter()
+        .zip(&t.amps)
+        .map(|(p, &a)| {
+            let f = poise::amplitude_factor(k * a);
+            let r = p.angle_deg.to_radians();
+            vec![1.0, f * r.cos(), f * r.sin()]
+        })
+        .collect()
+}
+
 /// Every test's heavy-spot fit at lift scale `k`, each by its own
 /// [`poise::wls`] call.
 fn at_k(tests: &[Prepared], k: f64, slope: Option<Slope>) -> Option<AtK> {
@@ -525,16 +606,7 @@ fn at_k(tests: &[Prepared], k: f64, slope: Option<Slope>) -> Option<AtK> {
     let mut chi2 = 0.0;
     for t in tests {
         let ses = t.input.ses.as_deref()?;
-        let rows: Vec<Vec<f64>> = t
-            .pts
-            .iter()
-            .zip(&t.amps)
-            .map(|(p, &a)| {
-                let f = poise::amplitude_factor(k * a);
-                let r = p.angle_deg.to_radians();
-                vec![1.0, f * r.cos(), f * r.sin()]
-            })
-            .collect();
+        let rows = rows_at(t, k);
         let (beta, cov) = poise::wls(&rows, &t.input.rates, Some(ses))?;
         let cov = cov?;
         chi2 += poise::chi2(&rows, &t.input.rates, &beta, ses);
@@ -683,6 +755,10 @@ fn share(best: &AtK, near: &[&AtK], trial: &Trial, t: f64) -> Option<Share> {
         step,
         screws,
         moved_off_deg: moved_off(best, trial),
+        level: match screws {
+            Some(_) => None,
+            None => Level::shown(step),
+        },
     })
 }
 
@@ -748,6 +824,33 @@ impl Correction {
                 .into(),
             Outcome::NoShare { why } => self.no_share_text(*why),
         }
+    }
+
+    /// The answer in one line: for a share, "Still needed: Small", or on
+    /// screws each screw's level, "Still needed: Medium at 90° and Very
+    /// Small at 135°"; else the whole sentence ([`Correction::sentence`]).
+    pub fn still_needed(&self) -> String {
+        let Outcome::Share(s) = &self.outcome else {
+            return self.sentence();
+        };
+        let at = |l: Option<Level>, deg: f64| {
+            l.map(|l| format!("{} at {}°", l.words(), fixed_text(deg, 0)))
+        };
+        let levels: Vec<String> = match (s.level, s.screws) {
+            (Some(l), _) => vec![l.words().to_string()],
+            (None, Some(w)) => [
+                at(w.first_level, w.first_deg),
+                at(w.second_level, w.second_deg),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            (None, None) => Vec::new(),
+        };
+        if levels.is_empty() {
+            return self.step_text(s);
+        }
+        format!("Still needed: {}", levels.join(" and "))
     }
 
     fn share_text(&self, s: &Share) -> String {

@@ -599,6 +599,7 @@ fn the_shown_range_is_rounded_outward() {
         step: 0.7,
         screws: None,
         moved_off_deg: None,
+        level: None,
     };
     assert_eq!(s.shown(), (0.7, 1.4, 9.0));
     assert_eq!(round_down(0.3), 0.3);
@@ -1099,16 +1100,7 @@ fn slope_g(prepared: &[Prepared], k: f64) -> Vec<V2> {
     prepared
         .iter()
         .map(|t| {
-            let rows: Vec<Vec<f64>> = t
-                .pts
-                .iter()
-                .zip(&t.amps)
-                .map(|(p, &a)| {
-                    let f = poise::amplitude_factor(k * a);
-                    let r = p.angle_deg.to_radians();
-                    vec![1.0, f * r.cos(), f * r.sin()]
-                })
-                .collect();
+            let rows = rows_at(t, k);
             let (b, _) = poise::wls(&rows, &t.input.lever, t.input.ses.as_deref()).unwrap();
             [b[1], b[2]]
         })
@@ -1127,4 +1119,118 @@ fn a_sigma_at(a: [[f64; 4]; 2], sigma: &[[f64; 4]; 4]) -> M2 {
         }
     }
     out
+}
+
+/// The five levels at each of Peter's edges (#2672, 00:23Z 30 Nov): each
+/// edge belongs to the level above it.
+#[test]
+fn the_levels_change_at_each_edge() {
+    assert_eq!(LEVEL_EDGES, [0.25, 0.5, 1.0, 2.0]);
+    let below = |e: f64| e - 1e-9;
+    let cases = [
+        (0.0, Level::VerySmall),
+        (below(0.25), Level::VerySmall),
+        (0.25, Level::Small),
+        (below(0.5), Level::Small),
+        (0.5, Level::Medium),
+        (below(1.0), Level::Medium),
+        (1.0, Level::Large),
+        (below(2.0), Level::Large),
+        (2.0, Level::VeryLarge),
+        (40.0, Level::VeryLarge),
+    ];
+    for (share, want) in cases {
+        assert_eq!(Level::of(share), want, "{share}");
+    }
+    let words: Vec<&str> = [
+        Level::VerySmall,
+        Level::Small,
+        Level::Medium,
+        Level::Large,
+        Level::VeryLarge,
+    ]
+    .iter()
+    .map(|l| l.words())
+    .collect();
+    assert_eq!(
+        words,
+        ["Very Small", "Small", "Medium", "Large", "Very Large"]
+    );
+    // A share that rounds to 0.0 has no level.
+    assert_eq!(Level::shown(0.049), None);
+    assert_eq!(Level::shown(0.05), Some(Level::VerySmall));
+}
+
+/// The level is read from the rim's step (the range's low end) or each
+/// screw's share, never from the point; the one-line answer says it, and
+/// any other answer is its whole sentence.
+#[test]
+fn the_level_follows_the_step_or_each_screw_not_the_point() {
+    let mut rng = Rng::new(9706);
+    let c = Case { se: 0.3, ..BASE };
+    let before = c.state(&mut rng, 0, polar(c.u0, c.psi_deg), 3.0);
+    let after = c.state(&mut rng, 1, c.u1(), -5.0);
+    let r = correct(&before, &after, None, &c.trial(), None, None);
+    let Outcome::Share(s) = &r.outcome else {
+        panic!("{:?}", r.outcome);
+    };
+    assert_eq!(s.level, Some(Level::of(s.step)));
+    assert_eq!(
+        r.short_text,
+        format!("Still needed: {}", Level::of(s.step).words())
+    );
+    // A point and a step either side of an edge: the step decides.
+    let mut r2 = r.clone();
+    let edge = Share {
+        point: 1.2,
+        low: 0.97,
+        step: 0.9,
+        level: Some(Level::of(0.9)),
+        ..s.clone()
+    };
+    r2.outcome = Outcome::Share(edge);
+    assert_eq!(r2.still_needed(), "Still needed: Medium");
+    // On screws, each screw's own level; a screw with nothing to do has none.
+    let screws = |place_deg| Trial {
+        place_deg,
+        balance: Balance::Screws {
+            places_deg: vec![0.0, 90.0, 180.0, 270.0],
+            adds: false,
+        },
+    };
+    let r = correct(&before, &after, None, &screws(160.0), None, None);
+    let Outcome::Share(s) = &r.outcome else {
+        panic!("{:?}", r.outcome);
+    };
+    let w = s.screws.unwrap();
+    assert_eq!(s.level, None);
+    assert_eq!(
+        (w.first_level, w.second_level),
+        (Some(Level::of(w.first)), Some(Level::of(w.second)))
+    );
+    assert_eq!(
+        r.short_text,
+        format!(
+            "Still needed: {} at {}° and {} at {}°",
+            Level::of(w.first).words(),
+            fixed_text(w.first_deg, 0),
+            Level::of(w.second).words(),
+            fixed_text(w.second_deg, 0)
+        )
+    );
+    let one = screw_split(0.7, 90.0, &[0.0, 90.0, 180.0]).unwrap();
+    assert_eq!(
+        (one.first_level, one.second_level),
+        (Some(Level::Medium), None)
+    );
+    // No level before a trial is seen, or without a share: the sentence.
+    let none = Case {
+        h: 0.0,
+        se: 0.3,
+        ..BASE
+    };
+    let after = none.state(&mut rng, 1, none.u1(), -5.0);
+    let r = correct(&before, &after, None, &none.trial(), None, None);
+    assert_eq!(r.outcome, Outcome::NotSeen);
+    assert_eq!(r.short_text, r.text);
 }
