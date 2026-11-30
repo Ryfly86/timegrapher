@@ -399,7 +399,9 @@ timegrapher long FILES... [--clock LOG] [--device NAME] [--card-ppm PPM]
 stands for its WAV and FLAC files in name order. `--clock` is the
 sound-card calibration log. Without one, `--card-ppm` corrects for a
 card that many ppm fast (negative if slow); else `--device` uses the
-clock error stored for that input, and is an error when none is stored;
+clock error stored for that input, named by its name or its id from
+`clock list`, and is an error when none is stored or when several stored
+inputs share that name;
 else the error stored for the input the recording names, else the
 recording's USB lines; with none of these the rates are on the sound
 card's clock, uncorrected. `--wheel` names another wheel by its period

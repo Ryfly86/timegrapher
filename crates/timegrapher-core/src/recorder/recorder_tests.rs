@@ -1405,18 +1405,21 @@ fn a_take_names_its_inputs_endpoint_beside_its_name() {
     };
     let mut r = Recorder::start(&parent, info()).unwrap();
     assert!(session(r.dir()).get("device_id").is_none());
-    r.on_endpoint(Some("alsa:hw:CARD=Device_1,DEV=0".into()))
+    r.on_endpoint(Some("alsa:hw:CARD=Device_1,DEV=0".into()), true)
         .unwrap();
     let done = r.finish(None).unwrap();
     assert_eq!(
         session(&done)["device_id"],
         serde_json::json!("alsa:hw:CARD=Device_1,DEV=0")
     );
-    let read = crate::clockstore::recorded_device(&done.join("audio-001.wav")).unwrap();
+    assert_eq!(session(&done)["device_twin"], serde_json::json!(true));
+    let (read, twin) = crate::clockstore::recorded_device(&done.join("audio-001.wav")).unwrap();
     assert_eq!(read.id.as_deref(), Some("alsa:hw:CARD=Device_1,DEV=0"));
     assert_eq!(read.name, "USB Audio");
+    assert!(twin);
     let mut r = Recorder::start(&parent.join("file"), info()).unwrap();
-    r.on_endpoint(None).unwrap();
+    r.on_endpoint(None, false).unwrap();
     assert!(session(r.dir()).get("device_id").is_none());
+    assert!(session(r.dir()).get("device_twin").is_none());
     let _ = fs::remove_dir_all(&parent);
 }

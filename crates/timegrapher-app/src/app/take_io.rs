@@ -401,12 +401,18 @@ impl TimegrapherApp {
         }
         let track = self.bench.recording.clock_track.as_ref()?;
         let first = &track.shown;
-        (!track.input().same(input)).then(|| {
-            format!(
+        (!track.input().same(input)).then(|| match first.as_str() == shown {
+            // Twins the menu names alike (#2406).
+            true => format!(
+                "This session was listening to another input named {first}, and its sound is \
+                 timed by that input's clock, so it can't carry on with this one. Choose the \
+                 other {first} to carry on, or press New Session to start again with this one."
+            ),
+            false => format!(
                 "This session was listening to {first}, and its sound is timed by that input's \
                  clock, so it can't carry on with {shown}. Choose {first} to carry on, or press \
                  New Session to start again with {shown}."
-            )
+            ),
         })
     }
 

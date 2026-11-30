@@ -440,11 +440,13 @@ impl TimegrapherApp {
                     .show(ui, |ui| {
                         self.microphone_page(ui);
                         let listening = self.listening_kept();
+                        let names = self.kept_row_names();
                         let timing = self.clock_timing();
                         match settings_window::quartz_section(
                             ui,
                             &self.kept_clocks,
-                            listening.as_ref().map(|(n, k)| (n.as_str(), k.as_ref())),
+                            &names,
+                            listening.as_ref(),
                             timing.as_ref(),
                         ) {
                             Some(settings_window::QuartzAct::Forget(kept)) => {
@@ -713,16 +715,42 @@ impl TimegrapherApp {
         });
     }
 
-    /// The input listening, by name, with the clock kept for it in the
-    /// list as last read ([`clockstore::ClockStore::for_input`]).
-    pub(super) fn listening_kept(&self) -> Option<(String, Option<clockstore::DeviceClock>)> {
+    /// The input listening, with the clock kept for it in the list as
+    /// last read ([`clockstore::ClockStore::for_input`]).
+    pub(super) fn listening_kept(&self) -> Option<settings_window::Listening> {
         let input = self.bench.recording.clock_track.as_ref()?.input();
-        let kept = self
-            .kept_clocks
-            .as_ref()
-            .ok()
-            .and_then(|s| s.for_input(&input, self.has_twin(&input)).clock().cloned());
-        Some((input.name, kept))
+        let kept = match &self.kept_clocks {
+            Ok(s) => s.for_input(&input, self.has_twin(&input)),
+            Err(_) => clockstore::Kept::None,
+        };
+        Some(settings_window::Listening {
+            kept: kept.clock().cloned(),
+            ambiguous: kept == clockstore::Kept::Ambiguous,
+            input,
+        })
+    }
+
+    /// How Quartz Correction names each kept clock, in the list's order:
+    /// where kept clocks share a name, as the microphone menu names its
+    /// input when that is listed and its label is the menu's only one,
+    /// else by its id or "(by name)" ([`clockstore::ClockStore::label`]).
+    pub(super) fn kept_row_names(&self) -> Vec<String> {
+        let Ok(store) = &self.kept_clocks else {
+            return Vec::new();
+        };
+        let menu = capture::choices(&self.bench.recording.devices);
+        let named = |label: &str| menu.iter().filter(|m| m.label == label).count() == 1;
+        let row = |c: &clockstore::DeviceClock| {
+            let label = store.label(c);
+            let listed =
+                c.id.as_ref()
+                    .and_then(|id| menu.iter().find(|m| &m.id == id));
+            match listed {
+                Some(m) if label != c.device && named(&m.label) => m.label.clone(),
+                _ => label,
+            }
+        };
+        store.devices.iter().map(row).collect()
     }
 
     /// Forget the kept clock `kept`: its input's rates are read on its own

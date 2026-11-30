@@ -614,6 +614,17 @@ pub fn choices(devices: &[InputDevice]) -> Vec<InputChoice> {
     out
 }
 
+/// Whether an input offered ([`choices`]) other than the one with
+/// endpoint `id` is named `name`: then a clock kept by that name alone
+/// can't be told to be that input's (#2406). ALSA lists one card under
+/// several ids of one name; those not offered are not twins.
+pub fn has_twin(devices: &[InputDevice], id: Option<&str>, name: &str) -> bool {
+    choices(devices)
+        .iter()
+        .filter_map(|c| devices.iter().find(|d| d.id == c.id))
+        .any(|d| d.name == name && id != Some(d.id.as_str()))
+}
+
 /// The (card, device) of a `hw:CARD=..,DEV=..` id.
 fn hw_parts(id: &str) -> Option<(String, String)> {
     let rest = id.strip_prefix("alsa:hw:")?;

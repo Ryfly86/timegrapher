@@ -835,7 +835,7 @@ impl SettingFrom {
 pub fn stored_correction(file: &Path) -> Result<Option<crate::clockstore::DeviceClock>, String> {
     let s = crate::clockstore::ClockStore::load()?;
     Ok(crate::clockstore::recorded_device(file)
-        .and_then(|d| s.for_input(&d, false).clock().cloned()))
+        .and_then(|(d, t)| s.for_input(&d, t).clock().cloned()))
 }
 
 /// The correction to apply to a recording: `card_ppm` when given, else
@@ -851,12 +851,9 @@ pub fn correction(
         return Ok(Some((p, "given with --card-ppm".into())));
     }
     match device {
-        Some(d) => match crate::clockstore::ClockStore::load()?.get(d) {
-            Some(e) => Ok(Some((e.ppm, e.source_text()))),
-            None => Err(format!(
-                "no clock correction stored for '{d}'; see `timegrapher clock list`"
-            )),
-        },
+        Some(d) => crate::clockstore::ClockStore::load()?
+            .named(d)
+            .map(|e| Some((e.ppm, e.source_text()))),
         None => Ok(stored_correction(file)?.map(|e| (e.ppm, e.source_text()))),
     }
 }

@@ -120,11 +120,8 @@ impl TimegrapherApp {
     /// Whether an input listed, other than `input`, has its name: then a
     /// clock kept by that name alone can't be told to be its (#2406).
     pub(in crate::app) fn has_twin(&self, input: &clockstore::InputId) -> bool {
-        self.bench
-            .recording
-            .devices
-            .iter()
-            .any(|d| d.name == input.name && input.id.as_ref() != Some(&d.id))
+        let devices = &self.bench.recording.devices;
+        capture::has_twin(devices, input.id.as_deref(), &input.name)
     }
 
     /// How the microphone menu names `c`, opened as its choice `device`;
@@ -164,7 +161,8 @@ impl TimegrapherApp {
             id: c.device_id.clone(),
             name: c.label.clone(),
         };
-        let kept = clocks.for_input(&input, self.has_twin(&input));
+        let twin = self.has_twin(&input);
+        let kept = clocks.for_input(&input, twin);
         if kept == clockstore::Kept::Ambiguous {
             applog::warn(&clockstore::ambiguous_text(&input));
         }
@@ -183,7 +181,7 @@ impl TimegrapherApp {
         match Recorder::start(&scratch_dir(), info) {
             Ok(mut r) => {
                 r.keep_saved_hours_in_copy(); // #2040
-                if let Err(e) = r.on_endpoint(c.device_id.clone()) {
+                if let Err(e) = r.on_endpoint(c.device_id.clone(), twin) {
                     self.session_write_failed(&e);
                 }
                 self.session.recorder = Some(r);
@@ -528,14 +526,14 @@ mod tests {
         let mut app = twin_opened(by_name.clone(), "alsa:hw:B", &dir);
         assert!(app.bench.recording.clock.is_none(), "not the twin's clock");
         app.kept_clocks = Ok(by_name);
-        assert_eq!(app.listening_kept(), Some(("USB Audio".into(), None)));
+        let listening = app.listening_kept().unwrap();
+        assert!(listening.kept.is_none() && listening.ambiguous);
         app.stop();
         // With no twin listed, the clock kept by name is the input's own.
         app.bench.recording.devices.retain(|d| d.id == "alsa:hw:B");
-        assert_eq!(
-            app.listening_kept().and_then(|k| k.1).map(|c| c.ppm),
-            Some(20.0)
-        );
+        let listening = app.listening_kept().unwrap();
+        assert_eq!(listening.kept.map(|c| c.ppm), Some(20.0));
+        assert!(!listening.ambiguous);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -602,5 +600,76 @@ mod tests {
             )
             .expect("the twin refused");
         assert!(why.contains("USB Audio (Device_1, direct)"), "{why}");
+        // Where the menu names both alike (macOS, Windows), the refusal
+        // says which by "another" and "this one".
+        app.bench.recording.clock_track.as_mut().unwrap().shown = "USB Audio".into();
+        assert_eq!(
+            app.resume_refusal(&input("wasapi:2"), "USB Audio", 48_000)
+                .as_deref(),
+            Some(
+                "This session was listening to another input named USB Audio, and its sound is \
+                 timed by that input's clock, so it can't carry on with this one. Choose the \
+                 other USB Audio to carry on, or press New Session to start again with this one."
+            )
+        );
+    }
+
+    /// Where kept clocks share an input's name, Settings names each row
+    /// as the microphone menu names its input; one not listed by its id,
+    /// one kept by name alone as such. ALSA's other ids for one card
+    /// aren't twins (#2406).
+    #[test]
+    fn kept_clocks_of_twins_are_named_as_the_menu_names_them() {
+        let usb = "USB Audio Device, USB Audio";
+        let dev = |id: &str| capture::InputDevice {
+            id: id.into(),
+            name: usb.into(),
+            manufacturer: None,
+            is_default: false,
+            default_config: None,
+            supported: Vec::new(),
+        };
+        let mut app = TimegrapherApp::with_devices(
+            vec![
+                dev("alsa:hw:CARD=Device,DEV=0"),
+                dev("alsa:hw:CARD=1,DEV=0"),
+                dev("alsa:plughw:CARD=Device,DEV=0"),
+            ],
+            None,
+        );
+        let one = clockstore::InputId {
+            id: Some("alsa:hw:CARD=Device,DEV=0".into()),
+            name: usb.into(),
+        };
+        assert!(!app.has_twin(&one), "one card under several ids");
+        app.bench
+            .recording
+            .devices
+            .push(dev("alsa:hw:CARD=Device_1,DEV=0"));
+        assert!(app.has_twin(&one));
+        let kept = |id: Option<&str>| clockstore::DeviceClock {
+            device: usb.into(),
+            id: id.map(String::from),
+            ppm: 1.0,
+            ppm_sd: None,
+            span_s: 0.0,
+            measured_utc: "2026-11-30T00:00:00Z".into(),
+            source: "measure".into(),
+        };
+        let mut store = clockstore::ClockStore::default();
+        store.set(kept(Some("alsa:hw:CARD=Device,DEV=0")));
+        store.set(kept(Some("alsa:hw:CARD=Device_1,DEV=0")));
+        store.set(kept(Some("alsa:hw:CARD=Device_2,DEV=0")));
+        store.set(kept(None));
+        app.kept_clocks = Ok(store);
+        assert_eq!(
+            app.kept_row_names(),
+            [
+                "USB Audio Device, USB Audio (Device, direct)",
+                "USB Audio Device, USB Audio (Device_1, direct)",
+                "USB Audio Device, USB Audio (alsa:hw:CARD=Device_2,DEV=0)",
+                "USB Audio Device, USB Audio (by name)",
+            ]
+        );
     }
 }

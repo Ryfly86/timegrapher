@@ -270,7 +270,9 @@ for one endpoint is never used for another. An entry kept by name alone
 that name, except by the app while another listed input shares the name. A recording whose
 `session.json` names no `device_id` (made before #2406) takes the one entry
 of its name, and none when entries are kept for several inputs of that
-name. `forget` takes the name, or the id where two entries share a name.
+name. A take whose `session.json` has `"device_twin": true` (another input
+offered then had its name) is read as the app read it live: an entry kept
+by name alone is not used for it. `forget` takes the name, or the id where two entries share a name.
 On Linux, two cards of one name get their ids in the order they were
 plugged in.
 
@@ -304,7 +306,9 @@ no matching input. Fix an invalid store explicitly; these operations do
 not repair it.
 
 `analyze` adds the corrected rate beside the card's: with `--card-ppm N` (ppm fast),
-`--device NAME`, or a stored entry for the input the recording names, its
+`--device NAME` (the stored input's name or its id from `clock list`; a
+name several stored inputs share is refused, naming their ids), or a
+stored entry for the input the recording names, its
 document gains `clock` (`ppm`, `from`, `rate_error_s_per_day`,
 `rate_s_per_day`), and its headline `rate_s_per_day` and
 `overall.rate_s_per_day` are that corrected rate (`analyze/3`, #2105).
