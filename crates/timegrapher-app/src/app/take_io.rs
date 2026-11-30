@@ -1794,7 +1794,7 @@ impl TimegrapherApp {
             self.add_open_note(n);
         }
         let label = take_label(path, files.len());
-        let settings = self.entry_settings(&opening.1);
+        let settings = self.shown_entry_settings(&opening.1);
         let (tx, rx) = std::sync::mpsc::channel();
         let progress = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -1939,7 +1939,7 @@ impl TimegrapherApp {
             Ok(o) => o,
             Err(e) => return self.open_failed(e),
         };
-        let settings = self.entry_settings(&opening.1);
+        let settings = self.shown_entry_settings(&opening.1);
         let (tx, rx) = std::sync::mpsc::channel();
         let progress = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
