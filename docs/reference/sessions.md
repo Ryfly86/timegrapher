@@ -213,9 +213,10 @@ both its sides inside 100° to 380° at its lift angle for an amplitude
 outside it, as a co-axial read at the default 52° may, gives no amplitude
 and carries `amplitude_out_of_range` (`sides`, `windows`, `two_sided`,
 `windows_in_span`) to say why, for either escapement (#2578). Where
-most of one side's windows have a drop that can't be told apart from the
-sound before it (the envelope stays above half the drop's height
-between them, the same test beat timing uses), those sides give no amplitude
+most of one side's windows have a drop that can't be told apart from a
+louder sound before it (the envelope stays above half the drop's height
+between them, the same test beat timing uses, and the sound past the dip
+stands higher than the drop), those sides give no amplitude
 and the reading carries `drop_not_apart` (`sides`, `windows`, #2641). The app
 reads a take, and listens live, for the escapement this key or the
 calibre gives, and saves the key back with a take that had it.

@@ -100,10 +100,9 @@ fn edges_after(
     from: usize,
 ) -> Option<Edges> {
     let t = moving_average(template, ((0.0002 * fs) as usize).max(1));
-    // The drop's peak: the highest point within DROP_SNAP_S of the beat
-    // time. Beat timing puts each beat on the drop's peak, so it lies at
-    // the origin; a louder sound before the drop is never taken for it
-    // (#2641, Norm's ruling).
+    // The drop's peak, near the beat time: beat timing puts each beat on
+    // it. `drop_peak` climbs from the highest point within DROP_SNAP_S,
+    // and never onto a louder sound before the drop (#2641, Norm 89).
     let snap = (crate::beats::DROP_SNAP_S * fs).round() as usize;
     let peak = drop_peak(&t, origin.saturating_sub(snap), origin + snap + 1)?;
     let peak_v = t[peak];
@@ -204,22 +203,17 @@ fn drop_edge(
     while i > start && t[i - 1] > half {
         if t[i - 1] > t[i] {
             // A valley above half: one sound with a lump in it, by
-            // DROP_DIP's own test. The walk stops only where the lump
-            // past it stands higher than the drop's peak.
+            // beat timing's own test. The walk stops only where the lump
+            // past it stands strictly higher than the drop's peak.
             let mut j = i - 1;
             while j > 0 && t[j - 1] > t[j] {
                 j -= 1;
             }
             if t[j] > t[peak] {
-                // On the drop's own rise; at the peak itself where the
-                // valley is the peak, so it has no rise of its own.
+                // On the drop's own rise. The valley is never the peak:
+                // `drop_peak` gives a local maximum.
                 let level = t[i] + 0.5 * (t[peak] - t[i]);
-                let edge = if i == peak {
-                    peak as f64
-                } else {
-                    crossing(i, peak + 1, level)?
-                };
-                return Some((edge, true));
+                return Some((crossing(i, peak + 1, level)?, true));
             }
         }
         i -= 1;

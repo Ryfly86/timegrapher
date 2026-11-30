@@ -67,7 +67,81 @@ pub(crate) fn drop_not_apart(
 
 #[cfg(test)]
 mod tests {
+    use super::super::{assess, Context};
     use super::Caveat;
+    use crate::amplitude::AmplitudeWindow;
+
+    /// A window, `apart` its sides whose drop was not apart.
+    fn window(i: u32, apart: [bool; 2]) -> AmplitudeWindow {
+        let mut w = AmplitudeWindow {
+            start_s: 2.0 * f64::from(i),
+            end_s: 2.0 * f64::from(i) + 2.0,
+            even_deg: (!apart[0]).then_some(250.0),
+            odd_deg: (!apart[1]).then_some(250.0),
+            beat_error_ms: None,
+            beat_error_unlock_ms: Some(0.1),
+            even_unlock_ms: None,
+            odd_unlock_ms: None,
+            even_drop_ms: None,
+            odd_drop_ms: None,
+            extra: None,
+            sound_1: [f32::NAN; 2],
+        };
+        w.set_not_apart(apart.map(|a| a.then_some([-6.0, -0.5])));
+        w
+    }
+
+    /// The caveat a reading of `wins` carries, the watch heard or not.
+    fn carried(wins: &[AmplitudeWindow], watch_heard: bool) -> Option<Caveat> {
+        let refs: Vec<&AmplitudeWindow> = wins.iter().collect();
+        let c = Context {
+            watch_heard,
+            lift_known: true,
+            clock_known: true,
+            beats: 100,
+            expected: 100.0,
+            span_s: 60.0,
+            listened_s: 60.0,
+            ..Default::default()
+        };
+        assess(&[], &refs, &c)
+            .caveats
+            .into_iter()
+            .find(|c| matches!(c, Caveat::DropNotApart { .. }))
+    }
+
+    /// The caveat is carried only where one side's drop was not apart in
+    /// more than half the windows, and then counts every such side of
+    /// both, and the windows they sit in; never where no watch was heard
+    /// (#2641).
+    #[test]
+    fn a_drop_not_apart_is_carried_where_most_of_a_sides_windows_are() {
+        // Tick not apart in 3 of 5 windows, Tock in 1 of them and 1 more.
+        let most = [
+            window(0, [true, false]),
+            window(1, [true, true]),
+            window(2, [true, false]),
+            window(3, [false, true]),
+            window(4, [false, false]),
+        ];
+        assert_eq!(
+            carried(&most, true),
+            Some(Caveat::DropNotApart {
+                sides: 5,
+                windows: 4
+            })
+        );
+        assert_eq!(carried(&most, false), None);
+        // Half of each side is not most.
+        let half = [
+            window(0, [true, false]),
+            window(1, [false, true]),
+            window(2, [true, true]),
+            window(3, [false, false]),
+        ];
+        assert_eq!(carried(&half, true), None);
+        assert_eq!(carried(&[window(0, [false, false])], true), None);
+    }
 
     /// Hugh 81's words for a drop not apart, whole, for one side and for
     /// many (#2641).

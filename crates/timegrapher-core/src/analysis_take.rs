@@ -2471,6 +2471,94 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// Sides whose drop was not apart (#2641) are kept and read back, a
+    /// window's with its edges and a profile's with its flag and no
+    /// amplitude; a take kept before has none; a bad or doubled row is
+    /// refused by the file's name.
+    #[test]
+    fn sides_not_apart_are_kept_and_read_back() {
+        let dir = scratch("not_apart");
+        let wav = take(&dir, 20.0);
+        let mut s = measure(
+            &[wav.as_path()],
+            &StreamConfig::default(),
+            &[],
+            software(),
+            |_| {},
+        )
+        .unwrap();
+        s.log.amplitude_windows[1].set_not_apart([Some([-6.25, -0.5]), None]);
+        s.log.amplitude_windows[2].set_not_apart([None, Some([-5.75, -0.25])]);
+        let (i, k) = s
+            .profiles
+            .iter()
+            .enumerate()
+            .find_map(|(i, p)| p.sides.iter().position(Option::is_some).map(|k| (i, k)))
+            .expect("a profile");
+        let side = s.profiles[i].sides[k].as_mut().unwrap();
+        side.drop_not_apart = true;
+        side.amplitude_deg = None;
+        write(&dir, &s).unwrap();
+        let back = read(&dir).unwrap();
+        let apart = |s: &Stored| -> Vec<_> {
+            s.log
+                .amplitude_windows
+                .iter()
+                .map(AmplitudeWindow::not_apart)
+                .collect()
+        };
+        assert_eq!(apart(&back), apart(&s));
+        let flags = |s: &Stored| -> Vec<_> {
+            s.profiles
+                .iter()
+                .map(|p| {
+                    p.sides
+                        .each_ref()
+                        .map(|x| x.as_ref().map(|x| x.drop_not_apart))
+                })
+                .collect()
+        };
+        assert_eq!(flags(&back), flags(&s));
+        let read_side = back.profiles[i].sides[k].as_ref().unwrap();
+        assert!(read_side.drop_not_apart);
+        assert_eq!(read_side.amplitude_deg, None);
+        // A take kept before #2641 has no such file: none not apart.
+        fs::remove_file(dir.join(DIR).join(NOT_APART)).unwrap();
+        let old = read(&dir).unwrap();
+        assert!(old
+            .log
+            .amplitude_windows
+            .iter()
+            .all(|w| w.not_apart() == [None, None]));
+        assert!(old
+            .profiles
+            .iter()
+            .flat_map(|p| p.sides.iter().flatten())
+            .all(|x| !x.drop_not_apart));
+        // A window row without its edges, a side past 1, a window past the
+        // last, a profile row with edges, an unknown kind, or a window
+        // side listed twice, is refused.
+        for row in [
+            "window,1,0,,".to_string(),
+            "window,1,2,-6.25,-0.5".to_string(),
+            "window,999,0,-6.25,-0.5".to_string(),
+            "window,1,0,x,-0.5".to_string(),
+            format!("profile,{i},{k},-6.25,-0.5"),
+            "beat,1,0,-6.25,-0.5".to_string(),
+            "window,1,0,-6.25,-0.5\nwindow,1,0,-6.25,-0.5".to_string(),
+        ] {
+            let text = format!("{NOT_APART_COLUMNS}\n{row}\n");
+            fs::write(
+                dir.join(DIR).join(NOT_APART),
+                gzip(text.as_bytes()).unwrap(),
+            )
+            .unwrap();
+            let e = read(&dir).map(|_| ()).unwrap_err().to_string();
+            assert!(e.contains(NOT_APART), "{row}: {e}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn corrupt_numbers_are_refused_by_name() {
         let dir = scratch("corrupt");

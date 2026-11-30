@@ -673,6 +673,84 @@ mod tests {
         let _ = std::fs::remove_dir_all(take);
     }
 
+    /// A part keeps the window sides whose drop was not apart (#2641) in
+    /// its own file, read back with their edges; a part whose file holds
+    /// other rows than its list says is refused, and a part listed before
+    /// #2641, with no such file, reads as none not apart.
+    #[test]
+    fn a_part_keeps_the_sides_not_apart() {
+        let take = std::env::temp_dir().join(format!("tg-checkpoint-apart-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&take);
+        std::fs::create_dir_all(&take).unwrap();
+        let mut w = Writer::new(Writing {
+            take: &take,
+            every_s: 12.0,
+            sample_rate: 48_000,
+            bytes_per_frame: 2,
+            cfg: &StreamConfig::default(),
+            software: serde_json::json!({"name": "timegrapher", "version": "test"}),
+            status: Arc::new(Mutex::new(Checkpointed::default())),
+        });
+        let window = |start_s: f64| AmplitudeWindow {
+            start_s,
+            end_s: start_s + 2.0,
+            even_deg: None,
+            odd_deg: Some(250.0),
+            beat_error_ms: None,
+            beat_error_unlock_ms: Some(0.1),
+            even_unlock_ms: None,
+            odd_unlock_ms: Some(-6.0),
+            even_drop_ms: None,
+            odd_drop_ms: Some(-0.25),
+            extra: None,
+            sound_1: [0.3, 0.3],
+        };
+        let mut ws = vec![window(1.0), window(3.0), window(5.0)];
+        ws[0].set_not_apart([Some([-6.25, -0.5]), None]);
+        ws[2].set_not_apart([Some([-6.5, -0.75]), None]);
+        let windows = vec![(0, ws)];
+        w.after_chunk(
+            &Seen {
+                windows: &windows,
+                ..seen(12.0)
+            },
+            &[],
+            12.0,
+        );
+        let apart = |take: &Path| -> io::Result<Vec<_>> {
+            Ok(read(take)?
+                .stored
+                .log
+                .amplitude_windows
+                .iter()
+                .map(AmplitudeWindow::not_apart)
+                .collect())
+        };
+        assert_eq!(
+            apart(&take).unwrap(),
+            [
+                [Some([-6.25, -0.5]), None],
+                [None, None],
+                [Some([-6.5, -0.75]), None]
+            ]
+        );
+        let list = take.join(DIR).join(HEADER);
+        let kept = std::fs::read_to_string(&list).unwrap();
+        let mut json: serde_json::Value = serde_json::from_str(&kept).unwrap();
+        assert_eq!(json["parts"][0]["not_apart"]["rows"], 2);
+        json["parts"][0]["not_apart"]["rows"] = 3.into();
+        std::fs::write(&list, json.to_string()).unwrap();
+        let e = apart(&take).unwrap_err().to_string();
+        assert!(e.contains(analysis_take::NOT_APART), "{e}");
+        json["parts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("not_apart");
+        std::fs::write(&list, json.to_string()).unwrap();
+        assert!(apart(&take).unwrap().iter().all(|a| *a == [None, None]));
+        let _ = std::fs::remove_dir_all(take);
+    }
+
     /// A part that can't be written says why until one is: a chunk after
     /// it with no part due leaves the failure standing, however the
     /// reading thread's chunks land (#1744's Windows run).
