@@ -90,6 +90,8 @@ struct Waiting {
     /// The thread that sends to it, or the one that reads from it, has
     /// gone.
     closed: bool,
+    /// The thread that reads from it runs ([`ReaderOn`]).
+    reader_on: bool,
 }
 
 impl Queue {
@@ -141,6 +143,11 @@ impl Queue {
         w.drops = drops;
     }
 
+    /// Whether the thread that reads from it still runs.
+    fn reader_on(&self) -> bool {
+        self.jobs.lock().is_ok_and(|w| w.reader_on)
+    }
+
     /// Whether it is closed: one of the reading threads has ended (a
     /// reading that panicked, say).
     fn closed(&self) -> bool {
@@ -169,6 +176,55 @@ struct CloseOnEnd(Arc<Queue>);
 impl Drop for CloseOnEnd {
     fn drop(&mut self) {
         self.0.close();
+    }
+}
+
+/// Says the second thread runs, from its start until it ends, a panic
+/// included.
+struct ReaderOn(Arc<Queue>);
+
+impl ReaderOn {
+    fn new(q: &Arc<Queue>) -> ReaderOn {
+        if let Ok(mut w) = q.jobs.lock() {
+            w.reader_on = true;
+        }
+        ReaderOn(q.clone())
+    }
+}
+
+impl Drop for ReaderOn {
+    fn drop(&mut self) {
+        if let Ok(mut w) = self.0.jobs.lock() {
+            w.reader_on = false;
+        }
+    }
+}
+
+/// The take the second thread reads, held in `now` until the reading
+/// ends, a panic included, so Move Watches… waits while its sound is
+/// open and not after. It lets go only of its own take: threads started
+/// again after a stop share `now` (#2664).
+struct ReadingNow {
+    now: Now,
+    dir: PathBuf,
+}
+
+impl ReadingNow {
+    fn new(now: &Now, dir: &Path) -> ReadingNow {
+        *now.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.to_path_buf());
+        ReadingNow {
+            now: now.clone(),
+            dir: dir.to_path_buf(),
+        }
+    }
+}
+
+impl Drop for ReadingNow {
+    fn drop(&mut self) {
+        let mut now = self.now.lock().unwrap_or_else(|e| e.into_inner());
+        if now.as_ref() == Some(&self.dir) {
+            *now = None;
+        }
     }
 }
 
@@ -305,9 +361,12 @@ impl TakeReadings {
     /// take still waiting says why it has no reading, rather than wait for
     /// ever, and no take is held as asked for or being read, so Move
     /// Watches… isn't refused for good (#2645). The next ask starts them
-    /// again.
+    /// again. The take being read is let go here only once the second
+    /// thread has ended: while it runs (the first gone alone) it may
+    /// still have that take's sound open, and lets it go itself when it
+    /// is done ([`ReadingNow`], #2664).
     fn stopped(&mut self) {
-        self.work = None;
+        let reading = self.work.take().is_some_and(|w| w.queue.reader_on());
         for d in self.pending.drain() {
             if let Some((_, s)) = self.known.get_mut(&d) {
                 if !matches!(s, TakeReading::Read(Ok(_))) {
@@ -317,7 +376,7 @@ impl TakeReadings {
         }
         self.clocks.clear();
         self.clocks_pending.clear();
-        if let Ok(mut now) = self.now.lock() {
+        if let (false, Ok(mut now)) = (reading, self.now.lock()) {
             *now = None;
         }
     }
@@ -483,14 +542,16 @@ fn start(ctx: &egui::Context, now: Now) -> Work {
             kept_ctx.request_repaint();
         }
     });
-    let (ctx, reads) = (ctx.clone(), queue.clone());
+    // Said before it starts, so a stop in between can't miss it.
+    let (ctx, reads, on) = (ctx.clone(), queue.clone(), ReaderOn::new(&queue));
     std::thread::spawn(move || {
         let _end = CloseOnEnd(reads.clone());
+        let _on = on;
         while let Some(job) = reads.next() {
             let dir = match &job {
                 Job::Reading(dir, _) | Job::Clock(dir, _) => dir.clone(),
             };
-            *now.lock().unwrap() = Some(dir.clone());
+            let reading = ReadingNow::new(&now, &dir);
             let d = match job {
                 Job::Reading(_, at) => {
                     let r = timegrapher_core::library::reading(&dir);
@@ -501,7 +562,7 @@ fn start(ctx: &egui::Context, now: Now) -> Work {
                     Done::Clock(dir)
                 }
             };
-            *now.lock().unwrap() = None;
+            drop(reading);
             if done.send(d).is_err() {
                 break;
             }
@@ -1156,5 +1217,59 @@ mod tests {
         assert_eq!(got, [(a, two), (b, one)]);
         drop(w);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The first reading thread gone alone (a kept reading that
+    /// panicked, say) closes the queue while the second still reads a
+    /// take: that take stays held, so Move Watches… waits until its sound
+    /// is closed, and is let go as its reading ends (#2664).
+    #[test]
+    fn a_take_still_being_read_is_held_until_its_reading_ends() {
+        let base = PathBuf::from("Timegrapher Data");
+        let (read, waiting) = (base.join("a"), base.join("b"));
+        let mut x = TakeReadings::known([
+            (read.clone(), TakeReading::Reading),
+            (waiting.clone(), TakeReading::Reading),
+        ]);
+        x.pending.extend([read.clone(), waiting.clone()]);
+        let queue = Arc::<Queue>::default();
+        let on = ReaderOn::new(&queue);
+        let reading = ReadingNow::new(&x.now, &read);
+        queue.close();
+        let (tx, _jobs) = mpsc::channel();
+        let (_done, rx) = mpsc::channel();
+        x.work = Some(Work { tx, rx, queue });
+        x.poll();
+        assert!(x.work.is_none(), "started again next time");
+        assert_eq!(
+            x.of(&waiting),
+            Some(&TakeReading::Read(Err(STOPPED.into())))
+        );
+        assert!(x.being_read(&read) && x.asked_under(&base), "still open");
+        drop(reading);
+        assert!(!x.asked_under(&base), "let go as it ends");
+        drop(on);
+    }
+
+    /// A take being read is let go when its reading panics, and a reading
+    /// that ends lets go of its own take only, not one a thread started
+    /// again since is reading (#2664).
+    #[test]
+    fn a_reading_lets_go_of_its_own_take_only() {
+        let now = Now::default();
+        let held = now.clone();
+        let r = std::thread::spawn(move || {
+            let _reading = ReadingNow::new(&held, Path::new("a"));
+            panic!("a reading went wrong");
+        })
+        .join();
+        assert!(r.is_err());
+        assert_eq!(*now.lock().unwrap(), None, "let go on a panic");
+        let old = ReadingNow::new(&now, Path::new("a"));
+        let new = ReadingNow::new(&now, Path::new("b"));
+        drop(old);
+        assert_eq!(now.lock().unwrap().as_deref(), Some(Path::new("b")));
+        drop(new);
+        assert_eq!(*now.lock().unwrap(), None);
     }
 }
