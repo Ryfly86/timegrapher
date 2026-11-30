@@ -812,7 +812,7 @@ fn poise_section(sn: &Session) -> String {
     if let Some(c) = &sn.poise_compare {
         let _ = write!(
             body,
-            "<h3>Dynamic Poise at Two Amplitudes</h3><p>{}</p>",
+            "<h3>Dynamic Poise at two amplitudes</h3><p>{}</p>",
             esc(&c.text)
         );
     }
@@ -1088,7 +1088,7 @@ mod tests {
         );
         let page = html(&s);
         assert!(
-            page.contains("<h3>Dynamic Poise at Two Amplitudes</h3>"),
+            page.contains("<h3>Dynamic Poise at two amplitudes</h3>"),
             "{page}"
         );
         assert!(page.contains(&esc(&c.text)));
@@ -1097,7 +1097,7 @@ mod tests {
         assert_eq!(v["poise_compare"]["text"], c.text.as_str());
         // One state alone: no comparison, and no field.
         let one = session_of(test(0.0, 290.0));
-        assert!(one.poise_compare.is_none() && !html(&one).contains("Two Amplitudes"));
+        assert!(one.poise_compare.is_none() && !html(&one).contains("at two amplitudes"));
         assert!(serde_json::to_value(&one)
             .unwrap()
             .get("poise_compare")
