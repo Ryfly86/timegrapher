@@ -1,6 +1,7 @@
 use super::*;
 use timegrapher_core::poise::{amplitude_factor, Point};
-use timegrapher_core::poise_correction::{Level, ScrewSplit, Trial};
+use timegrapher_core::poise_compare::Lacks;
+use timegrapher_core::poise_correction::{Level, NoShare, ScrewSplit, Test, Trial};
 
 fn themed() -> egui::Context {
     let ctx = egui::Context::default();
@@ -30,6 +31,7 @@ fn drawn(
                 Vec2::splat(size + 40.0),
             )),
             events: events.get(f).cloned().unwrap_or_default(),
+            time: Some(f as f64),
             ..Default::default()
         };
         let mut action = None;
@@ -100,16 +102,12 @@ fn input(balance: Option<Balance>) -> BalanceIn {
         balance,
         correction: None,
         trial: None,
-        can_trial: Err("not here"),
+        can_trial: Err("not here".into()),
     }
 }
 
-fn centre(rect: egui::Rect) -> egui::Pos2 {
-    wheel_in(egui::Rect::from_min_max(
-        rect.min,
-        egui::pos2(rect.right(), rect.bottom() - CONTROLS_H),
-    ))
-    .centre
+fn centre(rect: egui::Rect, input: &BalanceIn) -> egui::Pos2 {
+    wheel_in(drawing_in(rect, input)).centre
 }
 
 /// Hugh's amendment on #2672: the heavy spot named "9H at the top" hangs
@@ -121,15 +119,16 @@ fn heavy_is_drawn_on_the_crowns_side_with_9h_at_the_top() {
     let b = input(Some(Balance::new(Kind::PlainRim)));
     for (named, crown_side) in [(270.0, true), (90.0, false)] {
         let (shapes, _, rect) = drawn(&b, Some(named), 400.0, &[]);
-        let c = centre(rect);
+        let c = centre(rect, &b);
         let (heavy, light) = (text_at(&shapes, "Heavy"), text_at(&shapes, "Light"));
         assert_eq!(heavy.x < c.x - 20.0, crown_side, "{named}: {heavy:?} {c:?}");
         assert_eq!(light.x < c.x - 20.0, !crown_side, "{named}: {light:?}");
-        assert!((heavy.y - c.y).abs() < 2.0 && (light.y - c.y).abs() < 2.0);
+        // Beside their marks, which are level with the middle.
+        assert!((heavy.y - c.y).abs() < 25.0 && (light.y - c.y).abs() < 25.0);
     }
     // The case's crown, its widest point, is on the left.
     let (shapes, _, rect) = drawn(&b, None, 400.0, &[]);
-    let c = centre(rect);
+    let c = centre(rect, &b);
     let xs: Vec<f32> = shapes
         .iter()
         .filter_map(|s| match &s.shape {
@@ -148,7 +147,7 @@ fn heavy_is_drawn_on_the_crowns_side_with_9h_at_the_top() {
 #[test]
 fn heavy_with_12h_at_the_top_is_drawn_at_the_bottom() {
     let (shapes, _, rect) = drawn(&input(Some(screwed(4))), Some(0.0), 400.0, &[]);
-    let c = centre(rect);
+    let c = centre(rect, &input(Some(screwed(4))));
     assert!(text_at(&shapes, "Heavy").y > c.y + 20.0);
     assert!(text_at(&shapes, "Light").y < c.y - 20.0);
     assert!(text_at(&shapes, "12H").y < c.y);
@@ -175,7 +174,7 @@ fn the_screws_are_numbered_and_those_by_the_heavy_spot_picked_out() {
     let mut b = screwed(4);
     b.move_screw(0, 350.0);
     let (shapes, _, rect) = drawn(&input(Some(b.clone())), Some(135.0), 400.0, &[]);
-    let c = centre(rect);
+    let c = centre(rect, &input(Some(b.clone())));
     let drawn_screws = screws(&shapes);
     assert_eq!(drawn_screws.len(), 4);
     // Screw 1, nearest 12H, at the top; 2 at 3H seen from the back.
@@ -194,7 +193,7 @@ fn a_dragged_screw_is_kept_where_it_is_let_go() {
     let b = input(Some(screwed(4)));
     let (shapes, _, rect) = drawn(&b, None, 400.0, &[]);
     let start = screws(&shapes)[0].0;
-    let c = centre(rect);
+    let c = centre(rect, &b);
     let r = (start - c).length();
     let end = c + Vec2::new(r, 0.0);
     let press = |p: egui::Pos2, down: bool| egui::Event::PointerButton {
@@ -307,6 +306,48 @@ fn correction(outcome: Outcome, trial: &KeptTrial) -> Correction {
     }
 }
 
+/// An answer that is not a share (Hugh 79 on #2690): core's short form
+/// in the heavy spot's row, whole, and its whole sentence in the
+/// drawing's hover.
+#[test]
+fn an_answer_with_no_share_is_in_the_row_and_its_sentence_in_the_hover() {
+    let b = screwed(4);
+    let trial = KeptTrial::new(b.screws_back_deg[0], Act::TurnedIn, &b).unwrap();
+    let why = NoShare::NoFit {
+        test: Test::After,
+        lacks: Lacks::Positions,
+    };
+    for (outcome, short) in [
+        (Outcome::Done, "Still needed: none clear of the noise"),
+        (Outcome::NotSeen, "Still needed: trial not seen"),
+        (Outcome::NoShare { why }, "Still needed: can't say"),
+    ] {
+        let mut c = correction(outcome, &trial);
+        (c.short_text, c.text) = (c.still_needed(), c.sentence());
+        assert_eq!(c.short_text, short);
+        let heavy = (
+            "Heavy spot".to_string(),
+            "6H at the top, 180 ± 12°".to_string(),
+        );
+        assert_eq!(
+            super::super::facts_rows(heavy.clone(), Some(&c.short_text)),
+            vec![heavy, ("Trial".into(), short.into())]
+        );
+        let mut inp = input(Some(b.clone()));
+        inp.correction = Some(c.clone());
+        inp.trial = Some(trial.clone());
+        let (_, _, rect) = drawn(&inp, Some(0.0), 400.0, &[]);
+        let over = vec![egui::Event::PointerMoved(
+            centre(rect, &inp) + Vec2::new(30.0, 30.0),
+        )];
+        let (shapes, _, _) = drawn(&inp, Some(0.0), 400.0, &[over, vec![], vec![], vec![]]);
+        let words: Vec<String> = texts(&shapes).into_iter().map(|t| t.0).collect();
+        assert!(words.contains(&c.text), "{short}: {words:?}");
+    }
+    let heavy = ("Heavy spot".to_string(), "Not stated".to_string());
+    assert_eq!(super::super::facts_rows(heavy.clone(), None), vec![heavy]);
+}
+
 /// With no watch, the balance is a plain rim with nothing to set; with
 /// one, its kind, its screw count and Record Trial… sit under it.
 #[test]
@@ -350,10 +391,17 @@ fn state(u: f64, deg: f64) -> State {
 /// answer is worked out from, and the dialog's place names its screw.
 #[test]
 fn a_recorded_trial_is_kept_with_its_take() {
-    let dir = std::env::temp_dir().join(format!("otg-app-trial-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let base = std::env::temp_dir().join(format!("otg-app-trial-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    let a = lib.add(&library::Watch::new("Screwed")).unwrap();
+    let other = lib.add(&library::Watch::new("Other")).unwrap();
+    drop(lib);
+    let dir = a.join(library::TAKES).join("t1");
     std::fs::create_dir_all(&dir).unwrap();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(root));
     let b = screwed(4);
     let d = TrialDialog {
         take: dir.clone(),
@@ -364,6 +412,16 @@ fn a_recorded_trial_is_kept_with_its_take() {
     };
     assert_eq!(trial_place(&d), "Screw 3");
     let rev = app.bench.test.poise_trial.rev;
+    // Not while the Watches folder may not be written (Felix 121 on #2690).
+    if let Ok(Some(lib)) = &mut app.library {
+        lib.read_only = Some("Another copy of the app has it open".into());
+    }
+    app.record_trial(&d);
+    assert_eq!(app.bench.test.poise_trial.rev, rev, "nothing recorded");
+    assert_eq!(KeptTrial::read(&dir), Ok(None));
+    if let Ok(Some(lib)) = &mut app.library {
+        lib.read_only = None;
+    }
     app.record_trial(&d);
     assert_eq!(app.bench.test.poise_trial.rev, rev + 1, "looked for again");
     let kept = KeptTrial::read(&dir).unwrap().unwrap();
@@ -378,7 +436,37 @@ fn a_recorded_trial_is_kept_with_its_take() {
         ..d
     };
     assert_eq!(trial_place(&named), "4H30 at the top");
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = (other, std::fs::remove_dir_all(&base));
+}
+
+/// A kept test's trial and balance are its take's watch's, never the
+/// watch open in Watches; a take in Unsorted has none, so Record Trial…
+/// is greyed there (Felix 121 on #2690).
+#[test]
+fn a_kept_tests_watch_is_its_takes_never_the_one_open() {
+    let base = std::env::temp_dir().join(format!("otg-app-trial-w-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut lib = library::Library::create(&base.join("lib")).unwrap();
+    let a = lib.add(&library::Watch::new("A")).unwrap();
+    lib.add(&library::Watch::new("B")).unwrap();
+    let in_a = a.join(library::TAKES).join("t1");
+    let unsorted = lib.unsorted_dir().unwrap().join(library::TAKES).join("u1");
+    let open = lib.find("B");
+    let of =
+        |take: Option<&Path>| trial_watch(Some(&lib), take, open).map(|e| e.watch.name.clone());
+    assert_eq!(of(Some(&in_a)).as_deref(), Some("A"));
+    assert_eq!(of(Some(&unsorted)), None);
+    assert_eq!(of(Some(&base.join("elsewhere"))), None);
+    assert_eq!(
+        trial_watch(None, Some(&in_a), open).map(|e| e.watch.name.as_str()),
+        None
+    );
+    assert_eq!(
+        of(None).as_deref(),
+        Some("B"),
+        "a test not kept yet: the watch open"
+    );
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// The view for review, as an SVG in `SHOT_DIR` where set.
@@ -404,6 +492,163 @@ fn shots() {
             let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::splat(size + 40.0));
             let svg = crate::export::svg(&shapes, rect, theme::palette(false).card);
             std::fs::write(format!("{dir}/balance-{name}-{size}.svg"), svg).unwrap();
+        }
+    }
+}
+
+fn text_rect(shapes: &[egui::epaint::ClippedShape], words: &str) -> egui::Rect {
+    shapes
+        .iter()
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == words => {
+                Some(t.galley.rect.translate(t.pos.to_vec2()))
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{words} in {:?}", texts(shapes)))
+}
+
+/// Whether the circle at `c`, radius `r`, reaches into `rect`.
+fn touches(rect: egui::Rect, c: egui::Pos2, r: f32) -> bool {
+    rect.distance_to_pos(c) < r
+}
+
+/// No name touches its mark or line, wherever the heavy spot is (spec
+/// section 7; Walter 96 on #2690): Heavy and Light clear of their marks,
+/// each screw's number clear of its screw.
+#[test]
+fn no_name_touches_its_mark() {
+    for named in (0..16).map(|i| 22.5 * f64::from(i)) {
+        let inp = input(Some(screwed(12)));
+        let (shapes, _, rect) = drawn(&inp, Some(named), 420.0, &[]);
+        let wheel = wheel_in(drawing_in(rect, &inp));
+        let heavy = back_view_deg(named);
+        for (deg, name) in [(heavy, "Heavy"), (heavy + 180.0, "Light")] {
+            let mark = wheel.at(deg, wheel.rim - MARK_IN);
+            let r = text_rect(&shapes, name);
+            assert!(
+                !touches(r, mark, MARK_R + 1.0),
+                "{named}: {name} {r:?} {mark:?}"
+            );
+            assert!(r.distance_to_pos(wheel.centre) > 0.0 || r.contains(wheel.centre));
+        }
+        for (deg, n) in inp
+            .balance
+            .as_ref()
+            .unwrap()
+            .screws_back_deg
+            .iter()
+            .zip(1..)
+        {
+            let r = text_rect(&shapes, &n.to_string());
+            // Clear of the screw and of the pick ring round it.
+            let ring = SCREW_R + 4.0 + 1.0;
+            assert!(
+                !touches(r, wheel.at(*deg, wheel.rim), ring),
+                "screw {n}: {r:?}"
+            );
+        }
+    }
+}
+
+/// A rim's level name clear of its wedge, and no wedge where core offers
+/// no amount (Walter 96 on #2690).
+#[test]
+fn a_rims_level_is_clear_of_its_wedge_and_no_amount_draws_none() {
+    let rim = Balance::new(Kind::PlainRim);
+    let trial = KeptTrial::new(0.0, Act::Removed, &rim).unwrap();
+    for (place, level) in [
+        (100.0, Some(Level::Medium)),
+        (300.0, Some(Level::Small)),
+        (100.0, None),
+    ] {
+        let mut s = share_at(None, level);
+        s.back_view_deg = place;
+        let mut inp = input(Some(rim.clone()));
+        inp.correction = Some(correction(Outcome::Share(s), &trial));
+        inp.trial = Some(trial.clone());
+        let (shapes, _, rect) = drawn(&inp, Some(0.0), 420.0, &[]);
+        let wheel = wheel_in(drawing_in(rect, &inp));
+        let wedges: Vec<&egui::epaint::PathShape> = shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                // Three corners just outside the rim: not the drop-down
+                // arrows under the drawing.
+                egui::Shape::Path(p)
+                    if p.closed
+                        && p.points.len() == 3
+                        && p.points.iter().all(|q| {
+                            let d = (*q - wheel.centre).length();
+                            d > wheel.rim && d < wheel.rim + ARROW_TO
+                        }) =>
+                {
+                    Some(p)
+                }
+                _ => None,
+            })
+            .collect();
+        let Some(l) = level else {
+            assert!(wedges.is_empty(), "no amount, no wedge");
+            continue;
+        };
+        assert_eq!(wedges.len(), 1);
+        let r = text_rect(&shapes, l.words());
+        for p in &wedges[0].points {
+            assert!(r.distance_to_pos(*p) > 1.0, "{place}: {r:?} {p:?}");
+        }
+        assert!(r.distance_to_pos(wheel.centre) > wheel.rim);
+    }
+}
+
+/// Record Trial… stays whole in a narrow Balance view of screws: the
+/// controls take two rows there (Walter 96 on #2690).
+#[test]
+fn the_controls_stay_inside_a_narrow_view() {
+    for size in [260.0, 330.0, 420.0, 600.0] {
+        let inp = input(Some(screwed(16)));
+        let (shapes, _, rect) = drawn(&inp, Some(0.0), size, &[]);
+        let r = text_rect(&shapes, "Record Trial…");
+        assert!(rect.contains_rect(r), "{size}: {r:?} in {rect:?}");
+        let screws = screws(&shapes);
+        assert!(
+            screws.iter().all(|s| s.0.y < r.top()),
+            "{size}: under the drawing"
+        );
+    }
+}
+
+/// Heavy and Light clear of the rim and the arm too, at a small view.
+#[test]
+fn heavy_and_light_are_clear_of_the_rim_and_the_arm() {
+    for size in [300.0, 420.0] {
+        for named in (0..8).map(|i| 45.0 * f64::from(i)) {
+            let inp = input(Some(Balance::new(Kind::PlainRim)));
+            let (shapes, _, rect) = drawn(&inp, Some(named), size, &[]);
+            let wheel = wheel_in(drawing_in(rect, &inp));
+            let arm = back_view_deg(named) + 90.0;
+            let (a, b) = (wheel.at(arm, wheel.rim), wheel.at(arm + 180.0, wheel.rim));
+            for name in ["Heavy", "Light"] {
+                let r = text_rect(&shapes, name);
+                let far = [
+                    r.left_top(),
+                    r.right_top(),
+                    r.left_bottom(),
+                    r.right_bottom(),
+                ]
+                .map(|p| (p - wheel.centre).length())
+                .into_iter()
+                .fold(0.0, f32::max);
+                assert!(
+                    far < wheel.rim - RIM_W,
+                    "{size} {named}: {name} past the rim"
+                );
+                // The arm's line, as a run of points along it.
+                let on_arm = (0..=40).map(|k| a + (b - a) * (k as f32 / 40.0));
+                assert!(
+                    on_arm.into_iter().all(|p| r.distance_to_pos(p) > 1.0),
+                    "{size} {named}: {name} on the arm"
+                );
+            }
         }
     }
 }

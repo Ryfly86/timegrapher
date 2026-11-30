@@ -167,10 +167,13 @@ pub struct Watch {
     /// is saved with its hours since then (#1665). None where not given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full_wind: Option<String>,
-    /// Its balance, as the Dynamic Poise pane draws it (#2672): read it
-    /// through [`Watch::balance`]. None where not given.
+    /// Its balance, as the Dynamic Poise pane draws it (#2672), kept as
+    /// the table `[balance]` was: read it through [`Watch::balance`] and
+    /// set it with [`Watch::set_balance`]. One this build can't read
+    /// (a kind added later, a hand edit) hides nothing else and is
+    /// written back as it was (Felix 121 on #2690). None where not given.
     #[serde(default, rename = "balance", skip_serializing_if = "Option::is_none")]
-    pub balance_kept: Option<crate::poise_balance::Balance>,
+    pub balance_kept: Option<toml::Table>,
 }
 
 /// The lift angle and beat rate a watch's calibre gives, each where the
@@ -319,12 +322,27 @@ impl Watch {
         Ok(())
     }
 
-    /// Its balance as kept, where it can be drawn and used
-    /// ([`crate::poise_balance::Balance::usable`]): one edited by hand
-    /// into anything else reads as none, as a beat rate out of range is
-    /// set aside ([`Watch::beat_rate`]).
-    pub fn balance(&self) -> Option<&crate::poise_balance::Balance> {
-        self.balance_kept.as_ref().filter(|b| b.usable())
+    /// Its balance as kept, where this build can read it and it can be
+    /// drawn and used ([`crate::poise_balance::Balance::usable`]): any
+    /// other reads as none, as a beat rate out of range is set aside
+    /// ([`Watch::beat_rate`]).
+    pub fn balance(&self) -> Option<crate::poise_balance::Balance> {
+        let table = self.balance_kept.clone()?;
+        toml::Value::Table(table)
+            .try_into::<crate::poise_balance::Balance>()
+            .ok()
+            .filter(|b| b.usable())
+    }
+
+    /// Keep `balance` as its `[balance]`, in place of the one before.
+    pub fn set_balance(&mut self, balance: &crate::poise_balance::Balance) -> Result<(), String> {
+        match toml::Value::try_from(balance).map_err(|e| e.to_string())? {
+            toml::Value::Table(t) => {
+                self.balance_kept = Some(t);
+                Ok(())
+            }
+            _ => Err("a balance is a table".into()),
+        }
     }
 
     /// A new watch of this name, with a fresh id.

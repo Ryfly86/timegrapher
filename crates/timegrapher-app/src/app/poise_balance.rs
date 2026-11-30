@@ -26,16 +26,20 @@ const ARM_W: f32 = 2.0;
 const HUB_R: f32 = 5.0;
 const SCREW_R: f32 = 5.5;
 const MARK_R: f32 = 6.0;
-/// How far in from the rim the Heavy and Light marks sit, and their names
-/// further in.
+/// How far in from the rim the Heavy and Light marks sit.
 const MARK_IN: f32 = 16.0;
-const NAME_IN: f32 = 32.0;
-/// How far out past the rim a screw's number sits, a correction's arrow
-/// runs and its level's name sits.
-const NUMBER_OUT: f32 = 13.0;
+/// The room kept between a name and its mark, or a line (spec section 7:
+/// no text touches a line, Walter 96 on #2690).
+const NAME_GAP: f32 = 4.0;
+/// A name runs to one side of its point where the way out leans this far
+/// (the sine of about 22°) that way, else is centred on it.
+const ALONG: f32 = 0.38;
+/// How far out past the rim a correction's arrow runs.
 const ARROW_FROM: f32 = 22.0;
 const ARROW_TO: f32 = 34.0;
-const LEVEL_OUT: f32 = 46.0;
+/// Under this width the controls take two rows, so Record Trial… is never
+/// cut (Walter 96 on #2690).
+const CONTROLS_ONE_ROW_W: f32 = 420.0;
 /// A press this far from a screw picks it, points.
 const PICK_PX: f32 = 12.0;
 /// The title's row over the drawing, and the controls' under it.
@@ -92,7 +96,7 @@ pub(super) struct BalanceIn {
     pub(super) balance: Option<Balance>,
     pub(super) correction: Option<Correction>,
     pub(super) trial: Option<KeptTrial>,
-    pub(super) can_trial: Result<(), &'static str>,
+    pub(super) can_trial: Result<(), String>,
 }
 
 /// What a press on the view asked for.
@@ -113,7 +117,8 @@ struct Shown<'a> {
     heavy_deg: Option<f64>,
     /// The correction still needed, and what the trial did.
     share: Option<(&'a Share, Act)>,
-    /// The words a level's hover shows: core's whole answer.
+    /// Core's whole answer: a level's hover, or the drawing's where
+    /// there is no share.
     share_text: &'a str,
     /// A place picked for a trial, seen from the back.
     pick: Option<f64>,
@@ -134,6 +139,19 @@ impl Wheel {
         self.centre + Vec2::new(a.sin(), -a.cos()) * r
     }
 
+    /// How a name at `back_deg` is anchored so that it runs away from its
+    /// point, out from the middle or in towards it, and so never over the
+    /// mark or line at that point.
+    fn away(&self, back_deg: f64, out: bool) -> egui::Align2 {
+        toward(self.out(back_deg) * if out { 1.0 } else { -1.0 })
+    }
+
+    /// The way out from the middle at `back_deg`, of length one.
+    fn out(&self, back_deg: f64) -> Vec2 {
+        let a = back_deg.to_radians() as f32;
+        Vec2::new(a.sin(), -a.cos())
+    }
+
     /// The place round from 12H of a point, seen from the back.
     fn deg_of(&self, p: egui::Pos2) -> f64 {
         let d = p - self.centre;
@@ -142,6 +160,20 @@ impl Wheel {
             .to_degrees()
             .rem_euclid(360.0)
     }
+}
+
+/// How a name is anchored so that it runs from its point the way `d`.
+fn toward(d: Vec2) -> egui::Align2 {
+    let side = |v: f32| {
+        if v > ALONG {
+            egui::Align::Min
+        } else if v < -ALONG {
+            egui::Align::Max
+        } else {
+            egui::Align::Center
+        }
+    };
+    egui::Align2([side(d.x), side(d.y)])
 }
 
 /// The case from the back as large as fits in `rect`, under the title.
@@ -178,10 +210,7 @@ pub(super) fn balance_view(
         (Some(s), Some(t)) => (&t.balance, Some((s, t.act))),
         _ => (input.balance.as_ref().unwrap_or(&plain), None),
     };
-    let drawing = egui::Rect::from_min_max(
-        rect.min,
-        egui::pos2(rect.right(), rect.bottom() - CONTROLS_H),
-    );
+    let drawing = drawing_in(rect, input);
     let shown = Shown {
         balance,
         heavy_deg,
@@ -196,16 +225,32 @@ pub(super) fn balance_view(
     });
     let controls = egui::Rect::from_min_max(egui::pos2(rect.left(), drawing.bottom()), rect.max);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(controls));
-    child.horizontal_centered(|ui| {
-        if let Some(a) = balance_controls(ui, input) {
-            action = Some(a);
-        }
-    });
-    action
+    let one_row = |ui: &mut egui::Ui| balance_controls(ui, input);
+    let got = if controls.height() > CONTROLS_H {
+        child.horizontal_wrapped(one_row).inner
+    } else {
+        child.horizontal_centered(one_row).inner
+    };
+    got.or(action)
 }
 
-/// Under the drawing: core's answer where it is a sentence, then the
-/// balance's kind, its screw count, and Record Trial…, with a watch.
+/// The drawing's room in the view's `rect`: above the controls, which
+/// take two rows on a narrow view of a balance with screws.
+fn drawing_in(rect: egui::Rect, input: &BalanceIn) -> egui::Rect {
+    let screws = input.balance.as_ref().is_some_and(|b| b.kind.has_screws());
+    let rows = if screws && rect.width() < CONTROLS_ONE_ROW_W {
+        2.0
+    } else {
+        1.0
+    };
+    egui::Rect::from_min_max(
+        rect.min,
+        egui::pos2(rect.right(), rect.bottom() - CONTROLS_H * rows),
+    )
+}
+
+/// Under the drawing: the balance's kind, its screw count, and Record
+/// Trial…, with a watch.
 fn balance_controls(ui: &mut egui::Ui, input: &BalanceIn) -> Option<BalanceAction> {
     let mut action = None;
     let Some(b) = &input.balance else {
@@ -254,7 +299,7 @@ fn balance_controls(ui: &mut egui::Ui, input: &BalanceIn) -> Option<BalanceActio
             "Record a trial correction made after this test, so the next Dynamic Poise \
              Test of this watch is set against it",
         );
-    let r = match input.can_trial {
+    let r = match &input.can_trial {
         Err(why) => r.on_disabled_hover_text(why),
         Ok(()) => r,
     };
@@ -341,10 +386,13 @@ fn draw_balance(
     super::case_drawn(ui, &painter, wheel.centre, &wheel.case);
     let b = shown.balance;
     let (pressed, dragging) = pointer(ui, &response, &wheel, b, (id, drag));
+    if shown.share.is_none() && !shown.share_text.is_empty() {
+        response.clone().on_hover_text(shown.share_text);
+    }
     let (_, line) = theme::case_colours(ui);
     painter.text(
-        wheel.at(0.0, wheel.case.bezel_r as f32 - 4.0),
-        egui::Align2::CENTER_TOP,
+        wheel.at(0.0, wheel.case.bezel_r as f32 + NAME_GAP),
+        egui::Align2::CENTER_BOTTOM,
         "12H",
         small.clone(),
         pal.text_secondary,
@@ -354,8 +402,10 @@ fn draw_balance(
         wheel.rim,
         egui::Stroke::new(RIM_W, pal.text_secondary),
     );
+    // The arm across the heavy spot's line, so its names stay clear of it.
+    let arm = shown.heavy_deg.map_or(90.0, |h| back_view_deg(h) + 90.0);
     painter.line_segment(
-        [wheel.at(90.0, wheel.rim), wheel.at(270.0, wheel.rim)],
+        [wheel.at(arm, wheel.rim), wheel.at(arm + 180.0, wheel.rim)],
         egui::Stroke::new(ARM_W, pal.text_secondary),
     );
     painter.circle(
@@ -376,9 +426,10 @@ fn draw_balance(
             fill,
             egui::Stroke::new(1.0_f32, line),
         );
+        // Clear of the pick ring round a screw, SCREW_R + 4 out.
         painter.text(
-            wheel.at(deg, wheel.rim + NUMBER_OUT),
-            egui::Align2::CENTER_CENTER,
+            wheel.at(deg, wheel.rim + SCREW_R + 4.0 + NAME_GAP),
+            wheel.away(deg, true),
             numbers[i].to_string(),
             small.clone(),
             if on { pal.text } else { pal.text_secondary },
@@ -451,10 +502,14 @@ fn heavy_and_light(
         stroke,
     );
     painter.circle_stroke(wheel.at(light, wheel.rim - MARK_IN), MARK_R, stroke);
+    // Each name beside its mark, round from it and in towards the
+    // middle: clear of the mark, of the rim, and of the arm, which lies
+    // across the heavy spot's line.
     for (deg, name) in [(heavy, "Heavy"), (light, "Light")] {
+        let way = (wheel.out(deg).rot90() - wheel.out(deg)).normalized();
         painter.text(
-            wheel.at(deg, wheel.rim - NAME_IN),
-            egui::Align2::CENTER_CENTER,
+            wheel.at(deg, wheel.rim - MARK_IN) + way * (MARK_R + NAME_GAP),
+            toward(way),
             name,
             small.clone(),
             pal.text,
@@ -478,10 +533,10 @@ fn correction_marks(
     let stroke = egui::Stroke::new(2.0_f32, pal.text);
     let level_at = |deg: f64, level: Option<poise_correction::Level>| {
         let Some(l) = level else { return };
-        let at = wheel.at(deg, wheel.rim + LEVEL_OUT);
+        let at = wheel.at(deg, wheel.rim + ARROW_TO + NAME_GAP);
         let r = painter.text(
             at,
-            egui::Align2::CENTER_CENTER,
+            wheel.away(deg, true),
             l.words(),
             small.clone(),
             pal.text,
@@ -490,7 +545,9 @@ fn correction_marks(
         ui.interact(r, id, egui::Sense::hover()).on_hover_text(text);
     };
     if share.screws.is_none() {
-        // A plain rim: a wedge pointing in at the place.
+        // A plain rim: a wedge pointing in at the place, only with an
+        // amount to take off there (Walter 96 on #2690).
+        let Some(level) = share.level else { return };
         let deg = share.back_view_deg;
         let tip = wheel.at(deg, wheel.rim + 4.0);
         let side = |d: f64| wheel.at(deg + d, wheel.rim + ARROW_TO - 4.0);
@@ -499,7 +556,7 @@ fn correction_marks(
             pal.text,
             egui::Stroke::NONE,
         ));
-        level_at(deg, share.level);
+        level_at(deg, Some(level));
         return;
     }
     for &(i, level) in lit {
@@ -572,10 +629,11 @@ impl TimegrapherApp {
     /// The watch the Dynamic Poise pane's test is of: the take on show's,
     /// else the watch picked in Watches.
     fn poise_watch(&self) -> Option<&library::WatchEntry> {
-        match (self.take_on_show(), &self.library) {
-            (Some(t), Ok(Some(l))) => l.watch_of(&t),
-            _ => self.open_watch(),
-        }
+        let lib = match &self.library {
+            Ok(Some(l)) => Some(l),
+            _ => None,
+        };
+        trial_watch(lib, self.poise_take().as_deref(), self.open_watch())
     }
 
     /// Where the test on show is kept: the take opened, or the take the
@@ -596,16 +654,22 @@ impl TimegrapherApp {
         let balance = self.poise_watch().map(|e| {
             e.watch
                 .balance()
-                .cloned()
                 .unwrap_or_else(|| Balance::new(Kind::PlainRim))
         });
         let (correction, trial) = self.trial_answer(ctx, readings).unzip();
+        let read_only = match &self.library {
+            Ok(Some(l)) => l.read_only.clone(),
+            _ => None,
+        };
         let can_trial = match (heavy_deg, self.poise_take(), &balance) {
-            (_, _, None) => Err("Pick the watch in Watches first"),
-            (None, _, _) => Err("A trial is recorded after a test that names a heavy spot"),
-            (_, None, _) => Err("Keep the test first: the trial is kept with its take"),
-            _ if self.running() => Err("Stop listening first"),
-            _ => Ok(()),
+            (_, Some(_), None) => {
+                Err("The test is not kept in a watch: move its take into the watch first".into())
+            }
+            (_, _, None) => Err("Pick the watch in Watches first".into()),
+            (None, _, _) => Err("A trial is recorded after a test that names a heavy spot".into()),
+            (_, None, _) => Err("Keep the test first: the trial is kept with its take".into()),
+            _ if self.running() => Err("Stop listening first".into()),
+            _ => read_only.map_or(Ok(()), Err),
         };
         BalanceIn {
             balance,
@@ -638,7 +702,12 @@ impl TimegrapherApp {
             (key, (!found).then(|| e.clone()))
         };
         if let Some(e) = takes {
-            let tests = balance_core::trial_tests(&e, take.as_deref());
+            // The newest trial unread: no answer, and why (Felix 121 on
+            // #2690), said once each time it is looked for.
+            let tests = balance_core::trial_tests(&e, take.as_deref()).unwrap_or_else(|why| {
+                self.error(why);
+                None
+            });
             let st = &mut self.bench.test.poise_trial;
             (st.rx, st.read, st.answer) = (None, None, None);
             st.found = Some((key.clone(), tests.clone()));
@@ -760,7 +829,6 @@ impl TimegrapherApp {
         let Some(mut b) = self.poise_watch().map(|e| {
             e.watch
                 .balance()
-                .cloned()
                 .unwrap_or_else(|| Balance::new(Kind::PlainRim))
         }) else {
             return;
@@ -783,9 +851,8 @@ impl TimegrapherApp {
         let Some(mut w) = self.poise_watch().map(|e| e.watch.clone()) else {
             return;
         };
-        w.balance_kept = Some(b);
         let saved = match &mut self.library {
-            Ok(Some(lib)) => lib.update(&w),
+            Ok(Some(lib)) => w.set_balance(&b).and_then(|()| lib.update(&w)),
             _ => Err("there is no Watches folder".into()),
         };
         if let Err(e) = saved {
@@ -868,7 +935,11 @@ impl TimegrapherApp {
     /// Keep the trial beside its test's take, so the next test is set
     /// against it.
     fn record_trial(&mut self, d: &TrialDialog) {
-        let done = KeptTrial::new(d.back_deg, d.act, &d.balance).and_then(|t| t.write(&d.take));
+        let done =
+            KeptTrial::new(d.back_deg, d.act, &d.balance).and_then(|t| match &self.library {
+                Ok(Some(lib)) => lib.keep_trial(&d.take, &t),
+                _ => Err("there is no Watches folder".into()),
+            });
         match done {
             Ok(()) => {
                 self.bench.test.poise_trial.rev += 1;
@@ -878,6 +949,21 @@ impl TimegrapherApp {
             }
             Err(e) => self.error(format!("Couldn't record the trial: {e}")),
         }
+    }
+}
+
+/// The watch a test's trial and balance are of: a kept test's take's
+/// watch, and none in Unsorted or outside the Watches folder, never the
+/// watch `open` in Watches, which may be another (Felix 121 on #2690);
+/// for a test not kept yet, the watch open.
+fn trial_watch<'a>(
+    lib: Option<&'a library::Library>,
+    take: Option<&Path>,
+    open: Option<&'a library::WatchEntry>,
+) -> Option<&'a library::WatchEntry> {
+    match take {
+        Some(t) => lib?.watch_of(t),
+        None => open,
     }
 }
 

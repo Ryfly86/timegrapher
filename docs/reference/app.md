@@ -979,8 +979,10 @@ core's `heavy_screws` names are filled. Kind and screws are kept in the
 watch's `watch.toml` as `[balance]`: `kind` (`plain_rim`, `screws`,
 `screws_with_washers`) and `screws_back_deg` (each screw's place, degrees
 clockwise from 12H seen from the back; left out on a plain rim). A watch
-without it reads as before, and one whose `[balance]` is out of range
-(hand-edited) is read as having none. **Record Trial…** is greyed, its
+without it reads as before. One this build can't read (a kind added later,
+a wrong type, a count or place out of range) is read as no balance, hides
+nothing else, and is written back as it was until a balance is set. Builds
+before this one drop `[balance]` when they save the watch. **Record Trial…** is greyed, its
 hover saying why, until a kept Dynamic Poise take of a picked watch with a
 heavy spot named is on show and nothing is listening. Its dialog shows the
 drawing again: a click sets **Where** (snapped to the nearest screw within
@@ -995,9 +997,18 @@ where it is later still. A share is drawn on the balance as recorded then:
 on a rim a wedge at the place with its level, on screws an arrow (in or
 out) or +/− on each screw core's split names, with its level (core's
 `Level::words`, from the share's low end); the facts row adds core's
-`short_text`, and Info opens with core's `text`. Other answers (done, not
-seen, no share) are in Info only. The Wind field and Compare With come in a
-later change.
+`short_text`, and Info opens with core's `text`. Every other answer is in the
+facts row too, as core's short form ("Still needed: none clear of the noise",
+"Still needed: trial not seen", "Still needed: can't say"), its sentence in
+the drawing's hover and Info. Where the newest trial kept can't be read, there
+is no answer and the app says "The trial kept with … can't be read", never
+setting the test against an older trial. A kept test's watch is its take's:
+a take in Unsorted, or outside the Watches folder, has none, and Record Trial…
+is greyed; nor can it be pressed while the Watches folder is read-only (another
+copy of the app, Move Watches). The Balance view's on or off is kept in the
+settings as `poise_balance_view`, beside `poise_views` (Plot and Dial), so an
+older build reads them. The Wind field and Compare With come in a later
+change.
 
 **Complication.** The Complication pane (#1576), a hidden tab beside the
 Positions Test to begin with, runs the same guided test in one position,

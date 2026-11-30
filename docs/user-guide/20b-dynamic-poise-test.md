@@ -144,9 +144,17 @@ test before it, the trial, and this test give how much the trial moved
 the heavy spot, and so how much more is needed and where. On a plain rim
 the drawing marks the place and the amount still to come off; on screws,
 the one or two screws to work and which way, each with a level from
-**Very Small** to **Very Large**. The line over the picture ends with the
-short answer ("Still needed: …"), and Info gives it in full with its
-range.
+**Very Small** to **Very Large**. The heavy spot's box ends with the short
+answer ("Still needed: …"), and Info gives it in full with its range.
+Where no amount can be given, the box says why in a few words: "none clear
+of the noise" (the trial took the heavy spot off, as far as the test can
+tell), "trial not seen" (make a larger trial at the same place) or "can't
+say"; hold the pointer over the balance, or open Info, for the whole
+sentence.
+
+Record Trial… needs the test kept in the watch's own takes, not in
+Unsorted: move it there first. One trial is kept with each test; recording
+another replaces it.
 
 The trial is kept as it was, with the balance's screws then: dragging a
 screw later doesn't change it.

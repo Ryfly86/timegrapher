@@ -62,7 +62,7 @@ pub(super) struct PaneView {
     pub(super) live_fit: bool,
     /// The Dynamic Poise pane's Plot, Dial and Balance on or off, and its
     /// Info.
-    pub(super) poise_views: [bool; 3],
+    pub(super) poise_views: crate::settings::PoiseViews,
     pub(super) poise_info: bool,
     /// Whether the Complication pane's Info panel shows.
     pub(super) complication_info: bool,
@@ -145,7 +145,7 @@ impl Default for PaneView {
             strip_fit: false,
             strip_zoom_s: None,
             live_fit: false,
-            poise_views: POISE_VIEWS,
+            poise_views: crate::settings::PoiseViews::default(),
             poise_info: false,
             complication_info: false,
             dist_series: RATE_ONLY,

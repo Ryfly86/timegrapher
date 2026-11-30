@@ -124,13 +124,13 @@ impl TimegrapherApp {
                 .into_iter()
                 .enumerate()
                 {
-                    let mut on = self.bench.panes_view.poise_views[i];
+                    let mut on = self.bench.panes_view.poise_views.0[i];
                     if theme::toggle(ui, name, &mut on)
                         .on_hover_text(hint)
                         .clicked()
                     {
-                        self.bench.panes_view.poise_views[i] =
-                            !self.bench.panes_view.poise_views[i];
+                        self.bench.panes_view.poise_views.0[i] =
+                            !self.bench.panes_view.poise_views.0[i];
                     }
                 }
             },
@@ -289,7 +289,7 @@ impl TimegrapherApp {
         let kept = self.poise_kept(ui.ctx());
         let short = self.poise_short(ui.ctx());
         let info = self.bench.panes_view.poise_info;
-        let view = self.bench.panes_view.poise_views;
+        let view = self.bench.panes_view.poise_views.0;
         let settle = (self.session.settle_len(), self.bench.test.guided_measure_s);
         // The Balance view, worked out only while it shows (#1830).
         let balance = view[2].then(|| {
@@ -398,6 +398,16 @@ fn poise_body(
     (action, pressed.get())
 }
 
+/// The facts box's rows: core's heavy spot, then, where a trial is set
+/// against this test, core's one line on it in a row of its own, so a
+/// long answer never runs the box past the picture (Hugh 79, Walter 96 on
+/// #2690).
+fn facts_rows(heavy: (String, String), still: Option<&str>) -> Vec<(String, String)> {
+    std::iter::once(heavy)
+        .chain(still.map(|s| ("Trial".to_string(), s.to_string())))
+        .collect()
+}
+
 /// The heavy spot's name, the hour at the top when it hangs lowest,
 /// degrees, where the fit names one.
 fn heavy_deg(fit: Option<&PoiseFit>) -> Option<f64> {
@@ -423,16 +433,11 @@ fn picture_block(
 ) -> Option<BalanceAction> {
     words(ui, fit, unfitted);
     let both = shown[0] && shown[1];
-    // Core's one line on the trial, where it is a share, in the heavy
-    // spot's row (Hugh's spec); a sentence goes under the Balance.
+    // Core's one line on the trial in the heavy spot's row, whatever
+    // the answer (Hugh 79 on #2690); the sentence is in Info and the
+    // Balance's hover.
     let still = balance
         .and_then(|b| b.correction.as_ref())
-        .filter(|c| {
-            matches!(
-                c.outcome,
-                timegrapher_core::poise_correction::Outcome::Share(_)
-            )
-        })
         .map(|c| c.short_text.clone());
     let pic = |ui: &egui::Ui, view: PoiseView| {
         let name = match view {
@@ -442,11 +447,8 @@ fn picture_block(
         // With both on, the heavy spot's plate once, on the plot (Hugh
         // on #1794).
         let facts = fit.filter(|_| !(both && view == PoiseView::Dial)).map(|f| {
-            let (row, mut value) = f.heavy_spot_row();
-            if let Some(s) = &still {
-                value = format!("{value} · {s}");
-            }
-            FactBox::plain(ui, "poise facts", name, vec![(row, value)], Vec::new())
+            let rows = facts_rows(f.heavy_spot_row(), still.as_deref());
+            FactBox::plain(ui, "poise facts", name, rows, Vec::new())
         });
         Picture {
             points: poise_picture::points(readings),

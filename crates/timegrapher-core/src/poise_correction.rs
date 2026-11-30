@@ -827,6 +827,9 @@ fn test_name(t: Test) -> &'static str {
     }
 }
 
+/// The short form where no amount can be given (Hugh 79 on #2690).
+const CANT_SAY: &str = "Still needed: can't say";
+
 impl Correction {
     /// The answer in words: for a share, any note on where the trial moved
     /// the reading, the share and its place, the step, then the caveats.
@@ -851,11 +854,20 @@ impl Correction {
 
     /// The answer in one line: for a share, "Still needed: Small", or on
     /// screws each screw's level, "Still needed: Medium at 90° and Very
-    /// Small at 135°"; else the whole sentence ([`Correction::sentence`]).
+    /// Small at 135°"; else its short form (Hugh 79 on #2690): "none
+    /// clear of the noise" when done, "trial not seen", or "can't say"
+    /// for no share and a rim's range reaching 0. The whole sentence is
+    /// [`Correction::sentence`].
     pub fn still_needed(&self) -> String {
-        let Outcome::Share(s) = &self.outcome else {
-            return self.sentence();
+        let s = match &self.outcome {
+            Outcome::Share(s) => s,
+            Outcome::Done => return "Still needed: none clear of the noise".into(),
+            Outcome::NotSeen => return "Still needed: trial not seen".into(),
+            Outcome::NoShare { .. } => return CANT_SAY.into(),
         };
+        if matches!(self.trial.balance, Balance::Rim) && s.step <= 0.0 {
+            return CANT_SAY.into();
+        }
         let at = |l: Option<Level>, deg: f64| {
             l.map(|l| format!("{} at {}°", l.words(), fixed_text(deg, 0)))
         };

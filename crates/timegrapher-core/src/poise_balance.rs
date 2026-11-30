@@ -7,6 +7,7 @@
 //! into such a place, and [`crate::poise_correction::from_back_view_deg`]
 //! turns one back.
 
+use crate::library::Library;
 use crate::poise_correction::{self, from_back_view_deg, Level, ScrewSplit};
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
@@ -303,8 +304,9 @@ impl KeptTrial {
     }
 
     /// Keep it with the take in `take_dir`, in place of any trial kept
-    /// there before.
-    pub fn write(&self, take_dir: &Path) -> Result<(), String> {
+    /// there before; through [`Library::keep_trial`], which checks the
+    /// take may be written first.
+    pub(crate) fn write(&self, take_dir: &Path) -> Result<(), String> {
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         crate::library::write_atomic(&take_dir.join(TRIAL_FILE), (text + "\n").as_bytes())
     }
@@ -338,6 +340,20 @@ impl KeptTrial {
     }
 }
 
+impl Library {
+    /// Keep `trial` with `take`, a take of one of these watches (not
+    /// Unsorted's), where the Watches folder may be written: not in a
+    /// second copy of the app, nor while it moves, nor into a take being
+    /// recorded (Felix 121 on #2690).
+    pub fn keep_trial(&self, take: &Path, trial: &KeptTrial) -> Result<(), String> {
+        self.take_in_library(take)?;
+        if self.is_unsorted(take) {
+            return Err("a trial is kept with a take of a watch, not Unsorted".into());
+        }
+        trial.write(take)
+    }
+}
+
 /// A test a trial correction is judged from: a Dynamic Poise take kept
 /// in the watch, or the test on show (the take opened, or the test on the
 /// Bench not kept yet), whose readings the pane already has.
@@ -363,7 +379,7 @@ pub struct TrialTests {
 pub fn trial_tests(
     entry: &crate::library::WatchEntry,
     on_show: Option<&Path>,
-) -> Option<TrialTests> {
+) -> Result<Option<TrialTests>, String> {
     let takes: Vec<PathBuf> = entry.takes.iter().map(|t| entry.take_dir(t)).collect();
     trial_tests_in(&takes, on_show)
 }
@@ -372,34 +388,47 @@ pub fn trial_tests(
 /// a Dynamic Poise take among `takes` (take folders, newest first) older
 /// than it. `on_show` is the take shown, or None for a test on the Bench
 /// not kept yet, newer than every take. None where the take shown is not
-/// one of the Dynamic Poise takes, or no older one has a trial. A trial
-/// that can't be read is passed over, as if not kept.
-pub fn trial_tests_in(takes: &[PathBuf], on_show: Option<&Path>) -> Option<TrialTests> {
+/// one of the Dynamic Poise takes, or no older one has a trial. Where the
+/// newest trial can't be read, an error naming its take: that correction
+/// was made, so no older trial stands in for it (Felix 121 on #2690).
+pub fn trial_tests_in(
+    takes: &[PathBuf],
+    on_show: Option<&Path>,
+) -> Result<Option<TrialTests>, String> {
     let poise: Vec<&PathBuf> = takes
         .iter()
         .filter(|d| crate::library::is_poise_test(d))
         .collect();
     // The first take older than the test on show.
     let older = match on_show {
-        Some(dir) => poise.iter().position(|d| d.as_path() == dir)? + 1,
+        Some(dir) => match poise.iter().position(|d| d.as_path() == dir) {
+            Some(i) => i + 1,
+            None => return Ok(None),
+        },
         None => 0,
     };
-    let (b, trial) = poise
-        .iter()
-        .enumerate()
-        .skip(older)
-        .find_map(|(i, d)| KeptTrial::read(d).ok().flatten().map(|t| (i, t)))?;
+    let Some(b) = (older..poise.len()).find(|&i| poise[i].join(TRIAL_FILE).exists()) else {
+        return Ok(None);
+    };
+    let name = poise[b]
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let trial = match KeptTrial::read(poise[b]) {
+        Ok(Some(t)) => t,
+        Ok(None) => return Ok(None),
+        Err(e) => return Err(format!("The trial kept with {name} can't be read: {e}")),
+    };
     let (after, later) = if b == older {
         (Tested::OnShow, None)
     } else {
         (Tested::Kept(poise[b - 1].clone()), Some(Tested::OnShow))
     };
-    Some(TrialTests {
+    Ok(Some(TrialTests {
         before: poise[b].clone(),
         after,
         later,
         trial,
-    })
+    }))
 }
 
 #[cfg(test)]
