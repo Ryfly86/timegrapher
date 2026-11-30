@@ -118,38 +118,21 @@ fn user_path() -> Result<PathBuf, String> {
 }
 
 /// The lock held while the store file `p` is read, changed and written,
-/// creating its folder. As the lock `record` takes to add to a session
-/// file, it is a file in the system's temporary folder named for the
-/// store's full path, so the settings folder holds only its own files. It
-/// is left in place, empty, and the system lets go of the lock when the
-/// holder ends, however it ends. A reader takes no lock: the store is
-/// replaced whole, so it reads the store before a change or after it.
-/// Two writers share the lock only when they see the same temporary
-/// folder (`TMPDIR` on Unix), as the session lock does.
+/// creating its folder: core's [`crate::temp_lock`], keyed by the store's
+/// full path, so the settings folder holds only its own files. A reader
+/// takes no lock: the store is replaced whole, so it reads the store
+/// before a change or after it.
 fn lock(p: &Path) -> Result<fs::File, String> {
-    use sha2::{Digest, Sha256};
     let dir = match p.parent().filter(|d| !d.as_os_str().is_empty()) {
         Some(d) => d,
         None => Path::new("."),
     };
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let dir = fs::canonicalize(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let mut h = Sha256::new();
-    h.update(dir.as_os_str().as_encoded_bytes());
-    h.update([0]);
-    h.update(p.file_name().unwrap_or_default().as_encoded_bytes());
-    let hex: String = h.finalize()[..8]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    let l = std::env::temp_dir().join(format!("timegrapher-clocks-{hex}.lock"));
-    fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&l)
-        .and_then(|f| f.lock().map(|()| f))
-        .map_err(|e| format!("{}: {e}", l.display()))
+    let mut key = dir.as_os_str().as_encoded_bytes().to_vec();
+    key.push(0);
+    key.extend_from_slice(p.file_name().unwrap_or_default().as_encoded_bytes());
+    crate::temp_lock::hold("clocks", &key)
 }
 
 /// A recording's provenance sidecar: its own name with `.json` added.
