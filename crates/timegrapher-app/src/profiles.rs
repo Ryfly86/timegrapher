@@ -58,7 +58,8 @@ const SHORT_PLOT: f32 = marks::SHORT_PLOT;
 /// The least height a side takes stacked: its name and a plot of 40 pt.
 const STACKED_MIN: f32 = 64.0;
 
-/// A side's facts before it has beats.
+/// A side's facts before it has beats, while the reading cards have
+/// figures; while they withhold, the cards' own wait instead (#2123).
 const NO_FACTS: &str = "Not enough beats yet";
 
 /// Which of a side's four facts its box shows, top to bottom: on a plot
@@ -118,13 +119,15 @@ pub fn offsets(opt: Options, drop_beat_error_ms: Option<f64>) -> [f64; 2] {
 
 /// Draw both sides, tick above or beside tock, on one scale so their
 /// loudness compares. `drop_beat_error_ms` places them on the shared clock.
+/// A side with no profile says `wait` in its facts' place, the reading
+/// cards' wait while they withhold (#2123), else [`NO_FACTS`].
 pub fn draw(
     ui: &mut egui::Ui,
     profiles: &[Option<TickProfile>; 2],
     opt: Options,
     drop_beat_error_ms: Option<f64>,
     note: Option<&str>,
-    band: &str,
+    (band, wait): (&str, Option<&str>),
 ) {
     let shift = offsets(opt, drop_beat_error_ms);
     let pal = theme::pal(ui);
@@ -140,7 +143,7 @@ pub fn draw(
         Scale::Decibels => (FLOOR_DB, 3.0),
     };
     let facts: Vec<Option<[String; 4]>> = profiles.iter().map(|p| p.as_ref().map(facts)).collect();
-    let boxes = fact_boxes(ui, &facts);
+    let boxes = fact_boxes(ui, &facts, wait.unwrap_or(NO_FACTS));
     // `axis`: the time axis under this side; stacked, Tock's serves both,
     // as their time runs together.
     let side = |ui: &mut egui::Ui, k: usize, axis: bool| {
@@ -268,8 +271,9 @@ fn arrange(ui: &mut egui::Ui, opt: Options, side: impl Fn(&mut egui::Ui, usize, 
 }
 
 /// Each side's facts box, its height set where it is drawn: the columns'
-/// widths are taken over both sides, so the two boxes match.
-fn fact_boxes(ui: &egui::Ui, facts: &[Option<[String; 4]>]) -> [FactBox; 2] {
+/// widths are taken over both sides, so the two boxes match. A side
+/// with no facts says `none` in their place.
+fn fact_boxes(ui: &egui::Ui, facts: &[Option<[String; 4]>], none: &str) -> [FactBox; 2] {
     let pal = theme::pal(ui);
     let name_w = widest(ui, FACT_NAMES.iter().copied());
     let value_w = widest(
@@ -288,7 +292,7 @@ fn fact_boxes(ui: &egui::Ui, facts: &[Option<[String; 4]>]) -> [FactBox; 2] {
             .flatten()
             .flat_map(|f| f[3..].iter().map(String::as_str)),
     );
-    let none_w = widest(ui, [NO_FACTS].into_iter());
+    let none_w = widest(ui, [none].into_iter());
     let box_fill = ui.visuals().extreme_bg_color.gamma_multiply(0.8);
     let (here, ctx) = (ui.id(), ui.ctx().clone());
     let fact_box = |k: usize| {
@@ -299,7 +303,7 @@ fn fact_boxes(ui: &egui::Ui, facts: &[Option<[String; 4]>]) -> [FactBox; 2] {
                 .zip(f)
                 .map(|(n, v)| (n.to_string(), v.clone()))
                 .collect(),
-            None => vec![(NO_FACTS.to_string(), String::new())],
+            None => vec![(none.to_string(), String::new())],
         };
         FactBox {
             base: egui_plot::PlotItemBase::new(format!("{} facts", ["Tick", "Tock"][k])),
@@ -1331,7 +1335,7 @@ mod tests {
                 };
                 let _ = ctx.run(input, |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        draw(ui, ps, Options::default(), None, None, "band")
+                        draw(ui, ps, Options::default(), None, None, ("band", None))
                     });
                 });
             }

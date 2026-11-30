@@ -15,6 +15,11 @@ pub(super) type DistReadings = (
 
 /// The width kept for the shares up the side of a distribution's plot.
 const SIDE_AXIS_W: f32 = 44.0;
+/// A distribution's words with too few readings while listening: more
+/// are to come.
+const TOO_FEW_YET: &str = "Not enough readings yet";
+/// Its words once the sound is over, when no more will come (#2123).
+const TOO_FEW: &str = "Not enough readings";
 
 /// What a distribution's plot rests on (#2171): the reading and how it
 /// is shown, the take's [`Revision`], the position counted, Average
@@ -261,7 +266,7 @@ impl TimegrapherApp {
         }
         let Some(d) = worked.d.as_ref() else {
             ui.label(
-                RichText::new("Not enough readings yet")
+                RichText::new(self.too_few_words())
                     .small()
                     .color(pal.text_secondary),
             );
@@ -320,6 +325,22 @@ impl TimegrapherApp {
             stretches: self.session.stretches(),
             settles: self.session.settles(),
             unheard: self.heard().unheard(),
+        }
+    }
+
+    /// What a distribution with too few readings says in its plot's
+    /// place: the reading cards' wait while they withhold, in their words
+    /// ([`Self::cards_unheard`]); else, while listening, that more are
+    /// to come; once the sound is over (stopped, or an opened take), that
+    /// there are too few, as no more will come (#2123).
+    pub(super) fn too_few_words(&self) -> String {
+        if let Some((wait, _)) = self.cards_unheard() {
+            return wait;
+        }
+        if self.running() {
+            TOO_FEW_YET.to_string()
+        } else {
+            TOO_FEW.to_string()
         }
     }
 
