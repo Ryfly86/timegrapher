@@ -529,7 +529,6 @@ fn analyze_read(
         cfg,
     );
     let rates = fits.rates();
-    let duration = audio.duration();
     let (timing_periods, amplitude_periods) =
         periods(&beats, &fits.residuals, &fits.clear, bph, cfg);
 
@@ -565,7 +564,7 @@ fn analyze_read(
     let mut summary = Summary {
         bph_set: cfg.bph,
         bph_set_from: cfg.bph.and(cfg.bph_from),
-        duration_s: duration,
+        duration_s: audio.duration(),
         sample_rate: audio.sample_rate,
         bph,
         bph_heard,
