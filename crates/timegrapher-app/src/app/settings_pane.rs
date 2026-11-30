@@ -805,6 +805,22 @@ impl TimegrapherApp {
         }
     }
 
+    /// [`Self::entry_settings`] for the take being opened to go on show,
+    /// read for the escapement on show ([`Self::escapement`], core's one
+    /// rule `Escapement::setting`) as it is for the lift and beat rate on
+    /// show: a take read again for a calibre picked over it lands read for
+    /// that calibre's escapement, not its session file's (#2600). A take
+    /// read beside the one on show, such as a Full Wind compare take,
+    /// keeps its own file's (Norm 69).
+    pub(super) fn shown_entry_settings(
+        &self,
+        m: &Manifest,
+    ) -> timegrapher_core::take::EntrySettings {
+        let mut settings = self.entry_settings(m);
+        settings.stream.analysis.amplitude.escapement = self.escapement();
+        settings
+    }
+
     /// Restore known/assumed context only for the value it described. Numeric
     /// edits and reverts keep the existing default-angle inference; this does
     /// not introduce a new way to explicitly confirm an unchanged 52° in UI.
@@ -831,11 +847,32 @@ impl TimegrapherApp {
     /// The engine listening, or holding the take on show, read for
     /// [`Self::escapement`] (#2313): a co-axial calibre picked, or put
     /// back, while listening reads every reading for it. Each frame, as
-    /// what the readings rest on is.
+    /// what the readings rest on is. A take opened and on show is read
+    /// again for it, as for a new beat rate, since its beats are found
+    /// for the escapement (#2600). While a reading of it is under way there
+    /// is no engine, so it is let land, and the frame after reads it again
+    /// if the escapement on show has changed since. Listening, the engine
+    /// reads on for it,
+    /// and as what the readings rest on has changed, every result kept
+    /// from the old escapement, the whole take beside the cards included,
+    /// is read again.
     pub(super) fn keep_escapement(&mut self) {
         let escapement = self.escapement();
+        let Some(l) = &self.bench.recording.live else {
+            return;
+        };
+        if l.config().analysis.amplitude.escapement == escapement {
+            return;
+        }
+        let shown = (!self.running() && !self.bench.recording.opening)
+            .then(|| self.take_on_show())
+            .flatten();
+        if let Some(take) = shown {
+            return self.read_on_show_again(&take);
+        }
         if let Some(l) = &mut self.bench.recording.live {
             l.set_escapement(escapement);
+            self.bench.take.rev.settings += 1;
         }
     }
 
