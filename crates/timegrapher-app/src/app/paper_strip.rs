@@ -210,16 +210,14 @@ impl TimegrapherApp {
     /// silence after a run-down's last beat describes nothing, so the span
     /// ends at the watch's last beat, as the cards do (#2373, Norm on #2351).
     pub(super) fn take_span(&self) -> Option<(f64, f64)> {
-        let running = self.running();
-        let end = self
-            .bench
-            .results
-            .trend
-            .iter()
-            .rev()
-            .find(|p| running || p.heard)
-            .map_or(0.0, |p| p.t)
-            .max(self.paper_latest_s());
+        let last_reading = if self.running() {
+            self.bench.results.trend.last().map_or(0.0, |p| p.t)
+        } else {
+            Some(self.last_heard_s())
+                .filter(|t| t.is_finite())
+                .unwrap_or(0.0)
+        };
+        let end = last_reading.max(self.paper_latest_s());
         (end > 0.0).then_some((0.0, end))
     }
 
