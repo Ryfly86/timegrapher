@@ -1052,6 +1052,7 @@ mod tests {
             sound1_ms: None,
             sound2_ms: None,
             sound3_ms: None,
+            drop_not_apart: false,
         };
         // The box leaves the amplitude to the Amplitude card, which reads
         // the same moment with its ± (Norm, #1068 item 6).
@@ -1315,6 +1316,7 @@ mod tests {
             sound1_ms: None,
             sound2_ms: None,
             sound3_ms: None,
+            drop_not_apart: false,
         };
         let both = |p: TickProfile| [Some(p.clone()), Some(p)];
         let (short, long) = (both(curve(-20.0, 280)), both(curve(-50.0, 580)));
