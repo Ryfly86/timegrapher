@@ -329,7 +329,11 @@ const BEFORE_DROP_S: f64 = 0.0012;
 /// dips below half the drop's height between the two; short, and it dips
 /// clear. `impulse_gain` 0 leaves the drop alone. The sound, and its
 /// beats as read as a co-axial.
-fn loud_before_the_drop(decay_s: f64, drop_gain: f64, impulse_gain: f64) -> (f64, Vec<f32>, BeatLog) {
+fn loud_before_the_drop(
+    decay_s: f64,
+    drop_gain: f64,
+    impulse_gain: f64,
+) -> (f64, Vec<f32>, BeatLog) {
     // At 300° and a 36° lift the unlock comes 6.37 ms before the drop at
     // 21,600 bph, so a sound 1.2 ms before the drop sits 0.81 of the way.
     let to_drop_s = 1.0 / 3.0 / std::f64::consts::PI * (LIFT_DEG / 600.0).asin();

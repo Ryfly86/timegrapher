@@ -1214,7 +1214,12 @@ pub(crate) fn parse_not_apart(
         return Err(format!("the first line isn't {NOT_APART_COLUMNS}"));
     }
     for (n, line) in lines.enumerate() {
-        let bad = || format!("row {} isn't a side whose drop was not apart: {line}", n + 1);
+        let bad = || {
+            format!(
+                "row {} isn't a side whose drop was not apart: {line}",
+                n + 1
+            )
+        };
         let f: Vec<&str> = line.split(',').collect();
         if f.len() != 5 {
             return Err(bad());

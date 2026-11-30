@@ -465,7 +465,9 @@ pub fn encode(log: &BeatLog, peak: f32) -> Vec<u8> {
             o.extend_from_slice(&h.to_le_bytes());
         }
         let apart = w.not_apart();
-        let apart = apart.iter().flat_map(|e| e.map_or([None; 2], |e| e.map(Some)));
+        let apart = apart
+            .iter()
+            .flat_map(|e| e.map_or([None; 2], |e| e.map(Some)));
         for d in w.outliers().into_iter().chain(apart) {
             match d {
                 Some(d) => {

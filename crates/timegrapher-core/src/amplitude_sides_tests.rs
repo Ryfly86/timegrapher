@@ -278,10 +278,16 @@ fn a_lower_lump_on_a_drops_rise_is_crossed_as_before() {
     let t = moving_average(&lumpy, ((0.0002 * fs) as usize).max(1));
     let peak = crate::dsp::argmax(&t, origin - 24, origin + 25).unwrap().0;
     let floor = 0.01;
-    let (a, b) = ((origin as f64 - 0.32e-3 * fs) as usize, (origin as f64 - 0.1e-3 * fs) as usize);
+    let (a, b) = (
+        (origin as f64 - 0.32e-3 * fs) as usize,
+        (origin as f64 - 0.1e-3 * fs) as usize,
+    );
     let valley = (a..b).map(|i| t[i]).fold(f32::INFINITY, f32::min);
     let lump = (a - 10..a + 10).map(|i| t[i]).fold(0.0, f32::max);
-    assert!(valley < lump && valley - floor > 0.5 * (t[peak] - floor), "{valley} {lump}");
+    assert!(
+        valley < lump && valley - floor > 0.5 * (t[peak] - floor),
+        "{valley} {lump}"
+    );
     assert!(lump < t[peak], "the lump is lower than the drop's peak");
     // Today's walk: back from the peak while above half, valleys and all.
     let half = floor + 0.5 * (t[peak] - floor);
@@ -310,7 +316,13 @@ fn a_side_not_apart_keeps_its_edges_but_no_amplitude() {
     let beats: Vec<Beat> = Vec::new();
     let cfg = AmplitudeConfig::default();
     let osc = 0.25;
-    let w = window_of(&beats, (0.0, 2.0), &[Some(side(true)), Some(side(false))], osc, &cfg);
+    let w = window_of(
+        &beats,
+        (0.0, 2.0),
+        &[Some(side(true)), Some(side(false))],
+        osc,
+        &cfg,
+    );
     assert_eq!(w.even_deg, None);
     assert!(w.odd_deg.is_some());
     assert_eq!(w.culled(), [None, None]);
