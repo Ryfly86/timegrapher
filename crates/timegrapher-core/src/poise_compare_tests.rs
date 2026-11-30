@@ -1279,4 +1279,12 @@ fn a_non_finite_amplitude_is_no_amplitude_in_either_order() {
     let mut other = full.clone();
     other.points[0].amplitude_deg = Some(f64::INFINITY);
     assert!(is_fuller(&other, &low) && !is_fuller(&low, &other));
+    // Infinity on the less-wound test: it is no amplitude, not the highest.
+    let mut inf_low = low.clone();
+    inf_low.points[0].amplitude_deg = Some(f64::INFINITY);
+    assert!(is_fuller(&full, &inf_low) && !is_fuller(&inf_low, &full));
+    // NaN on the fuller-wound test, infinity on the other: a tie on wind.
+    let mut nan_full = full.clone();
+    nan_full.points[0].amplitude_deg = Some(f64::NAN);
+    assert!(is_fuller(&nan_full, &inf_low) && !is_fuller(&inf_low, &nan_full));
 }
