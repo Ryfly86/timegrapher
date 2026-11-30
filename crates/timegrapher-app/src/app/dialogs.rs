@@ -312,7 +312,7 @@ impl TimegrapherApp {
             ui.add_space(4.0);
             sheet_step(ui, 1, "Choose the microphone the watch sits on");
             sheet_indent(ui, |ui| {
-                self.device_menu(ui, ui.available_width(), false);
+                self.input_menu(ui, ui.available_width(), false);
                 let hint =
                     "List every device the system offers in the microphone menu, with its id";
                 theme::switch_row(
@@ -379,8 +379,8 @@ impl TimegrapherApp {
     }
 
     /// The sheet's status line, two lines tall whatever it says: a
-    /// failure, a warning such as clipping, the Live dot while listening,
-    /// or "Not listening.".
+    /// failure, the input opening, a warning such as clipping, the Live
+    /// dot while listening, or "Not listening.".
     fn sheet_status(&self, ui: &mut egui::Ui) {
         let pal = theme::pal(ui);
         let failure = match &self.message {
@@ -413,6 +413,11 @@ impl TimegrapherApp {
                         let galley = ui.fonts_mut(|f| f.layout_job(job));
                         ui.add(egui::Label::new(galley)).on_hover_text(m);
                     });
+                } else if self.opening_input() {
+                    // The main window's words, not "Not listening." (#2734).
+                    ui.label(
+                        RichText::new(recording::opening::OPENING_TEXT).color(pal.text_secondary),
+                    );
                 } else if listening && self.clipping() {
                     theme::alert_label(ui, theme::Alert::Warning, CLIPPING_WORDS, false);
                 } else if let Some(m) = self.agc_message() {

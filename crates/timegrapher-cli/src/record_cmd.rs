@@ -1313,19 +1313,11 @@ pub(crate) fn write_take_manifest(
 }
 
 /// The lock a `record` holds while it adds its take to the session file in
-/// `dir`, so two at once each add theirs. It is a file in the system's
-/// temporary folder named for the session folder, so the session folder
-/// holds only takes and its session file; it is left in place, and the
-/// system lets go of the lock when the command ends.
+/// `dir`, so two at once each add theirs: core's
+/// [`timegrapher_core::temp_lock`] for the session folder, which holds
+/// only takes and its session file.
 fn session_lock(dir: &Path) -> Result<fs::File, String> {
-    use std::hash::{Hash, Hasher};
-    let dir = fs::canonicalize(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    dir.hash(&mut h);
-    let p = std::env::temp_dir().join(format!("timegrapher-session-{:016x}.lock", h.finish()));
-    fs::File::create(&p)
-        .and_then(|f| f.lock().map(|()| f))
-        .map_err(|e| format!("{}: {e}", p.display()))
+    timegrapher_core::temp_lock::folder("session", dir)
 }
 
 /// Whether a take recorded with `set` still joins the session file as it

@@ -284,9 +284,11 @@ pub fn compare_pair(a: &State, b: &State, slope: Option<Slope>) -> (Comparison, 
 /// upright positions the higher, or only `a` has one; at equal amplitudes,
 /// or with neither, the fuller-wound by [`wind_rank`], and of two alike
 /// `a` (Max 93 on #2721: the session report, CLI, MCP and the app make
-/// one choice).
+/// one choice). A mean that is not finite counts as no amplitude, so the
+/// choice is the same in either order (Norm 102, #2747).
 pub fn is_fuller(a: &State, b: &State) -> bool {
-    match (side(a).amplitude_deg, side(b).amplitude_deg) {
+    let amplitude = |s: &State| side(s).amplitude_deg.filter(|x| x.is_finite());
+    match (amplitude(a), amplitude(b)) {
         (Some(x), Some(y)) if x != y => x > y,
         (Some(_), None) => true,
         (None, Some(_)) => false,
