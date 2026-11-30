@@ -9,7 +9,7 @@
 path = "junit.xml"
 
 
-# Pull requests on macOS and Windows (ci.yml) leave out the 18 heaviest
+# Pull requests on macOS and Windows (ci.yml) leave out the 19 heaviest
 # pure-maths tests: each builds a synthetic watch's sound in memory and
 # checks core's numbers, with no files, devices, threads of the app or
 # drawing, so on a pull request Linux runs them for every platform. Every
@@ -42,6 +42,7 @@ not (
         | test(=beats::tests::a_dropout_the_tracker_follows_noise_through_keeps_the_sides)
         | test(=live::tests::a_watch_heard_briefly_after_the_stand_noise_is_no_watch_live_or_saved)
         | test(=steady_views::tests::a_once_a_minute_swing_gives_every_view)
-        | test(=live::relock_tests::a_right_lock_is_never_let_go)))
+        | test(=live::relock_tests::a_right_lock_is_never_let_go)
+        | test(=poise_correction::tests::a1_to_a9_the_range_and_place_hold_the_truth)))
 )
 """
