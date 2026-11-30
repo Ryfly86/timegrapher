@@ -205,6 +205,21 @@ impl TimegrapherApp {
         self.bench.test.guided_earlier_file = file;
     }
 
+    /// Compare With's work on every frame, whichever panes show: a take
+    /// read to compare with lands, so Start Test never waits on a read
+    /// already done (#2411), and a test set up against another watch
+    /// than the one picked now is searched for again.
+    pub(super) fn compare_with_each_frame(&mut self, ctx: &egui::Context) {
+        self.poll_compare_take();
+        if self.bench.test.compare_take.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        self.find_full_wind();
+        if let Some(wait) = self.full_wind_recheck(guided::unix_now()) {
+            ctx.request_repaint_after(wait);
+        }
+    }
+
     /// Read the take in `dir` to compare with, in the background, as the
     /// take on show is read: its beat rate and lift.
     pub(super) fn read_compare_take(&mut self, dir: PathBuf) {
