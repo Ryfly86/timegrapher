@@ -818,4 +818,35 @@ mod tests {
             }
         }
     }
+
+    /// A window that ends just after the first check where the floor acts
+    /// (forward), then one that runs on from it: the state rebuilt there
+    /// holds the floored older output, so every kept pass keeps every bit
+    /// (Norm 76).
+    #[test]
+    fn a_reload_on_the_check_where_the_floor_first_acts_keeps_every_bit() {
+        let tick = sine(3000.0, 4800);
+        let mut x: Vec<f32> = tick.iter().map(|v| v * 0.3).collect();
+        x.extend(std::iter::repeat_n(0.0f32, 4 * 48_000));
+        let full = passes_by_sample(&x, 0, FS, 1500.0);
+        let y: Vec<f64> = full[0].iter().map(|&b| f64::from_bits(b)).collect();
+        let c = (2..y.len())
+            .find(|&c| {
+                ring_check_at(c as u64, false)
+                    && y[c - 1] != 0.0
+                    && y[c - 1].abs() < RING_FLOOR
+                    && y[c - 2].abs() < RING_FLOOR
+            })
+            .expect("a check where the floor acts");
+        for (s0, e1) in [(0usize, c + 1), (100, c + 1), (0, c + 2)] {
+            let mut reuse = Highpass4Reuse::default();
+            reuse.run(&x[s0..e1], s0 as u64, FS, 1500.0);
+            let w = &x[s0 + 50..e1 + 1000];
+            reuse.run(w, (s0 + 50) as u64, FS, 1500.0);
+            assert!(
+                keeps_every_pass(&reuse, w, (s0 + 50) as u64, FS),
+                "{s0} {e1}"
+            );
+        }
+    }
 }
