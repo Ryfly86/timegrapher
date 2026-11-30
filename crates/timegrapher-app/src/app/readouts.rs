@@ -2079,6 +2079,8 @@ impl TimegrapherApp {
         // A stretch with no beat at all: the cards' own words, so the strip
         // and the cards give one verdict (#2044). Beats that aren't
         // regular, or noise in a settle (#1944): why there is no watch.
+        // The hover explains the line's own reason (#2119); the line under
+        // it speaks of the whole sound once it is over, never "so far".
         let reading = self.reading();
         let (line, below, hover) = match reading.as_ref().and_then(|r| self.waiting(Some(r))) {
             Some((title, text)) => (title, text, None),
@@ -2087,10 +2089,12 @@ impl TimegrapherApp {
                     || timegrapher_core::beats::no_regular_beat_text(None, None),
                     no_regular_beat,
                 ),
-                "The sound so far has no beats at regular intervals. The readings and \
-                 charts appear once a regular beat is found."
-                    .to_string(),
-                Some(*help::NO_REGULAR_BEAT),
+                no_watch_below(self.running()).to_string(),
+                reading
+                    .as_ref()
+                    .and_then(|r| measure::no_watch_reason_in(&r.caveats))
+                    .unwrap_or_default()
+                    .why_text(),
             ),
         };
         ui.add_space((ui.available_height() * 0.16).clamp(16.0, 110.0));
@@ -2797,6 +2801,19 @@ struct SparkKept {
     seconds: Vec<(i64, TrendPoint)>,
 }
 
+/// The line under the strip's no-watch sentence: while listening, what
+/// comes once a regular beat is found; once stopped or opened, that none
+/// was found in the whole sound, as nothing more will come (#2119).
+pub(super) fn no_watch_below(listening: bool) -> &'static str {
+    if listening {
+        "The sound so far has no beats at regular intervals. The readings and charts \
+         appear once a regular beat is found."
+    } else {
+        "No regular beat was found anywhere in this recording, so it has no readings or \
+         charts."
+    }
+}
+
 /// Whether `r` reads no watch only because no regular run of its beats
 /// lasted long enough (core's `NoWatchReason::beats_were_regular`): its
 /// beats are a watch's, so the strip shows them (Walter 46 on #2311).
@@ -2806,13 +2823,16 @@ pub(super) fn beats_were_regular(r: &LiveReading) -> bool {
 }
 
 /// The hover under a no-watch reading's title: core's reason, then why
-/// beats that scatter are no watch. Beats regular but too short to read
+/// that reason, and no other, means no watch (core's
+/// `NoWatchReason::why_text`, #2119). Beats regular but too short to read
 /// are not scattered, so that reason stands alone (Hugh on #2311).
 pub(super) fn no_watch_hover(r: Option<&LiveReading>) -> String {
-    let why = r.map(no_regular_beat).unwrap_or_default();
-    if r.is_some_and(beats_were_regular) {
-        format!("{why}.")
-    } else {
-        format!("{why}.\n\n{}", *help::NO_REGULAR_BEAT)
+    let said = r.map(no_regular_beat);
+    let reason = r.and_then(|r| measure::no_watch_reason_in(&r.caveats));
+    let why = reason.unwrap_or_default().why_text();
+    match (said, why) {
+        (Some(said), Some(why)) => format!("{said}.\n\n{why}"),
+        (Some(said), None) => format!("{said}."),
+        (None, why) => why.unwrap_or_default(),
     }
 }

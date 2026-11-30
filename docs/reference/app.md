@@ -653,7 +653,12 @@ sounds that might be beats as faint dots, under the line **No regular
 beat found yet. The faint dots are sounds that might be beats.** Nothing
 is measured from them; the readings and charts appear once a regular
 beat is found. With nothing heard at all, one card says so in the
-strip's place.
+strip's place. With beats heard but no faint dots to draw, that card
+gives the no-regular-beat sentence, with its reason's hover as on the
+cards: while listening it
+says the readings and charts appear once a regular beat is found; once
+stopped or opened, that no regular beat was found anywhere in the
+recording (#2119).
 
 **Long takes.** Listening carries on while the window is hidden behind
 other windows, minimised, or with the screen locked or switched off: the
@@ -2486,7 +2491,10 @@ alike; with no beat at all, the strip's place says the cards' wait in
 the same words, not "No regular beat found" (#2044).
 Stopped during a settle, the Rate card says "Before the Move".
 With no regular beat, the reading cards say "No Regular Beat" there, with
-the full sentence and the timing scatter in the hover. A regular beat
+the full sentence in the hover and why its own reason means no watch
+(core's `NoWatchReason::why_text`): the timing scatter for a scatter, the
+beats' averaged sound for no unlock or drop, nothing more for a run too
+short (#2119). A regular beat
 heard after noise or silence, at launch or a New Session, says "Finding
 the Beat" instead, never that verdict, until the stretch it is judged
 over is mostly the watch's: the last 20 s (`live::FINDING_S`), or the

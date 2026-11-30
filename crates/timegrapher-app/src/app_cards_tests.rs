@@ -2112,3 +2112,91 @@ fn trace_colours_painted(app: &TimegrapherApp, ctx: &egui::Context) -> (String, 
     });
     (painted_text(&out), traced)
 }
+
+/// No regular beat because the beats' sound shows no unlock or drop
+/// (#2119): the cards' hover explains that reason, not the timing
+/// scatter, which is another verdict.
+#[test]
+fn a_no_watch_hover_explains_its_own_reason() {
+    use super::readouts::no_watch_hover;
+    use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
+    use timegrapher_core::measure::{Caveat, NoWatchReason};
+    let mut r = LiveAnalyzer::new(48_000, LiveConfig::default()).reading(2.0);
+    r.caveats = vec![Caveat::NoWatch {
+        reason: NoWatchReason::NoBeatSound,
+    }];
+    let why = NoWatchReason::NoBeatSound.why_text().expect("a reason");
+    assert_eq!(
+        no_watch_hover(Some(&r)),
+        format!(
+            "No regular beat found (neither the Tick's nor the Tock's sound shows an unlock \
+             or a drop).\n\n{why}"
+        )
+    );
+    assert!(!no_watch_hover(Some(&r)).contains("scatter"));
+}
+
+/// An opened recording whose beats scatter like noise (#2119): the
+/// strip's no-watch card speaks of the whole recording, as nothing more
+/// will come, never of "the sound so far"; listening, it still says what
+/// comes once a regular beat is found.
+#[test]
+fn an_opened_recording_with_no_regular_beat_is_not_read_so_far() {
+    use super::readouts::no_watch_below;
+    use timegrapher_core::beats::Beat;
+    use timegrapher_core::measure::{self, NoWatchReason};
+    let ctx = themed();
+    let mut app = synthetic(30.0, 5.0);
+    let mut seed = 2_119_u32;
+    let beats = (0..480_i64)
+        .map(|i| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let jitter = ((seed >> 8) as f64 / (1 << 24) as f64 - 0.5) * 0.03;
+            Beat {
+                index: i,
+                time: 0.5 + i as f64 * 0.125 + jitter,
+                quality: 1.0,
+            }
+        })
+        .collect();
+    let log = timegrapher_core::stream::BeatLog {
+        lock_template_kept: false,
+        rate_guessed: false,
+        sample_rate: 48_000,
+        duration_s: 61.0,
+        bph: 28_800,
+        lift_deg: 52.0,
+        escapement: Default::default(),
+        beats,
+        amplitude_windows: Vec::new(),
+        clipped_beats: Vec::new(),
+        clipped_samples: 0,
+        jumps: Vec::new(),
+        sided: Vec::new(),
+        by_count: Vec::new(),
+        snippets: Vec::new(),
+    };
+    app.bench.recording.live = Some(timegrapher_core::live::LiveAnalyzer::from_log(
+        log,
+        timegrapher_core::live::LiveConfig::default(),
+    ));
+    app.bench.results.trend.clear();
+    assert!(!app.running());
+    assert!(app.no_watch_yet());
+    let r = app.reading().expect("a reading");
+    assert_eq!(
+        measure::no_watch_reason_in(&r.caveats),
+        Some(NoWatchReason::Scatter)
+    );
+    let out = ctx.run(screen(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| app.no_watch(ui));
+    });
+    let said = painted_text(&out).replace('\n', " ");
+    assert!(
+        said.contains("No regular beat found (timing scatter"),
+        "{said}"
+    );
+    assert!(said.contains(no_watch_below(false)), "{said}");
+    assert!(!said.contains("so far"), "{said}");
+    assert!(no_watch_below(true).contains("so far"));
+}
