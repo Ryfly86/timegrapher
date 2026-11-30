@@ -737,6 +737,22 @@ fn a_watch_starts_from_its_calibres_balance_until_it_keeps_its_own() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// The kind's drop-down shows the hover for the balance drawn: a
+/// calibre's nuts are named there (Trevor 173 on #2748).
+#[test]
+fn the_kind_drop_downs_hover_names_the_calibres_parts() {
+    let mut inp = input(Some(Balance::new(Kind::Nuts)));
+    inp.from_calibre = Some("Rolex 3135".into());
+    let (shapes, _, _) = drawn(&inp, None, 420.0, &[]);
+    let at = text_at(&shapes, "Nuts");
+    let over = vec![egui::Event::PointerMoved(at)];
+    let (shapes, _, _) = drawn(&inp, None, 420.0, &[over, vec![], vec![], vec![]]);
+    let want = kind_hint(Kind::Nuts, Some("Rolex 3135"));
+    assert!(want.contains("nuts evenly spaced"));
+    let words: Vec<String> = texts(&shapes).into_iter().map(|t| t.0).collect();
+    assert!(words.contains(&want), "{words:?}");
+}
+
 /// A calibre with turning weights names them in the hover (Hugh 86 on
 /// #2748).
 #[test]
