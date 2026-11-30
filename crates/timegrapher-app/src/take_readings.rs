@@ -100,7 +100,14 @@ impl Queue {
             return false;
         }
         match job {
-            Job::Reading(dir, at) => w.readings.push_back((dir, at)),
+            // Asked again while it still waits (the library read again
+            // as Settings opens, say): read once, at the newer revision,
+            // where it waited, so it fills in as it is read rather than
+            // after every take is read twice (#2658).
+            Job::Reading(dir, at) => match w.readings.iter_mut().find(|(d, _)| *d == dir) {
+                Some(waiting) => waiting.1 = at,
+                None => w.readings.push_back((dir, at)),
+            },
             Job::Clock(dir, drops) if drops >= w.drops => w.clocks.push_back(dir),
             Job::Clock(..) => {}
         }
@@ -1068,5 +1075,86 @@ mod tests {
         x.want_clocks(std::slice::from_ref(&dir), &ctx);
         assert_eq!(x.clocks_waiting(), 1);
         assert!(x.asked_under(&dir));
+    }
+
+    /// The takes' readings waiting on the reading thread, in order, with
+    /// the revision each was asked at.
+    fn queued(x: &TakeReadings) -> Vec<(PathBuf, ReadingsRevision)> {
+        let w = x.work.as_ref().unwrap().queue.jobs.lock().unwrap();
+        w.readings.iter().cloned().collect()
+    }
+
+    /// Wait until the readings waiting on the reading thread are `want`,
+    /// in order: a count alone could pass on the way there (Trevor 151).
+    fn wait_queued(x: &TakeReadings, want: &[(PathBuf, ReadingsRevision)]) {
+        for _ in 0..500 {
+            if queued(x) == want {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(queued(x), want);
+    }
+
+    /// A take asked again while it still waits to be read (the library is
+    /// read again as Settings opens) is read once, at the newer revision,
+    /// where it waited: not queued again behind every take, each read
+    /// twice and none filled in until the first round is done (#2658).
+    #[test]
+    fn a_take_asked_again_while_it_waits_is_read_once() {
+        let (mut lib, base) = library("asked-again-waiting");
+        let one = lib.readings_revision();
+        lib.scan();
+        let two = lib.readings_revision();
+        let (a, b, c) = (base.join("a"), base.join("b"), base.join("c"));
+        let ctx = egui::Context::default();
+        let mut x = TakeReadings::default();
+        // Hold the reading thread at the start of its first take, a.
+        let held = x.now();
+        let guard = held.lock().unwrap();
+        for d in [&a, &b, &c] {
+            x.want(d, &one, &ctx);
+        }
+        wait_queued(&x, &[(b.clone(), one.clone()), (c.clone(), one.clone())]);
+        // Settings opens: the library is read again, and every take asked
+        // for again.
+        for d in [&a, &b, &c] {
+            x.want(d, &two, &ctx);
+        }
+        // a, being read, is read again after; b and c wait where they were.
+        wait_queued(
+            &x,
+            &[
+                (b.clone(), two.clone()),
+                (c.clone(), two.clone()),
+                (a.clone(), two.clone()),
+            ],
+        );
+        drop(guard);
+        x.wait();
+        for d in [&a, &b, &c] {
+            assert!(matches!(x.of(d), Some(TakeReading::Read(Err(_)))), "{d:?}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A reading asked again while it waits in the queue takes the newer
+    /// revision in its place; another take's goes at the end.
+    #[test]
+    fn the_queue_keeps_one_job_per_take() {
+        let (mut lib, base) = library("queue-one-per-take");
+        let one = lib.readings_revision();
+        lib.scan();
+        let two = lib.readings_revision();
+        let (a, b) = (PathBuf::from("a"), PathBuf::from("b"));
+        let q = Queue::default();
+        assert!(q.push(Job::Reading(a.clone(), one.clone())));
+        assert!(q.push(Job::Reading(b.clone(), one.clone())));
+        assert!(q.push(Job::Reading(a.clone(), two.clone())));
+        let w = q.jobs.lock().unwrap();
+        let got: Vec<_> = w.readings.iter().cloned().collect();
+        assert_eq!(got, [(a, two), (b, one)]);
+        drop(w);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
