@@ -2198,5 +2198,9 @@ fn an_opened_recording_with_no_regular_beat_is_not_read_so_far() {
     );
     assert!(said.contains(no_watch_below(false)), "{said}");
     assert!(!said.contains("so far"), "{said}");
+    assert_eq!(
+        no_watch_below(false),
+        "No regular beat was found anywhere in this take, so it has no readings or charts."
+    );
     assert!(no_watch_below(true).contains("so far"));
 }

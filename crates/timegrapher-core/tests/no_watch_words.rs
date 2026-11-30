@@ -42,8 +42,9 @@ fn the_hover_explains_its_own_reason_only() {
     assert_eq!(
         sound,
         format!(
-            "A watch's beat sounds an unlock and a drop. Averaged, the sounds found show \
-             neither, on the Tick's side or the Tock's, as on an empty stand. {shown}"
+            "A watch's beat sounds an unlock and a drop, and averaging the beats found \
+             brings at least one of them out on the Tick's side or the Tock's. Here, as on \
+             an empty stand, neither shows. {shown}"
         )
     );
     // Not the scatter's reason: that is another verdict.

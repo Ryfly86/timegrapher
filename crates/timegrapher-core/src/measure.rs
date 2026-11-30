@@ -523,9 +523,9 @@ impl NoWatchReason {
                  empty stand, where it is about 5%.",
                 crate::beats::NO_WATCH_JITTER_FRACTION * 100.0
             ),
-            NoWatchReason::NoBeatSound => "A watch's beat sounds an unlock and a drop. \
-                 Averaged, the sounds found show neither, on the Tick's side or the Tock's, as \
-                 on an empty stand."
+            NoWatchReason::NoBeatSound => "A watch's beat sounds an unlock and a drop, and \
+                 averaging the beats found brings at least one of them out on the Tick's side \
+                 or the Tock's. Here, as on an empty stand, neither shows."
                 .into(),
             NoWatchReason::TooShort => return None,
         };

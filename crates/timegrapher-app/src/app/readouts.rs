@@ -2809,8 +2809,7 @@ pub(super) fn no_watch_below(listening: bool) -> &'static str {
         "The sound so far has no beats at regular intervals. The readings and charts \
          appear once a regular beat is found."
     } else {
-        "No regular beat was found anywhere in this recording, so it has no readings or \
-         charts."
+        "No regular beat was found anywhere in this take, so it has no readings or charts."
     }
 }
 

@@ -658,7 +658,7 @@ gives the no-regular-beat sentence, with its reason's hover as on the
 cards: while listening it
 says the readings and charts appear once a regular beat is found; once
 stopped or opened, that no regular beat was found anywhere in the
-recording (#2119).
+take (#2119).
 
 **Long takes.** Listening carries on while the window is hidden behind
 other windows, minimised, or with the screen locked or switched off: the
