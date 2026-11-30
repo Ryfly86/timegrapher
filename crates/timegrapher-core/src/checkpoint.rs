@@ -70,6 +70,11 @@ pub struct Part {
     /// The windows' sides the amplitude gate left out (`rows`: the
     /// windows with one).
     pub culled: PartFile,
+    /// The window sides and profiles whose drop was not apart from the
+    /// sound before it (`rows`: its rows; #2641). None in parts written
+    /// before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_apart: Option<PartFile>,
 }
 
 /// One file of a part, as written.
@@ -275,13 +280,18 @@ impl Writer {
                 windows.iter().filter(|w| w.has_culled()).count(),
                 gz(analysis_take::culled_csv(&windows).as_bytes())?,
             ),
+            {
+                let csv = analysis_take::not_apart_csv(&windows, profiles);
+                let rows = csv.lines().count() - 1;
+                (analysis_take::NOT_APART, rows, gz(csv.as_bytes())?)
+            },
         ];
         self.make_dir()?;
         for (kind, _, bytes) in &files {
             crate::library::write_atomic(&self.dir.join(part_name(i, kind)), bytes)?;
         }
         sync_folder(&self.dir)?;
-        let [b, w, p, c] = files.map(|(_, rows, bytes)| PartFile {
+        let [b, w, p, c, a] = files.map(|(_, rows, bytes)| PartFile {
             rows,
             bytes: bytes.len() as u64,
             sha256: sha256_hex(&bytes),
@@ -306,6 +316,7 @@ impl Writer {
             windows: w,
             profiles: p,
             culled: c,
+            not_apart: Some(a),
         });
         if let Err(e) = self.write_header() {
             // Not listed: written again, under the same names, next time.
@@ -545,14 +556,25 @@ fn read_part(dir: &Path, i: usize, part: &Part, bph: u32) -> io::Result<Rows> {
         String::from_utf8(load(kind, f)?).map_err(|e| invalid(format!("{}: {e}", at(kind))))
     };
     let bad = |kind: &'static str| move |e: String| invalid(format!("{}: {e}", at(kind)));
-    use analysis_take::{BEATS, CULLED, PROFILES, WINDOWS};
+    use analysis_take::{BEATS, CULLED, NOT_APART, PROFILES, WINDOWS};
     let (beats, clipped) =
         analysis_take::parse_beats(&text(BEATS, &part.beats)?, bph).map_err(bad(BEATS))?;
     let mut windows =
         analysis_take::parse_windows(&text(WINDOWS, &part.windows)?).map_err(bad(WINDOWS))?;
     analysis_take::parse_culled(&text(CULLED, &part.culled)?, &mut windows).map_err(bad(CULLED))?;
-    let profiles =
+    let mut profiles =
         analysis_take::parse_profiles(&load(PROFILES, &part.profiles)?).map_err(bad(PROFILES))?;
+    if let Some(f) = &part.not_apart {
+        let csv = text(NOT_APART, f)?;
+        if csv.lines().count().saturating_sub(1) != f.rows {
+            return Err(invalid(format!(
+                "{} doesn't hold the rows {HEADER} lists",
+                at(NOT_APART)
+            )));
+        }
+        analysis_take::parse_not_apart(&csv, &mut windows, &mut profiles)
+            .map_err(bad(NOT_APART))?;
+    }
     let culled = windows.iter().filter(|w| w.has_culled()).count();
     for (kind, want, got) in [
         (BEATS, part.beats.rows, beats.len()),

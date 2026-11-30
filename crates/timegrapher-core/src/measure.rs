@@ -694,6 +694,39 @@ fn faint_sides_text(sides: usize, windows: usize) -> String {
     )
 }
 
+/// [`Caveat::DropNotApart`] as a sentence, for `sides` sides in `windows`
+/// windows (#2641; Hugh to word).
+fn not_apart_text(sides: usize, windows: usize) -> String {
+    let they = if sides == 1 { "It is" } else { "They are" };
+    let whose = if windows == 1 {
+        "that window's"
+    } else {
+        "those windows'"
+    };
+    format!(
+        "{sides} side{} in {windows} window{} had a drop that could not be told apart from \
+         the sound before it. {they} left out of {whose} amplitude; the unlock beat error \
+         still uses them.",
+        plural(sides),
+        plural(windows),
+    )
+}
+
+/// Whether most of one side's `amplitude_windows` had a drop not apart
+/// from the sound before it, and if so [`Caveat::DropNotApart`] with every
+/// such side and window (#2641, Norm's ruling).
+pub fn drop_not_apart(amplitude_windows: &[&crate::amplitude::AmplitudeWindow]) -> Option<Caveat> {
+    let apart = amplitude_windows.iter().map(|w| w.not_apart().map(|e| e.is_some()));
+    let per_side = [0, 1].map(|k| apart.clone().filter(|a| a[k]).count());
+    let n = amplitude_windows.len();
+    let sides = per_side[0] + per_side[1];
+    let windows = apart.filter(|a| a.contains(&true)).count();
+    per_side
+        .iter()
+        .any(|&c| 2 * c > n)
+        .then_some(Caveat::DropNotApart { sides, windows })
+}
+
 /// The range a side's amplitude is read in, as the out-of-range words
 /// give it: "100° to 380°".
 fn amplitude_range_words() -> String {
@@ -989,6 +1022,11 @@ pub enum Caveat {
     /// of the same side's in its chunk: too faint to tell its unlock from
     /// noise (#1738). They give no amplitude and no unlock beat error.
     FaintSidesWithheld { sides: usize, windows: usize },
+    /// In most of one side's windows, the drop was not apart from the
+    /// sound before it ([`crate::amplitude::Edges::not_apart`], #2641):
+    /// `sides` window sides, in `windows` windows, give no amplitude,
+    /// while their edges still count for the unlock beat error.
+    DropNotApart { sides: usize, windows: usize },
     /// The reading gives no amplitude, and `sides` window sides, in
     /// `windows` windows, had their edges found but read outside
     /// [`crate::amplitude::MIN_AMPLITUDE_DEG`] to
@@ -1100,7 +1138,9 @@ impl Caveat {
             Caveat::LiftUnknown | Caveat::Clipped { .. } | Caveat::FaintSidesWithheld { .. } => {
                 &[Amplitude, BeatError]
             }
-            Caveat::CoaxialEstimate | Caveat::AmplitudeOutOfRange(_) => &[Amplitude],
+            Caveat::CoaxialEstimate
+            | Caveat::AmplitudeOutOfRange(_)
+            | Caveat::DropNotApart { .. } => &[Amplitude],
             Caveat::SidesByCount { .. }
             | Caveat::BeatErrorAsSize
             | Caveat::BeatErrorFromDrop { .. }
@@ -1175,6 +1215,9 @@ impl Caveat {
             Caveat::FaintSidesWithheld { sides, .. } => {
                 format!("{sides} faint side{} left out", plural(*sides))
             }
+            Caveat::DropNotApart { sides, .. } => {
+                format!("{sides} side{} with no separate drop", plural(*sides))
+            }
             Caveat::AmplitudeOutOfRange(_) => out_of_range_short(lift_deg),
             Caveat::SetRateDisagrees { heard } => format!("{heard} bph heard"),
             Caveat::OtherRateHeard { heard } => format!("{heard} bph heard"),
@@ -1236,6 +1279,7 @@ impl Caveat {
             Caveat::BeatErrorFromDrop { why } => why.sentence().to_string(),
             Caveat::CoaxialBeatError { why } => coaxial_beat_error_long(*why),
             Caveat::FaintSidesWithheld { sides, windows } => faint_sides_text(*sides, *windows),
+            Caveat::DropNotApart { sides, windows } => not_apart_text(*sides, *windows),
             Caveat::AmplitudeOutOfRange(c) => out_of_range_text(*c, lift_deg),
             Caveat::SetRateDisagrees { heard } => format!("The beat rate set differs from the {heard} bph heard."),
             Caveat::OtherRateHeard { heard } => format!("The beats here were heard at {heard} bph, not at the beat rate the take is read at, so no readings are given."),
@@ -1379,6 +1423,7 @@ impl Caveat {
             Caveat::BeatErrorUnknownSource { .. } => 19,
             Caveat::ReadingWindows { .. } => 17,
             Caveat::FaintSidesWithheld { .. } => 17,
+            Caveat::DropNotApart { .. } => 17,
             Caveat::AmplitudeOutOfRange(_) => 17,
             Caveat::PeriodMayBeNoise { .. } => 19,
             Caveat::PeriodSearchUncalibrated { .. } => 19,
@@ -1747,6 +1792,10 @@ pub fn assess_in(
     let windows = faint.filter(|f| f.contains(&true)).count();
     if sides > 0 && c.watch_heard {
         caveats.push(Caveat::FaintSidesWithheld { sides, windows });
+    }
+    // Most of a side's drops not apart from the sound before them (#2641).
+    if let Some(c) = drop_not_apart(amplitude_windows).filter(|_| c.watch_heard) {
+        caveats.push(c);
     }
     // Why no window gives an amplitude, where its sides read out of range
     // (#2578).

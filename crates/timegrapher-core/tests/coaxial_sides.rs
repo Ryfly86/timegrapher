@@ -317,3 +317,44 @@ fn live_locks_on_to_a_co_axial_with_its_own_sides() {
         .count();
     assert!(far * 100 <= early.len(), "{far} of {}", early.len());
 }
+
+/// A co-axial whose even side has a loud sound 1.2 ms before its drop,
+/// the drop standing at 0.6 of it, that sound ringing on for `decay_s`
+/// (#2641): long enough, and the envelope never dips below half the drop's
+/// height between the two; short, and it dips clear.
+fn loud_before_the_drop(decay_s: f64) -> (SynthConfig, BeatLog) {
+    // At 300° and a 36° lift the unlock comes 6.37 ms before the drop at
+    // 21,600 bph, so the impulse 1.2 ms before it sits 0.81 of the way.
+    let to_drop_s = 1.0 / 3.0 / std::f64::consts::PI * (LIFT_DEG / 600.0).asin();
+    let mut synth = SynthConfig {
+        duration_s: 60.0,
+        bph: BPH,
+        lift_deg: LIFT_DEG,
+        seed: 5,
+        impulse_at: 1.0 - 0.0012 / to_drop_s,
+        odd_impulse_at: Some(0.3),
+        odd_gains: Some([0.3, 0.3, 1.0]),
+        gain_jitter: 0.05,
+        ..Default::default()
+    };
+    synth.sounds[1].gain = 1.0;
+    synth.sounds[1].decay_s = decay_s;
+    synth.sounds[2].gain = 0.6;
+    let audio = generate(&synth, |_| 300.0, |_| 0.0);
+    let log = analyze_samples(&audio.samples, synth.sample_rate, &cfg(Escapement::CoAxial));
+    (synth, log)
+}
+
+#[test]
+#[ignore]
+fn probe_loud_before_the_drop() {
+    for decay in [0.0015, 0.0002] {
+        let (_, log) = loud_before_the_drop(decay);
+        for w in log.amplitude_windows.iter().take(6) {
+            println!(
+                "decay {decay}: even {:?} {:?} {:?} na {:?} culled {:?} | odd {:?} {:?}",
+                w.even_deg, w.even_unlock_ms, w.even_drop_ms, w.not_apart(), w.culled(), w.odd_deg, w.odd_drop_ms
+            );
+        }
+    }
+}
