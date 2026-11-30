@@ -230,11 +230,14 @@ jobs:
       # their own: the key otherwise names the job, and a new key would add a
       # cache while the repository's sit near GitHub's 10 GB limit.
       # Not on the workstation, whose build folder stays warm on its own.
+      # Saved only by a run on main (agents#47, Colin 43): a pull
+      # request's cache sits under its own ref, where no other run can read
+      # it, and pushes main's out of the repository's 10 GB by age.
       - uses: Swatinem/rust-cache@v2
         if: steps.changes.outputs.full != 'false' && runner.environment == 'github-hosted'
         with:
           shared-key: test
-          save-if: ${{ matrix.part != '2/2' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part != '2/2' }}
       - name: ALSA headers for sound input
         if: runner.os == 'Linux' && steps.changes.outputs.full != 'false'
         run: .github/ci/apt-install.sh libasound2-dev
@@ -646,10 +649,12 @@ jobs:
           df -h / | tail -1
       # The workstation keeps its own copy of the audio instead
       # (.github/ci/self_hosted_audio.py), so the next step's links are free.
+      # Every run restores it; only a run on main saves it, at the end (the
+      # step "Save the corpus audio cache (main)"), as the rust caches.
       - name: Corpus audio cache
         id: audio
         if: steps.changes.outputs.full != 'false' && runner.environment == 'github-hosted'
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: |
             corpus/takes/**/*.flac
@@ -677,12 +682,12 @@ jobs:
       # The three checks share one cache, the one the single regress job
       # kept before they were split (the repository's caches are near
       # GitHub's 10 GB limit with the corpus audio). Only the app check,
-      # which builds the most, saves it.
+      # which builds the most, saves it, and only on main, as the test cache.
       - uses: Swatinem/rust-cache@v2
         if: steps.changes.outputs.full != 'false' && runner.environment == 'github-hosted'
         with:
           shared-key: regress
-          save-if: ${{ matrix.check == 'app' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.check == 'app' }}
       - name: Build
         if: steps.changes.outputs.full != 'false'
         run: cargo build --locked --release -p timegrapher-cli --no-default-features
@@ -790,6 +795,17 @@ jobs:
       - name: Keep the corpus audio on the workstation
         if: success() && steps.changes.outputs.full != 'false' && runner.environment == 'self-hosted'
         run: python3 .github/ci/self_hosted_audio.py keep "$OTG_CACHE/corpus-audio" corpus/takes
+      # Where actions/cache saved before, at the end of a passing job and
+      # after the example take's audio is gone, but only on main and only
+      # when the restore missed this corpus.json's key (a pull request's
+      # copy would sit under its own ref, unread, and push main's out).
+      - name: Save the corpus audio cache (main)
+        if: success() && github.ref == 'refs/heads/main' && steps.changes.outputs.full != 'false' && runner.environment == 'github-hosted' && steps.audio.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            corpus/takes/**/*.flac
+          key: ${{ steps.audio.outputs.cache-primary-key }}
       - name: Summary
         if: always()
         run: |
