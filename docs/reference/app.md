@@ -1955,7 +1955,10 @@ public test corpus. The zip holds the excerpt and `analyze --json` of it
 `results/app.json`, the log and crash records from the last week and the
 stored clock corrections, with the home folder, user name and host name
 removed. Saving opens the zip's folder and the matching GitHub form; the app
-sends nothing itself.
+sends nothing itself. While **Move Watches…** moves the folder a take is in,
+the window reads none of its sound and says so where the waveform goes (a
+waveform already shown stays); once the move ends, the window reads and saves
+the take where it went (#2763, #2764).
 
 **Appearance.** In Settings, under General: Auto follows the desktop's
 light or dark setting; Light and Dark override it.
