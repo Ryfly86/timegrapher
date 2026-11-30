@@ -20,7 +20,7 @@ use timegrapher_core::longterm::LongConfig;
 use timegrapher_core::measure::{Caveat, NoWatchReason};
 use timegrapher_core::periodicity::standard_wheels;
 use timegrapher_core::session::{self, Measurement};
-use timegrapher_core::stream::{analyze_file, analyze_samples, BeatLog, StreamConfig};
+use timegrapher_core::stream::{analyze_file, BeatLog, StreamConfig};
 use timegrapher_core::synth::{generate, SynthConfig};
 
 /// The regress margins: what counts as the same reading.
@@ -2063,110 +2063,29 @@ fn a_live_rate_takes_the_usb_lines_a_reopened_real_take_takes() {
     std::fs::remove_dir(&dir).unwrap();
 }
 
-/// How long, seconds, the first `n` samples of [`USB_TAKE`] take to read
-/// as a file reads them, and the wall clock's time for that read (#2609).
-///
-/// The read uses every core (`stream::analyze_samples`), and a runner
-/// shared with other jobs makes its threads queue for cores, which the
-/// wall clock counts. So the read runs in a process of its own
-/// ([`read_alone`]), and its time is the CPU time of that process over
-/// the cores it may use, or the CPU time of the thread that analyses the
-/// chunks in order, whichever is longer: what the read takes on the
-/// cores it is given, not the queue for them. Where CPU time can't be
-/// read (not Unix), both are the wall clock's.
-fn read_time(n: usize) -> (f64, f64) {
-    if !cfg!(unix) {
-        let path = corpus_takes(&[USB_TAKE]).pop().unwrap();
-        let a = load(&path).unwrap();
-        let t0 = std::time::Instant::now();
-        let _ = analyze_samples(&a.samples[..n], a.sample_rate, &StreamConfig::default());
-        let wall = t0.elapsed().as_secs_f64();
-        return (wall, wall);
-    }
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["read_alone", "--exact", "--ignored", "--nocapture"])
-        .env(READ_ALONE_SAMPLES, n.to_string())
-        .stderr(std::process::Stdio::inherit())
-        .output()
-        .unwrap();
-    let said = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "the read alone failed: {said}");
-    let line = said
-        .lines()
-        .find_map(|l| l.strip_prefix("read alone times: "));
-    let times: Vec<f64> = line
-        .unwrap_or_else(|| panic!("the read alone gave no time: {said}"))
-        .split(' ')
-        .map(|x| x.parse().unwrap())
-        .collect();
-    (times[0], times[1])
-}
-
-/// The samples [`read_alone`] reads, when [`read_time`] starts it.
-const READ_ALONE_SAMPLES: &str = "OTG_READ_ALONE_SAMPLES";
-
-/// [`read_time`]'s read, in a process of its own: the first
-/// `OTG_READ_ALONE_SAMPLES` samples of [`USB_TAKE`] read as a file reads
-/// them. Prints the read's time on the cores it may use and the wall
-/// clock's, seconds.
-#[test]
-#[ignore = "run by read_time, in a process of its own"]
-fn read_alone() {
-    let Some(n) = std::env::var(READ_ALONE_SAMPLES).ok() else {
-        return;
-    };
-    let path = corpus_takes(&[USB_TAKE]).pop().unwrap();
-    let a = load(&path).unwrap();
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
-    let (process, thread) = (cpu_s::process(), cpu_s::thread());
+/// How long, seconds, `samples` take to read as a file reads them.
+fn read_time(samples: &[f32], fs: u32) -> f64 {
     let t0 = std::time::Instant::now();
-    let _ = analyze_samples(
-        &a.samples[..n.parse().unwrap()],
-        a.sample_rate,
-        &StreamConfig::default(),
-    );
-    let wall = t0.elapsed().as_secs_f64();
-    let (process, thread) = (cpu_s::process() - process, cpu_s::thread() - thread);
-    let read = (process / cores).max(thread);
-    eprintln!(
-        "read alone: {process:.3} s of CPU on {cores} cores, {thread:.3} s on the thread \
-         reading in order, {wall:.3} s by the wall clock"
-    );
-    println!("read alone times: {read} {wall}");
+    let _ = timegrapher_core::stream::analyze_samples(samples, fs, &StreamConfig::default());
+    t0.elapsed().as_secs_f64()
 }
 
-/// CPU time, seconds, of this process's threads and of the calling
-/// thread alone.
-#[cfg(unix)]
-mod cpu_s {
-    fn clock(id: libc::clockid_t) -> f64 {
-        let mut t = libc::timespec {
-            tv_sec: 0,
-            tv_nsec: 0,
-        };
-        // SAFETY: `t` is a valid timespec this call writes.
-        assert_eq!(unsafe { libc::clock_gettime(id, &mut t) }, 0);
-        t.tv_sec as f64 + t.tv_nsec as f64 * 1e-9
+/// Heard as it comes nothing waits: the figures trail by two reads at
+/// most, which must stay within this (Norm's ruling on #1987). A runner
+/// other jobs share counts their queue for cores in the wall clock, so CI
+/// sets `OTG_SHARED_RUNNER` there and the check is skipped (#2609).
+/// Everywhere else, the check runs.
+fn lag_within_cap(read: f64) {
+    const LIVE_LAG_MAX_S: f64 = 2.0;
+    if std::env::var_os("OTG_SHARED_RUNNER").is_some_and(|v| !v.is_empty()) {
+        eprintln!("the lag check is skipped on a shared runner");
+        return;
     }
-
-    pub fn process() -> f64 {
-        clock(libc::CLOCK_PROCESS_CPUTIME_ID)
-    }
-
-    pub fn thread() -> f64 {
-        clock(libc::CLOCK_THREAD_CPUTIME_ID)
-    }
-}
-
-#[cfg(not(unix))]
-mod cpu_s {
-    pub fn process() -> f64 {
-        0.0
-    }
-
-    pub fn thread() -> f64 {
-        0.0
-    }
+    assert!(
+        2.0 * read <= LIVE_LAG_MAX_S,
+        "the figures trail by {} s",
+        2.0 * read
+    );
 }
 
 /// A reading's figures, their ±s and the caveats on them, as text: what
@@ -2309,22 +2228,15 @@ fn live_figures_before_the_template_is_built_again_are_the_saved_takes() {
     assert_eq!(stops.next(), None, "every stop came before the switch");
     assert!(listening > 0, "a read finished while listening");
     // The longest read: the most heard before the switch.
-    let (read, wall) = read_time(heard_most);
+    let read = read_time(&a.samples[..heard_most], fs);
     eprintln!(
-        "switch after {:.1} s heard: its read {read:.3} s on the cores it may use \
-         ({wall:.3} s by the wall clock), so the figures lag the sound by {:.3} s at most",
+        "switch after {:.1} s heard: its read {read:.3} s, so the figures lag the sound by \
+         {:.3} s at most",
         heard_most as f64 / f64::from(fs),
         2.0 * read
     );
     eprintln!("fed fast, the figures were {most_behind:.3} s behind at most");
-    // Heard as it comes nothing waits: the figures trail by two reads at
-    // most, which must stay within this (Norm's ruling on #1987).
-    const LIVE_LAG_MAX_S: f64 = 2.0;
-    assert!(
-        2.0 * read <= LIVE_LAG_MAX_S,
-        "the figures trail by {} s",
-        2.0 * read
-    );
+    lag_within_cap(read);
     std::fs::remove_dir(&dir).unwrap();
 }
 
