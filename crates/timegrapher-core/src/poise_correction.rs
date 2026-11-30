@@ -23,9 +23,10 @@
 //! gᵀ·cov(g)⁻¹·g is within [`poise_compare::agree_chi2`] (6.18), over
 //! every k whose χ² is within [`CLEAR_SE`]² of the least. The range at a
 //! k is bounded exactly when the trial is seen there, Hᵀ·cov(H)⁻¹·H past
-//! the same 6.18, so one number decides both: the trial counts as seen
-//! by that number at the best k, and a k near it where it is not seen
-//! adds nothing to the union.
+//! the same 6.18, so one number decides both: unseen at any k in that
+//! window, no range is given. A slope's error is common to every test, so
+//! cov(g) = A·Σ·Aᵀ over the tests' joint covariance, cross blocks
+//! included. Tests at two states of wind give no share.
 
 use crate::figure_text::fixed_text;
 use crate::poise::{self, Point, Slope, CLEAR_SE, MIN_SHOWN};
@@ -97,6 +98,11 @@ pub enum NoShare {
     /// The positions scatter more than their ±: χ² at the best k past its
     /// [`CLEAR_SE`] quantile on `dof` degrees of freedom.
     Scatter { chi2: f64, dof: usize },
+    /// The tests fall in different states of wind, as the session report
+    /// groups them ([`poise::by_state`]): the share would rest on the lift
+    /// and on any part that doesn't follow the balance's amplitude (Norm
+    /// 79's amendment on #2672).
+    WindStates,
 }
 
 /// A share of the trial still needed, and where.
@@ -151,7 +157,7 @@ pub enum Outcome {
     /// ([`poise::Withheld::WithinNoise`]), a result.
     Done,
     /// Check 5: the trial did not move the reading clearly, Hᵀ·cov(H)⁻¹·H
-    /// within [`agree_chi2`] at the best k.
+    /// within [`agree_chi2`] at some k in the window.
     NotSeen,
     NoShare {
         #[serde(flatten)]
@@ -163,9 +169,6 @@ pub enum Outcome {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Caveat {
-    /// The tests fall in different states of wind, as the session
-    /// report groups them.
-    WindDiffers,
     /// The last two-amplitude comparison of this watch disagreed
     /// ([`poise_compare::Outcome::Disagree`]).
     PartNotBalance,
@@ -183,7 +186,8 @@ pub struct Correction {
     pub outcome: Outcome,
     /// The best lift scale, where the fits got that far.
     pub lift_scale: Option<f64>,
-    /// Hᵀ·cov(H)⁻¹·H at the best k, held to `seen_chi2`.
+    /// The least Hᵀ·cov(H)⁻¹·H over the lift scales within [`CLEAR_SE`]²
+    /// of the least χ², held to `seen_chi2`.
     pub trial_chi2: Option<f64>,
     /// [`agree_chi2`].
     pub seen_chi2: f64,
@@ -278,12 +282,7 @@ fn caveats(
     slope: Option<Slope>,
     prior: Option<&poise_compare::Outcome>,
 ) -> Vec<Caveat> {
-    use crate::session::wind_key;
     let mut out = Vec::new();
-    let first = wind_key(tests[0].1.wind_h);
-    if tests.iter().any(|(_, s)| wind_key(s.wind_h) != first) {
-        out.push(Caveat::WindDiffers);
-    }
     if matches!(prior, Some(poise_compare::Outcome::Disagree { .. })) {
         out.push(Caveat::PartNotBalance);
     }
@@ -585,7 +584,8 @@ fn screen(tests: &[(Test, &State)]) -> Result<(), NoShare> {
     Ok(())
 }
 
-/// Checks 1 to 5 in order, then the share.
+/// Checks 1 to 3, then the wind states, then checks 4 and 5, then the
+/// share.
 fn judge(tests: &[(Test, &State)], trial: &Trial, slope: Option<Slope>) -> Result<Judged, NoShare> {
     screen(tests)?;
     let no_fit = |test| NoShare::NoFit {
@@ -611,7 +611,20 @@ fn judge(tests: &[(Test, &State)], trial: &Trial, slope: Option<Slope>) -> Resul
             dof,
         });
     }
-    let (k, trial_chi2) = (best.k, best.seen());
+    let first = crate::session::wind_key(tests[0].1.wind_h);
+    if tests
+        .iter()
+        .any(|(_, s)| crate::session::wind_key(s.wind_h) != first)
+    {
+        return Err(NoShare::WindStates);
+    }
+    let t = agree_chi2();
+    let near: Vec<&AtK> = fits
+        .iter()
+        .filter(|f| f.chi2 - best.chi2 <= CLEAR_SE * CLEAR_SE)
+        .collect();
+    let k = best.k;
+    let trial_chi2 = near.iter().map(|f| f.seen()).fold(f64::INFINITY, f64::min);
     let judged = |outcome| Judged {
         outcome,
         k,
@@ -622,17 +635,11 @@ fn judge(tests: &[(Test, &State)], trial: &Trial, slope: Option<Slope>) -> Resul
     if own.is_some_and(|f| f.withheld == Some(poise::Withheld::WithinNoise)) {
         return Ok(judged(Outcome::Done));
     }
-    let t = agree_chi2();
-    let near: Vec<&AtK> = fits
-        .iter()
-        .filter(|f| f.chi2 - best.chi2 <= CLEAR_SE * CLEAR_SE)
-        .collect();
+    // Unseen at any k in the window, that k's range is unbounded, and so
+    // is the union (Norm 79's amendment on #2672).
     if trial_chi2 <= t {
         return Ok(judged(Outcome::NotSeen));
     }
-    // A k near the best at which the trial is not seen has no bounded
-    // range of its own, and adds nothing to the union.
-    let near: Vec<&AtK> = near.into_iter().filter(|f| f.seen() > t).collect();
     Ok(judged(match share(best, &near, trial, t) {
         Some(s) => Outcome::Share(s),
         None => Outcome::NotSeen,
@@ -725,9 +732,15 @@ impl Correction {
     pub fn sentence(&self) -> String {
         match &self.outcome {
             Outcome::Share(s) => self.share_text(s),
-            Outcome::Done => "No heavy spot stands clear of the noise after the trial. Stop \
-                              here, or re-test with more positions."
-                .into(),
+            Outcome::Done => format!(
+                "No heavy spot stands clear of the noise in {}. Stop here, or re-test with more \
+                 positions.",
+                test_name(if self.later.is_some() {
+                    Test::Later
+                } else {
+                    Test::After
+                })
+            ),
             Outcome::NotSeen => "The trial did not move the reading clearly. Make a larger \
                                  trial of the same kind at the same place, then re-test."
                 .into(),
@@ -739,8 +752,8 @@ impl Correction {
         let mut out: Vec<String> = Vec::new();
         if let Some(off) = s.moved_off_deg {
             out.push(format!(
-                "The trial moved the reading {}° from where you made it; the place below \
-                 follows what it did.",
+                "The trial acted {}° from the place you entered, so the place given follows \
+                 where it acted.",
                 fixed_text(off.abs(), 0)
             ));
         }
@@ -754,14 +767,13 @@ impl Correction {
             "clockwise"
         };
         out.push(format!(
-            "Still needed: {} to {} trials' worth, at the place that hangs lowest with {} at \
-             the top ({} ± {}°), {}° {turn} from the trial's place seen from the back.",
+            "Still needed: {} to {} times the trial, {} ± {}° {turn} from the trial's place, \
+             seen from the back. That place hangs lowest with {} at the top.",
             fixed_text(lo, 1),
             fixed_text(hi, 1),
-            poise::hour_code(s.place_deg),
-            fixed_text(s.place_deg, 0),
-            fixed_text(within, 0),
             fixed_text(s.offset_deg.abs(), 0),
+            fixed_text(within, 0),
+            poise::hour_code(s.place_deg),
         ));
         out.push(self.step_text(s));
         out.extend(self.caveat_words());
@@ -777,24 +789,24 @@ impl Correction {
     fn step_text(&self, s: &Share) -> String {
         match (&self.trial.balance, s.screws) {
             (Balance::Rim, _) if s.step <= 0.0 => {
-                "The range reaches 0, so no removal is offered: re-test with more positions.".into()
+                "The range reaches 0, so no removal is offered. Re-test with more positions.".into()
             }
             (Balance::Rim, _) => format!(
-                "Removal can't be undone: remove {} trials' worth there, then re-test.",
+                "Removal can't be undone: remove {} times the trial there, then re-test.",
                 fixed_text(s.step, 1)
             ),
             (Balance::Screws { .. }, Some(w)) => format!(
-                "On the screws at {}° and {}°: {} and {} trials' worth, the same way as the \
+                "On the screws at {}° and {}°: {} and {} times the trial, the same way as the \
                  trial.",
                 fixed_text(w.first_deg, 0),
                 fixed_text(w.second_deg, 0),
                 fixed_text(w.first, 1),
                 fixed_text(w.second, 1),
             ),
-            (Balance::Screws { .. }, None) => format!(
-                "{} trials' worth: no two screws less than 180° apart lie either side of it.",
-                fixed_text(s.step, 1)
-            ),
+            (Balance::Screws { .. }, None) => "No two screws less than 180° apart lie either \
+                                               side of that place, so it can't be split between \
+                                               screws."
+                .into(),
         }
     }
 
@@ -802,7 +814,6 @@ impl Correction {
         let mut out: Vec<String> = Vec::new();
         for c in &self.caveats {
             let w = match c {
-                Caveat::WindDiffers => "Re-test at the same wind as the first test.".into(),
                 Caveat::PartNotBalance => "Part of the position error doesn't follow the \
                                            balance's amplitude. Correcting the poise evens the \
                                            rates out at this amplitude only."
@@ -835,7 +846,9 @@ impl Correction {
                     }
                     Lacks::Amplitude => format!("{lead}: in {name} a position has no amplitude."),
                     Lacks::RateSe => format!("{lead}: in {name} a position's rate has no ±."),
-                    Lacks::Fit => format!("{lead}: {name}'s positions can't fix a heavy spot."),
+                    Lacks::Fit => {
+                        format!("{lead}: in {name}, the positions can't fix a heavy spot.")
+                    }
                 }
             }
             NoShare::NullBand {
@@ -848,6 +861,7 @@ impl Correction {
                 test_name(test),
                 poise_compare::null_band_clause(angle_deg, amplitude_deg, reached_by_se)
             ),
+            NoShare::WindStates => "Re-test at the same wind as the first test.".into(),
             NoShare::Scatter { .. } => format!(
                 "{lead}: the positions scatter more than their ± allow, so what the trial did \
                  can't be measured. Eight positions in each test can show why."

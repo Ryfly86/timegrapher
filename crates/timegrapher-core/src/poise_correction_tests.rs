@@ -138,10 +138,6 @@ struct Tally {
     share_held: usize,
     place_held: usize,
     went_past: usize,
-    /// Of every result, those with the wind caveat; of the shares, those
-    /// whose words carry it.
-    wind_caveat: usize,
-    wind_words: usize,
     /// Per share: the range's ends, the place's offset from the trial,
     /// and the same seen from the back.
     lows: Vec<f64>,
@@ -161,14 +157,12 @@ fn tally(seed: u64, trials: usize, c: &Case) -> Tally {
     for _ in 0..trials {
         let r = c.run(&mut rng);
         t.tests += 1;
-        t.wind_caveat += usize::from(r.caveats.contains(&Caveat::WindDiffers));
         match &r.outcome {
             Outcome::Share(s) => {
                 t.shares += 1;
                 t.share_held += usize::from((s.low..=s.high).contains(&true_share));
                 t.place_held += usize::from(wrap(s.offset_deg - true_off).abs() <= s.within_deg);
                 t.went_past += usize::from(s.went_past);
-                t.wind_words += usize::from(r.text.contains("same wind as the first test"));
                 t.lows.push(s.low);
                 t.highs.push(s.high);
                 t.offsets.push(s.offset_deg);
@@ -202,7 +196,7 @@ impl Tally {
     fn summary(&self) -> String {
         format!(
             "{} tests: share {} ({:.1}%), done {}, not seen {}, no share {}; held share {:.1}% \
-             place {:.1}%; went past {}; wind caveat {}/{} words {}; median low {:.2} high {:.2} \
+             place {:.1}%; went past {}; median low {:.2} high {:.2} \
              offset {:.1} back {:.1}",
             self.tests,
             self.shares,
@@ -213,9 +207,6 @@ impl Tally {
             100.0 * self.share_rate(),
             100.0 * self.place_rate(),
             self.went_past,
-            self.wind_caveat,
-            self.tests,
-            self.wind_words,
             median(&self.lows),
             median(&self.highs),
             median(&self.offsets),
@@ -249,7 +240,7 @@ fn accept_cases() -> Vec<(&'static str, u64, Case, Vec<Check>)> {
     vec![
         (
             "A1 base",
-            7901,
+            7921,
             BASE,
             vec![holds, |t| {
                 (t.given() < 0.70).then(|| "share given < 70%".into())
@@ -257,16 +248,16 @@ fn accept_cases() -> Vec<(&'static str, u64, Case, Vec<Check>)> {
         ),
         (
             "A1 rate SE 0.5",
-            7901,
+            7921,
             Case { se: 0.5, ..BASE },
             vec![|t| {
                 (median(&t.lows) < 0.45 || median(&t.highs) > 2.2).then(|| "range too wide".into())
             }],
         ),
-        ("A2 5 positions", 7902, Case { n: 5, ..BASE }, vec![holds]),
+        ("A2 5 positions", 7922, Case { n: 5, ..BASE }, vec![holds]),
         (
             "A3 trial 40° off",
-            7903,
+            7923,
             off,
             vec![holds, |t| {
                 let (m, b) = (median(&t.offsets), median(&t.back_offsets));
@@ -276,7 +267,7 @@ fn accept_cases() -> Vec<(&'static str, u64, Case, Vec<Check>)> {
         ),
         (
             "A4 trial 1.5x",
-            7904,
+            7924,
             Case { h: 30.0, ..BASE },
             vec![holds, |t| {
                 ((t.went_past as f64) < 0.95 * t.shares as f64).then(|| "went past < 95%".into())
@@ -289,33 +280,19 @@ fn accept_cases_later() -> Vec<(&'static str, u64, Case, Vec<Check>)> {
     vec![
         (
             "A5 lift 0.92",
-            7905,
+            7925,
             Case { lift: 0.92, ..BASE },
             vec![holds],
         ),
         (
             "A5 lift 1.08",
-            7905,
+            7925,
             Case { lift: 1.08, ..BASE },
             vec![holds],
         ),
         (
-            "A6 150 then 180, lift 1.08",
-            7906,
-            Case {
-                amps: (150.0, 180.0),
-                lift: 1.08,
-                winds: (24.0, 0.0),
-                ..BASE
-            },
-            vec![|t| held(t, 0.94), |t| {
-                (t.wind_caveat < t.tests || t.wind_words < t.shares)
-                    .then(|| "wind caveat missing".into())
-            }],
-        ),
-        (
             "A7 trial 0.1 of U0",
-            7907,
+            7927,
             Case { h: 2.0, ..BASE },
             vec![|t| {
                 ((t.not_seen as f64) < 0.85 * t.tests as f64).then(|| "not seen < 85%".into())
@@ -323,13 +300,13 @@ fn accept_cases_later() -> Vec<(&'static str, u64, Case, Vec<Check>)> {
         ),
         (
             "A7 no change",
-            7907,
+            7927,
             Case { h: 0.0, ..BASE },
             vec![|t| (t.given() > 0.06).then(|| "share given > 6%".into())],
         ),
         (
             "A8 scatter 2x",
-            7908,
+            7928,
             Case {
                 scatter: 2.0,
                 ..BASE
@@ -338,7 +315,7 @@ fn accept_cases_later() -> Vec<(&'static str, u64, Case, Vec<Check>)> {
         ),
         (
             "A9 later test at 0.4 U0",
-            7909,
+            7929,
             Case {
                 later: Some(0.4),
                 ..BASE
@@ -348,8 +325,9 @@ fn accept_cases_later() -> Vec<(&'static str, u64, Case, Vec<Check>)> {
     ]
 }
 
-/// A1 to A9: Norm 79's bars on #2672, set before the run, which was made
-/// once on seeds 7901 to 7909 with nothing changed after. Every case runs
+/// A1 to A5 and A7 to A9: Norm 79's bars on #2672, set before the run, which was made
+/// once on seeds 7921 to 7929 with nothing changed after (Norm 79's
+/// amendment: A6 is now deterministic, below). Every case runs
 /// before any bar is checked, each on a core of its own.
 #[test]
 fn a1_to_a9_the_range_and_place_hold_the_truth() {
@@ -371,10 +349,10 @@ fn a1_to_a9_the_range_and_place_hold_the_truth() {
 }
 
 /// A10: one position at 220° in either test gives no share, naming it,
-/// every time (seed 7910).
+/// every time (seed 7930).
 #[test]
 fn a10_a_position_in_the_null_band_gives_no_share_and_is_named() {
-    let mut rng = Rng::new(7910);
+    let mut rng = Rng::new(7930);
     for (test, which) in [(0, Test::Before), (1, Test::After)] {
         let c = Case {
             null_at: Some((test, 2)),
@@ -398,10 +376,10 @@ fn a10_a_position_in_the_null_band_gives_no_share_and_is_named() {
 }
 
 /// A11: 4 upright positions in one test give no share, every time (seed
-/// 7911).
+/// 7931).
 #[test]
 fn a11_four_positions_in_a_test_give_no_share() {
-    let mut rng = Rng::new(7911);
+    let mut rng = Rng::new(7931);
     let c = Case {
         after_n: Some(4),
         ..BASE
@@ -424,7 +402,7 @@ fn a11_four_positions_in_a_test_give_no_share() {
 /// A12: where the latest test's own heavy spot is not named, the answer
 /// is Done and no share: a trial that took the whole heavy spot off, with
 /// no noise in the rates, deterministically; and over seeded tests
-/// (seed 7912), whenever [`poise::fit`] withholds it as within the noise.
+/// (seed 7932), whenever [`poise::fit`] withholds it as within the noise.
 #[test]
 fn a12_a_heavy_spot_within_the_noise_is_done() {
     let exact = Case {
@@ -432,7 +410,7 @@ fn a12_a_heavy_spot_within_the_noise_is_done() {
         scatter: 0.0,
         ..BASE
     };
-    let mut rng = Rng::new(7912);
+    let mut rng = Rng::new(7932);
     let r = exact.run(&mut rng);
     assert_eq!(r.outcome, Outcome::Done);
     assert!(
@@ -624,6 +602,11 @@ fn the_shown_range_is_rounded_outward() {
     assert_eq!(round_down(0.29), 0.2);
 }
 
+/// The caveats' words as a share's text carries them, each after a space.
+fn caveats(r: &Correction) -> String {
+    r.caveat_words().iter().map(|w| format!(" {w}")).collect()
+}
+
 /// The base case's words: the range, the place from the back, the step
 /// for a removal, the assumption; a screwed balance splits the share.
 #[test]
@@ -640,18 +623,22 @@ fn the_words_give_the_range_place_and_step() {
     let Outcome::Share(s) = &r.outcome else {
         panic!("{:?}", r.outcome);
     };
-    assert!(r.text.starts_with("Still needed: "), "{}", r.text);
-    assert!(r
-        .text
-        .contains("clockwise from the trial's place seen from the back"));
-    assert!(!r.text.contains("anticlockwise"), "{}", r.text);
-    assert!(r.text.contains(&format!(
-        "remove {} trials' worth there",
-        fixed_text(s.step, 1)
-    )));
-    assert!(r
-        .text
-        .ends_with("Assumes only the trial changed between the two tests."));
+    let (lo, hi, within) = s.shown();
+    assert!(s.offset_deg < 0.0, "{s:?}");
+    let want = format!(
+        "Still needed: {} to {} times the trial, {} ± {}° clockwise from the trial's place, \
+         seen from the back. That place hangs lowest with {} at the top. Removal can't be \
+         undone: remove {} times the trial there, then re-test.{} Assumes only the trial \
+         changed between the two tests.",
+        fixed_text(lo, 1),
+        fixed_text(hi, 1),
+        fixed_text(-s.offset_deg, 0),
+        fixed_text(within, 0),
+        poise::hour_code(s.place_deg),
+        fixed_text(s.step, 1),
+        caveats(&r),
+    );
+    assert_eq!(r.text, want);
     assert_eq!(s.step, round_down(s.low));
     assert!(!s.went_past && s.moved_off_deg.is_none());
     let screws = Trial {
@@ -668,11 +655,16 @@ fn the_words_give_the_range_place_and_step() {
     let w = s.screws.unwrap();
     assert_eq!(s.step, s.point);
     assert_eq!((w.first_deg, w.second_deg), (90.0, 135.0));
-    assert!(
-        r.text.contains("On the screws at 90° and 135°"),
-        "{}",
-        r.text
+    let tail = format!(
+        "seen from the back. That place hangs lowest with {} at the top. On the screws at 90° \
+         and 135°: {} and {} times the trial, the same way as the trial.{} Assumes only the \
+         trial changed between the two tests.",
+        poise::hour_code(s.place_deg),
+        fixed_text(w.first, 1),
+        fixed_text(w.second, 1),
+        caveats(&r),
     );
+    assert!(r.text.ends_with(&tail), "{}", r.text);
 }
 
 /// Where the trial moved the reading well away from where it was entered,
@@ -700,8 +692,11 @@ fn a_trial_that_moved_the_reading_elsewhere_is_noted() {
     let off = s.moved_off_deg.unwrap();
     assert!((off - 90.0).abs() < 10.0, "{off}");
     assert!(
-        r.text.starts_with("The trial moved the reading 8")
-            || r.text.starts_with("The trial moved the reading 9"),
+        r.text.starts_with(&format!(
+            "The trial acted {}° from the place you entered, so the place given follows where \
+             it acted. Still needed: ",
+            fixed_text(off.abs(), 0)
+        )),
         "{}",
         r.text
     );
@@ -793,12 +788,8 @@ fn not_seen_scatter_and_caveats_have_their_words() {
         "{:?}",
         r.outcome
     );
-    // The wind and the last comparison's caveats.
-    let c = Case {
-        se: 0.3,
-        winds: (0.0, 24.0),
-        ..BASE
-    };
+    // The last comparison's caveat.
+    let c = Case { se: 0.3, ..BASE };
     let before = c.state(&mut rng, 0, polar(c.u0, c.psi_deg), 3.0);
     let after = c.state(&mut rng, 1, c.u1(), -5.0);
     let prior = poise_compare::Outcome::Disagree {
@@ -807,11 +798,7 @@ fn not_seen_scatter_and_caveats_have_their_words() {
         amplitude_se: true,
     };
     let r = correct(&before, &after, None, &c.trial(), None, Some(&prior));
-    assert!(r.caveats.contains(&Caveat::WindDiffers));
     assert!(r.caveats.contains(&Caveat::PartNotBalance));
-    assert!(r
-        .text
-        .contains("Re-test at the same wind as the first test."));
     assert!(r
         .text
         .contains("evens the rates out at this amplitude only."));
@@ -857,4 +844,283 @@ fn a_slope_is_taken_off_each_test_and_said_once() {
         .all(|s| s.common[0].hypot(s.common[1]) > 1e-3));
     let plain = at_k(&prepared, 1.0, None).unwrap();
     assert!(plain.spots.iter().all(|s| s.common == [0.0; 2]));
+}
+
+/// Every line that is not a share, said whole (Hugh 79 on #2676): Done
+/// names the latest test, the range reaching 0, no bracketing screws, and
+/// each reason for no share.
+#[test]
+fn every_other_line_is_said_whole() {
+    let mut rng = Rng::new(9705);
+    let c = Case { se: 0.3, ..BASE };
+    let before = c.state(&mut rng, 0, polar(c.u0, c.psi_deg), 3.0);
+    let after = c.state(&mut rng, 1, c.u1(), -5.0);
+    let mut r = correct(&before, &after, None, &c.trial(), None, None);
+    let Outcome::Share(share) = r.outcome.clone() else {
+        panic!("{:?}", r.outcome);
+    };
+    let say = |r: &mut Correction, o: Outcome| {
+        r.outcome = o;
+        r.sentence()
+    };
+    assert_eq!(
+        say(&mut r, Outcome::Done),
+        "No heavy spot stands clear of the noise in the test after the trial. Stop here, or \
+         re-test with more positions."
+    );
+    assert_eq!(
+        say(&mut r, Outcome::NotSeen),
+        "The trial did not move the reading clearly. Make a larger trial of the same kind at \
+         the same place, then re-test."
+    );
+    let no = |why| Outcome::NoShare { why };
+    let lead = "Can't say how much to correct";
+    let fit = |test, lacks| no(NoShare::NoFit { test, lacks });
+    for (o, want) in [
+        (
+            fit(Test::Before, Lacks::Fit),
+            format!("{lead}: in the test before the trial, the positions can't fix a heavy spot."),
+        ),
+        (
+            fit(Test::After, Lacks::Positions),
+            format!("{lead}: the test after the trial has 8 upright positions, and it needs 5."),
+        ),
+        (
+            fit(Test::After, Lacks::Amplitude),
+            format!("{lead}: in the test after the trial a position has no amplitude."),
+        ),
+        (
+            fit(Test::Before, Lacks::RateSe),
+            format!("{lead}: in the test before the trial a position's rate has no ±."),
+        ),
+        (
+            no(NoShare::Scatter {
+                chi2: 30.0,
+                dof: 10,
+            }),
+            format!(
+                "{lead}: the positions scatter more than their ± allow, so what the trial did \
+                 can't be measured. Eight positions in each test can show why."
+            ),
+        ),
+        (
+            no(NoShare::NullBand {
+                test: Test::After,
+                angle_deg: 90.0,
+                amplitude_deg: 220.0,
+                reached_by_se: None,
+            }),
+            format!(
+                "{lead}: in the test after the trial, at 3H the amplitude is 220°, near 219.5°, \
+                 where poise barely moves the rate."
+            ),
+        ),
+    ] {
+        assert_eq!(say(&mut r, o), want);
+    }
+    let at_zero = Share {
+        step: 0.0,
+        ..share.clone()
+    };
+    let text = say(&mut r, Outcome::Share(at_zero));
+    assert!(
+        text.contains(
+            "at the top. The range reaches 0, so no removal is offered. Re-test with more \
+             positions. Assumes"
+        ),
+        "{text}"
+    );
+    r.trial.balance = Balance::Screws {
+        places_deg: vec![0.0],
+        adds: false,
+    };
+    let text = say(&mut r, Outcome::Share(share.clone()));
+    assert!(
+        text.contains(
+            "at the top. No two screws less than 180° apart lie either side of that place, so \
+             it can't be split between screws. Assumes"
+        ),
+        "{text}"
+    );
+    // After a later test, Done names it.
+    let later = c.state(&mut rng, 1, [0.0; 2], -6.0);
+    let mut r = correct(&before, &after, Some(&later), &c.trial(), None, None);
+    assert_eq!(
+        say(&mut r, Outcome::Done),
+        "No heavy spot stands clear of the noise in the later test. Stop here, or re-test with \
+         more positions."
+    );
+}
+
+/// A6 (Norm 79's amendment on #2672): tests in two states of wind give no
+/// share, with its words, in every test (seed 7926): 150° then 180°, lift
+/// 1.08×, 24 h and full wind.
+#[test]
+fn a6_two_wind_states_give_no_share() {
+    let c = Case {
+        amps: (150.0, 180.0),
+        lift: 1.08,
+        winds: (24.0, 0.0),
+        ..BASE
+    };
+    let mut rng = Rng::new(7926);
+    let mut stopped = 0;
+    for _ in 0..ACCEPT_TRIALS {
+        let r = c.run(&mut rng);
+        // Checks 1 to 3 come before it.
+        if matches!(
+            r.outcome,
+            Outcome::NoShare {
+                why: NoShare::NoFit { .. } | NoShare::NullBand { .. } | NoShare::Scatter { .. }
+            }
+        ) {
+            continue;
+        }
+        assert_eq!(
+            r.outcome,
+            Outcome::NoShare {
+                why: NoShare::WindStates
+            }
+        );
+        assert_eq!(r.text, "Re-test at the same wind as the first test.");
+        stopped += 1;
+    }
+    assert!(stopped > ACCEPT_TRIALS * 9 / 10, "{stopped}");
+}
+
+/// A15 (Norm 79's amendment): with no slope, cov(g) is the block-diagonal
+/// −M(c)·Σ₀·M(c)ᵀ + M(1 + c)·Σ₁·M(1 + c)ᵀ to 1e-12; with a slope, it is
+/// A·Σ·Aᵀ over the tests' joint covariance, A = [−M(c), M(1 + c)], whose
+/// cross block is the slope's σ²·g₀·g₁ᵀ, and cov(H) = Σ₀ + Σ₁ − Σ₀₁ − Σ₀₁ᵀ
+/// (seed 7935).
+#[test]
+fn a15_the_joint_covariance_carries_the_slopes_cross_blocks() {
+    let mut rng = Rng::new(7935);
+    let c = Case { se: 0.5, ..BASE };
+    let mut before = c.state(&mut rng, 0, polar(c.u0, c.psi_deg), 3.0);
+    let mut after = c.state(&mut rng, 1, c.u1(), -5.0);
+    for s in [&mut before, &mut after] {
+        for p in &mut s.points {
+            let a = p.angle_deg.to_radians();
+            p.amplitude_deg = p.amplitude_deg.map(|x| x + 5.0 * (a - 0.4).cos());
+        }
+    }
+    let slope = Slope {
+        s_per_day_per_deg: -0.1,
+        se: 0.05,
+    };
+    let cz = [0.7, -0.4];
+    let a_of = |z: V2| {
+        let (m0, m1) = (mat([-z[0], -z[1]]), mat([1.0 + z[0], z[1]]));
+        [
+            [m0[0][0], m0[0][1], m1[0][0], m1[0][1]],
+            [m0[1][0], m0[1][1], m1[1][0], m1[1][1]],
+        ]
+    };
+    let close = |x: M2, y: M2, what: &str| {
+        for i in 0..2 {
+            for j in 0..2 {
+                assert!(
+                    (x[i][j] - y[i][j]).abs() < 1e-12,
+                    "{what} {i}{j}: {x:?} {y:?}"
+                );
+            }
+        }
+    };
+    for k in [0.95, 1.0, 1.04] {
+        let pre = |sl| -> Vec<Prepared> {
+            [&before, &after]
+                .iter()
+                .map(|s| prepare(s, sl).unwrap())
+                .collect()
+        };
+        // No slope: block diagonal.
+        let plain = at_k(&pre(None), k, None).unwrap();
+        let (_, cov) = plain.g(cz);
+        let (s0, s1) = (plain.spots[0].own, plain.spots[1].own);
+        let m = |z: V2, s: M2| sandwich(mat(z), s);
+        let want = m([-cz[0], -cz[1]], s0);
+        let want1 = m([1.0 + cz[0], cz[1]], s1);
+        let sum = [
+            [want[0][0] + want1[0][0], want[0][1] + want1[0][1]],
+            [want[1][0] + want1[1][0], want[1][1] + want1[1][1]],
+        ];
+        close(cov, sum, "no slope");
+        // With a slope: the joint 4 × 4 Σ, each test's g by its own solve.
+        let prepared = pre(Some(slope));
+        let at = at_k(&prepared, k, Some(slope)).unwrap();
+        let g = slope_g(&prepared, k);
+        let var = slope.se * slope.se;
+        let block = |j: usize, l: usize| -> M2 {
+            let mut b = [[0.0; 2]; 2];
+            for (i, row) in b.iter_mut().enumerate() {
+                for (jj, x) in row.iter_mut().enumerate() {
+                    *x = var * g[j][i] * g[l][jj]
+                        + if j == l { at.spots[j].own[i][jj] } else { 0.0 };
+                }
+            }
+            b
+        };
+        // The cross block is σ²·g₀·g₁ᵀ, and it is not zero here.
+        let cross = block(0, 1);
+        assert!(cross[0][0].abs() + cross[1][1].abs() > 1e-6, "{cross:?}");
+        let mut sigma = [[0.0; 4]; 4];
+        for (j, l) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            let b = block(j, l);
+            for i in 0..2 {
+                for jj in 0..2 {
+                    sigma[2 * j + i][2 * l + jj] = b[i][jj];
+                }
+            }
+        }
+        let asat = a_sigma_at(a_of(cz), &sigma);
+        close(at.g(cz).1, asat, "A·Σ·Aᵀ");
+        let (s0, s1, c01) = (block(0, 0), block(1, 1), block(0, 1));
+        let h = [
+            [
+                s0[0][0] + s1[0][0] - 2.0 * c01[0][0],
+                s0[0][1] + s1[0][1] - c01[0][1] - c01[1][0],
+            ],
+            [
+                s0[1][0] + s1[1][0] - c01[1][0] - c01[0][1],
+                s0[1][1] + s1[1][1] - 2.0 * c01[1][1],
+            ],
+        ];
+        close(at.h().1, h, "cov(H)");
+    }
+}
+
+/// Each test's g, the fit of its lever on its own rows at lift scale `k`.
+fn slope_g(prepared: &[Prepared], k: f64) -> Vec<V2> {
+    prepared
+        .iter()
+        .map(|t| {
+            let rows: Vec<Vec<f64>> = t
+                .pts
+                .iter()
+                .zip(&t.amps)
+                .map(|(p, &a)| {
+                    let f = poise::amplitude_factor(k * a);
+                    let r = p.angle_deg.to_radians();
+                    vec![1.0, f * r.cos(), f * r.sin()]
+                })
+                .collect();
+            let (b, _) = poise::wls(&rows, &t.input.lever, t.input.ses.as_deref()).unwrap();
+            [b[1], b[2]]
+        })
+        .collect()
+}
+
+/// A·Σ·Aᵀ for a 2 × 4 A.
+fn a_sigma_at(a: [[f64; 4]; 2], sigma: &[[f64; 4]; 4]) -> M2 {
+    let mut out = [[0.0; 2]; 2];
+    for (i, row) in out.iter_mut().enumerate() {
+        for (j, x) in row.iter_mut().enumerate() {
+            *x = (0..4)
+                .flat_map(|p| (0..4).map(move |q| (p, q)))
+                .map(|(p, q)| a[i][p] * sigma[p][q] * a[j][q])
+                .sum();
+        }
+    }
+    out
 }
