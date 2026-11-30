@@ -159,31 +159,22 @@ pub fn value_axis(kind: SeriesKind, values: &[f64]) -> Option<[f64; 3]> {
 }
 
 /// The value axis a chart that is read again and again keeps (#2346):
-/// the one it last drew, `held`, while that still frames `values` with
-/// their padding ([`chart_scale::data_range`]) and is no more than
-/// [`KEPT_SPAN_RATIO`] times as wide as a fresh [`value_axis`]; else the
-/// fresh one. So a figure that moves by a tenth never moves the axis: it
-/// moves only when a value would leave it, or the values have drawn in
+/// the one it last drew, `held`, while that still holds `values` and is
+/// no more than [`chart_scale::HOLD_SPAN_RATIO`] times as wide as a fresh
+/// [`value_axis`] ([`chart_scale::holds`], the strip's keep test); else
+/// the fresh one. So a figure that moves by a tenth never moves the axis:
+/// it moves only when a value would leave it, or the values have drawn in
 /// to well under its width. None for no values.
 pub fn kept_axis(kind: SeriesKind, held: Option<[f64; 3]>, values: &[f64]) -> Option<[f64; 3]> {
     let fresh = value_axis(kind, values)?;
-    let (lo, hi) = chart_scale::data_range(values)?;
+    let finite = values.iter().copied().filter(|v| v.is_finite());
+    let lo = finite.clone().fold(f64::INFINITY, f64::min);
+    let hi = finite.fold(f64::NEG_INFINITY, f64::max);
     match held {
-        Some(h @ [h_lo, h_hi, _])
-            if h_lo <= lo
-                && hi <= h_hi
-                && h_hi - h_lo <= KEPT_SPAN_RATIO * (fresh[1] - fresh[0]) =>
-        {
-            Some(h)
-        }
+        Some(h) if chart_scale::holds((h[0], h[1]), (lo, hi), (fresh[0], fresh[1])) => Some(h),
         _ => Some(fresh),
     }
 }
-
-/// How many times as wide as a fresh axis a kept one may be
-/// ([`kept_axis`]): wider, and the values have drawn in so far that the
-/// chart draws them afresh.
-pub const KEPT_SPAN_RATIO: f64 = 2.0;
 
 /// The Average, Vertical and Horizontal lines of `state`'s `kind`, each
 /// where its group has a mean ([`has_mean`]).
@@ -660,8 +651,46 @@ mod tests {
             kept_axis(amp, Some(wide), &[210.0]),
             value_axis(amp, &[210.0])
         );
+        // Held at 1.5 times a fresh axis's width it keeps; at 2.5 times
+        // (over chart_scale::HOLD_SPAN_RATIO) it draws afresh.
+        let fresh = value_axis(amp, &[210.0]).expect("an axis");
+        let [f_lo, f_hi, step] = fresh;
+        let around = |k: f64| {
+            let half = k * (f_hi - f_lo) / 2.0;
+            Some([210.0 - half, 210.0 + half, step])
+        };
+        assert_eq!(kept_axis(amp, around(1.5), &[210.0]), around(1.5));
+        assert_eq!(kept_axis(amp, around(2.5), &[210.0]), Some(fresh));
         // Nothing to draw, no axis.
         assert_eq!(kept_axis(amp, Some(first), &[]), None);
+    }
+
+    /// A beat error axis starts at 0, so the values themselves, not
+    /// their padding (which runs below 0), decide whether it still holds
+    /// them: one position at 0.02 ms and another moving by a hundredth
+    /// across each place a fresh axis moves keep one axis (Vernon on
+    /// #2772).
+    #[test]
+    fn a_kept_beat_error_axis_holds_with_a_position_near_0() {
+        let be = SeriesKind::BeatError;
+        let mut flips = 0;
+        for k in 20..300 {
+            let x = f64::from(k) / 100.0;
+            let fresh = |v: f64| value_axis(be, &[0.02, v]).expect("an axis");
+            if fresh(x) == fresh(x + 0.01) {
+                continue;
+            }
+            flips += 1;
+            let mut held = None;
+            let mut axes = Vec::new();
+            for n in 0..20 {
+                held = kept_axis(be, held, &[0.02, x + 0.01 * f64::from(n % 2)]);
+                axes.push(held.expect("an axis"));
+            }
+            axes.dedup();
+            assert_eq!(axes.len(), 1, "{x}: {axes:?}");
+        }
+        assert!(flips > 0, "a fresh axis flips somewhere in the sweep");
     }
 
     /// One position draws no Average, Vertical or Horizontal line: a mean

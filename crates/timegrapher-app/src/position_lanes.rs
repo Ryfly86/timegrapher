@@ -672,6 +672,50 @@ mod tests {
         assert!(far[0] < 230.0 && 230.0 < far[1], "{far:?}");
     }
 
+    /// The pane itself keeps each of its three charts' axes, each by its
+    /// own measure, frame to frame: rate, amplitude and beat error each
+    /// read a tenth (a hundredth of a ms) either side of where a fresh
+    /// axis moves draw on their first frame's axes throughout (Vernon on
+    /// #2772).
+    #[test]
+    fn the_pane_keeps_each_charts_axis_by_its_own_measure() {
+        let read = |k: u32| {
+            let t = f64::from(k % 2);
+            let figures = [(
+                Position::CH,
+                Some(17.0 + 0.1 * t),
+                Some(199.0 + 0.1 * t),
+                Some(0.3 + 0.01 * t),
+                Some(timegrapher_core::session::BeatErrorSource::Unlock),
+            )];
+            let s = timegrapher_core::session::sourced_indices_over(None, &figures, &Position::TEN);
+            [
+                SeriesKind::Rate,
+                SeriesKind::Amplitude,
+                SeriesKind::BeatError,
+            ]
+            .map(|kind| timegrapher_core::position_line::position_line(&s, None, kind))
+        };
+        let first = read(0);
+        for (a, b) in first.iter().zip(read(1).iter()) {
+            assert_ne!(a.axis, b.axis, "{:?}: a fresh axis flips", a.series);
+        }
+        let ctx = egui::Context::default();
+        for k in 0..6 {
+            let lines = read(k);
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    beside(ui, egui::ScrollArea::vertical(), &lines, |_| ());
+                });
+            });
+            for line in &first {
+                let id = egui::Id::new(("positions axis", line.title));
+                let drawn: Option<[f64; 3]> = ctx.data(|d| d.get_temp(id)).flatten();
+                assert_eq!(drawn, line.axis, "{:?} at frame {k}", line.series);
+            }
+        }
+    }
+
     /// The lanes go Horizontal then Vertical, with a gap between the
     /// groups, a lane apart within each.
     #[test]
