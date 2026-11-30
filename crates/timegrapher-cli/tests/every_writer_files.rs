@@ -190,8 +190,10 @@ fn takes_that_share_a_name_are_each_kept_and_read_as_their_own() {
     kept_and_read(&config, &lib, "A", &[-10.0]);
     kept_and_read(&config, &lib, "B", &[25.0, 5.0]);
 
-    // Two takes recorded into A at once start in the same minute: the
-    // app's save into a watch names a take by its start minute.
+    // Two takes recorded into A in the same minute: the app's save into a
+    // watch names a take by its start minute. One after the other, as a
+    // record holds the library's lock to its end and a second one at once
+    // is refused (#2750); started early in a minute, so both start in it.
     let (s1, s2) = (dir.0.join("s1.wav"), dir.0.join("s2.wav"));
     synth(&config, &s1, 15.0, 12);
     synth(&config, &s2, 35.0, 12);
@@ -212,11 +214,39 @@ fn takes_that_share_a_name_are_each_kept_and_read_as_their_own() {
         a.extend(lib_arg.map(std::ffi::OsString::from));
         a
     };
-    let runs = at_once(&config, &[record(&s1), record(&s2)]);
-    for run in &runs {
-        assert!(run.status.success(), "a record refused: {run:?}");
+    let before = takes_of(&config, &lib, "A");
+    let minute = early_in_a_minute();
+    for args in [record(&s1), record(&s2)] {
+        let args: Vec<&std::ffi::OsStr> = args.iter().map(AsRef::as_ref).collect();
+        tg(&config, &args);
     }
+    let recorded = |dir: &PathBuf| {
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let new = !before.iter().any(|(old, _)| old == dir);
+        new && (name == minute || name.starts_with(&format!("{minute} ")))
+    };
+    let takes = takes_of(&config, &lib, "A");
+    assert_eq!(
+        takes.iter().filter(|(dir, _)| recorded(dir)).count(),
+        2,
+        "both takes started in {minute}: {takes:?}"
+    );
     kept_and_read(&config, &lib, "A", &[-10.0, 15.0, 35.0]);
+}
+
+/// Wait, if need be, for a minute's first 30 s, so that two 12 s records
+/// run now start in it; that minute, as a take started in it is named.
+fn early_in_a_minute() -> String {
+    use chrono::Timelike;
+    loop {
+        let now = chrono::Local::now();
+        if now.second() < 30 {
+            return now
+                .format(timegrapher_core::library::TAKE_NAME_TIME)
+                .to_string();
+        }
+        std::thread::sleep(std::time::Duration::from_secs(u64::from(61 - now.second())));
+    }
 }
 
 /// `excerpt` three times at once to one file that isn't there yet: one
