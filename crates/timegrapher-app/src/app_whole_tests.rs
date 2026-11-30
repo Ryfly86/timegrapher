@@ -1129,8 +1129,8 @@ fn a_caveat_the_chip_says_is_not_said_on_the_whole_take_hover() {
 
 /// The whole take's own caveats as their paragraph: in core's sentences
 /// and order; never its breaks or sides (the whole line says them), one
-/// said elsewhere, or one of a kind the reading shown carries (Hugh 84
-/// on #2541).
+/// said elsewhere, or one the reading shown carries (Hugh 84 on
+/// #2541).
 #[test]
 fn the_whole_takes_paragraph_leaves_out_what_is_said_elsewhere() {
     let lift = 52.0;
@@ -1167,9 +1167,14 @@ fn the_whole_takes_paragraph_leaves_out_what_is_said_elsewhere() {
         readouts::whole_caveats_text(&whole, &[], lift),
         format!("\n\n{} {}", long(short), long(lock))
     );
-    // The reading shown carries one of its kind: the chip says it.
+    // The reading shown carries the same fact: the chip says it.
+    assert_eq!(
+        readouts::whole_caveats_text(&whole, &[short], lift),
+        format!("\n\n{}", long(lock))
+    );
+    // One with another figure is another fact, said in both places.
     assert_eq!(
         readouts::whole_caveats_text(&whole, &[Caveat::ShortSpan { span_s: 12.0 }], lift),
-        format!("\n\n{}", long(lock))
+        format!("\n\n{} {}", long(short), long(lock))
     );
 }

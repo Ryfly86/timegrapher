@@ -2651,15 +2651,13 @@ fn whole_texts(w: Option<&WholeTake>, shown: &[Caveat], lift_deg: f64) -> (Strin
 /// than one reading, in core's sentences and list order, as a paragraph
 /// of its own ("\n\n" first) for the end of each card's hover that gives
 /// the whole take. Not its breaks or sides, which the whole line says;
-/// not one said elsewhere ([`caveat_facts`]); and not one of a kind the
-/// reading shown carries, `shown`, which the status bar's chip already
-/// says (Hugh 84 on #2541). Empty where none is left.
+/// not one said elsewhere ([`caveat_facts`]); and not one the reading
+/// shown carries, `shown`, which the status bar's chip already says (Hugh 84 on #2541). Empty where none is left.
 pub(super) fn whole_caveats_text(whole: &[Caveat], shown: &[Caveat], lift_deg: f64) -> String {
-    let kind = std::mem::discriminant::<Caveat>;
     let own: Vec<Caveat> = whole
         .iter()
         .filter(|c| c.reading_scope().is_none() && !c.is_about_breaks())
-        .filter(|c| !shown.iter().any(|s| kind(s) == kind(c)))
+        .filter(|c| !shown.contains(c))
         .copied()
         .collect();
     let sentences: Vec<String> = caveat_facts(&own, lift_deg, 0)
