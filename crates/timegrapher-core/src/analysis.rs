@@ -971,7 +971,7 @@ fn periods(
         let span = s.t[s.t.len() - 1] - s.t[0];
         let periods = periodicity::log_periods(4.0, (span / 3.0).max(8.0), 800);
         let power = periodicity::lomb_scargle(&s, &periods);
-        periodicity::peaks(&periods, &power, &wheels, 5)
+        periodicity::peaks(&periods, &power, &wheels, 5, span)
     };
     let timing_series = periodicity::bin_median(
         &good.iter().map(|g| g.0).collect::<Vec<_>>(),
@@ -1047,6 +1047,36 @@ fn lead_of(log: &crate::stream::BeatLog, duration: f64) -> Option<f64> {
 mod tests {
     use super::*;
     use crate::synth::{generate, SynthConfig};
+
+    /// `analyze`'s periods are named at the resolution the timing's own
+    /// span gives (#2394): on 10 min at 21,600 bph (escape wheel 5 s with
+    /// 15 teeth), a 64 s line is the fourth wheel (resolution 6.8 s, 7%
+    /// off) and a 5.08 s line is not the escape wheel (1.6% off, past 1%
+    /// and the 0.04 s resolution).
+    #[test]
+    fn analyze_periods_are_named_at_the_takes_own_resolution() {
+        let beats: Vec<Beat> = (0..3600)
+            .map(|i| Beat {
+                index: i,
+                time: i as f64 / 6.0,
+                quality: 1.0,
+            })
+            .collect();
+        let tau = std::f64::consts::TAU;
+        let residuals: Vec<f64> = beats
+            .iter()
+            .map(|b| 1e-3 * (tau * b.time / 64.0).sin() + 1e-3 * (tau * b.time / 5.08).sin())
+            .collect();
+        let (timing, _) = periods(&beats, &residuals, &[], 21600, &AnalysisConfig::default());
+        let near = |p: f64| {
+            timing
+                .iter()
+                .find(|c| (c.period_s / p - 1.0).abs() < 0.01)
+                .unwrap_or_else(|| panic!("no line near {p} s: {timing:?}"))
+        };
+        assert_eq!(near(64.0).wheel.as_deref(), Some("fourth wheel"));
+        assert_eq!(near(5.08).wheel, None, "{:?}", near(5.08));
+    }
 
     /// One rule names the `clipped` caveat: strictly more than
     /// `NOTED_FRACTION`.
