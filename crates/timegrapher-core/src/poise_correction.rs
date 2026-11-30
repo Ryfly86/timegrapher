@@ -883,29 +883,57 @@ const NUTS_TEXT: &str = " Assumes the nuts are alike. This also changes the rate
                          it, move an opposite pair equally the same way, which leaves the poise.";
 
 /// The step on turning weights (Norm 92 on #2704, R6): each weight either
-/// side of the place with its level only, never an amount in trials; a
-/// part turn also moves a weight sideways, so re-test.
+/// side of the place with its level only, never an amount in trials. A
+/// weight whose share is a trial or more ([`LEVEL_EDGES`]' 1.0 edge) is
+/// turned the full half turn, the most one weight gives; any other part
+/// way, which also moves it sideways, so re-test (Norm 95 on #2722).
 fn turning_text(w: &ScrewSplit) -> String {
-    let lit: Vec<(f64, Level)> = [(w.first_deg, w.first_level), (w.second_deg, w.second_level)]
-        .into_iter()
-        .filter_map(|(d, l)| Some((d, l?)))
-        .collect();
-    let at = |v: Vec<String>| v.join(" and ");
-    let places = at(lit
-        .iter()
-        .map(|(d, _)| format!("{}°", fixed_text(*d, 0)))
-        .collect());
-    let levels = at(lit.iter().map(|(_, l)| l.words().to_string()).collect());
+    let lit: Vec<(f64, Level, bool)> = [
+        (w.first_deg, w.first_level, w.first),
+        (w.second_deg, w.second_level, w.second),
+    ]
+    .into_iter()
+    .filter_map(|(d, l, share)| Some((d, l?, share >= FULL_TURN)))
+    .collect();
+    let deg = |d: f64| format!("{}°", fixed_text(d, 0));
+    let places: Vec<String> = lit.iter().map(|(d, ..)| deg(*d)).collect();
+    let levels: Vec<&str> = lit.iter().map(|(_, l, _)| l.words()).collect();
     let lead = match lit.len() {
         0 => return "Less than Very Small on each weight either side of that place.".into(),
-        1 => format!("On the weight at {places}: {levels}"),
-        _ => format!("On the weights at {places}: {levels}"),
+        1 => format!("On the weight at {}: {}", places[0], levels[0]),
+        _ => format!(
+            "On the weights at {}: {}",
+            places.join(" and "),
+            levels.join(" and ")
+        ),
     };
-    format!(
-        "{lead}, the same way as the trial. Turn each part way. A part turn also moves the \
-         weight sideways, so re-test."
-    )
+    const PART: &str = "A part turn also moves the weight sideways, so re-test.";
+    let full: Vec<bool> = lit.iter().map(|l| l.2).collect();
+    let how = match full.as_slice() {
+        [true] => "Turn it the full half turn, the most one weight gives, then re-test.".into(),
+        [false] => format!("Turn it part way. {PART}"),
+        [true, true] => {
+            "Turn each the full half turn, the most one weight gives, then re-test.".into()
+        }
+        [false, false] => format!("Turn each part way. {PART}"),
+        _ => {
+            let (whole, part) = if full[0] {
+                (&places[0], &places[1])
+            } else {
+                (&places[1], &places[0])
+            };
+            format!(
+                "Turn the one at {whole} the full half turn, the most one weight gives, and the \
+                 one at {part} part way. {PART}"
+            )
+        }
+    };
+    format!("{lead}, the same way as the trial. {how}")
 }
+
+/// A weight's share from which it is turned the full half turn: one
+/// trial, the edge between Medium and Large.
+const FULL_TURN: f64 = LEVEL_EDGES[2];
 
 /// The short form where no amount can be given (Hugh 79 on #2690).
 const CANT_SAY: &str = "Still needed: can't say";

@@ -1440,9 +1440,12 @@ fn nuts_answer_as_screws_and_turning_weights_by_levels_only() {
         weights.text
     );
     let (l1, l2) = (w.first_level.unwrap(), w.second_level.unwrap());
+    // This seed's share puts a trial or more on the weight at 90°.
+    assert!(w.first >= 1.0 && w.second < 1.0, "{w:?}");
     let want = format!(
-        "On the weights at 90° and 135°: {} and {}, the same way as the trial. Turn each part \
-         way. A part turn also moves the weight sideways, so re-test.",
+        "On the weights at 90° and 135°: {} and {}, the same way as the trial. Turn the one at \
+         90° the full half turn, the most one weight gives, and the one at 135° part way. A part \
+         turn also moves the weight sideways, so re-test.",
         l1.words(),
         l2.words()
     );
@@ -1472,8 +1475,48 @@ fn turning_weights_say_each_case_in_their_own_words() {
     };
     assert_eq!(
         turning_text(&split(None, Some(Level::Small))),
-        "On the weight at 135°: Small, the same way as the trial. Turn each part way. A part \
+        "On the weight at 135°: Small, the same way as the trial. Turn it part way. A part \
          turn also moves the weight sideways, so re-test."
+    );
+    // A weight given a trial or more is turned the full half turn, the
+    // most it gives (Norm 95 on #2722); the 1.0 edge itself is full.
+    let shared = |first: f64, second: f64| ScrewSplit {
+        first,
+        second,
+        first_level: Some(Level::of(first)),
+        second_level: Some(Level::of(second)),
+        ..split(None, None)
+    };
+    assert_eq!(
+        turning_text(&shared(1.3, 0.3)),
+        "On the weights at 90° and 135°: Large and Small, the same way as the trial. Turn the \
+         one at 90° the full half turn, the most one weight gives, and the one at 135° part \
+         way. A part turn also moves the weight sideways, so re-test."
+    );
+    assert_eq!(
+        turning_text(&shared(0.3, 1.0)),
+        "On the weights at 90° and 135°: Small and Large, the same way as the trial. Turn the \
+         one at 135° the full half turn, the most one weight gives, and the one at 90° part \
+         way. A part turn also moves the weight sideways, so re-test."
+    );
+    assert_eq!(
+        turning_text(&shared(2.5, 1.1)),
+        "On the weights at 90° and 135°: Very Large and Large, the same way as the trial. Turn \
+         each the full half turn, the most one weight gives, then re-test."
+    );
+    assert!(turning_text(&shared(0.99, 0.4)).ends_with(
+        "Turn each part way. A part turn also \
+         moves the weight sideways, so re-test."
+    ));
+    let one_full = ScrewSplit {
+        second: 1.2,
+        second_level: Some(Level::Large),
+        ..split(None, None)
+    };
+    assert_eq!(
+        turning_text(&one_full),
+        "On the weight at 135°: Large, the same way as the trial. Turn it the full half turn, \
+         the most one weight gives, then re-test."
     );
     assert_eq!(
         turning_text(&split(None, None)),
