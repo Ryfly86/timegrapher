@@ -671,15 +671,20 @@ const NO_INPUT_PHRASES: [&str; 4] = [
 ];
 
 /// [`find`]'s error when there is no default input.
-#[cfg(any(test, feature = "capture"))]
 fn no_default_input_error() -> String {
     format!("{NO_DEFAULT_INPUT}; name one (see the list of devices)")
 }
 
 /// [`find`]'s error when no input matches `query`.
-#[cfg(any(test, feature = "capture"))]
 fn no_matching_input_error(query: &str) -> String {
     format!("{NO_MATCHING_INPUT} '{query}'")
+}
+
+/// [`find`]'s error for `query` (the default input when `None`) on a
+/// computer with no sound input. The app's tests answer with it rather
+/// than open an input through the computer's sound system (#2683).
+pub fn no_input_error(query: Option<&str>) -> String {
+    query.map_or_else(no_default_input_error, no_matching_input_error)
 }
 
 /// Whether an error from opening or finding an input, `error`, says there
