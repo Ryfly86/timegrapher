@@ -540,6 +540,7 @@ fn analyze_read(
     };
     let heard = hear(audio, &beats, bph, &fits, from_s, beat_sound);
     let watch_heard = heard.no_watch.is_none();
+    let bph_heard = set_rate_heard(cfg, (bph, guessed), &fits, &heard, lock_rate);
     // A withheld figure has no ± (#1429).
     let f = &fits.figures;
     let amplitude_se_deg = f.amplitude_deg.and(se(&|w| w.mean()));
@@ -547,7 +548,7 @@ fn analyze_read(
         cfg,
         &beats,
         (&log.jumps, log.by_count.len()),
-        (bph, guessed),
+        (bph, bph_heard),
         &fits,
         &heard,
         lead_s,
@@ -567,7 +568,7 @@ fn analyze_read(
         duration_s: duration,
         sample_rate: audio.sample_rate,
         bph,
-        bph_heard: (bph != guessed).then_some(guessed),
+        bph_heard,
         rate_guessed: false,
         beats_found: beats.len(),
         beats_found_fraction: if heard.expected > 0.0 {
@@ -716,15 +717,41 @@ fn hear(
     }
 }
 
+/// The beat rate heard that the rate set disagrees with
+/// ([`crate::set_rate::disagrees`], Norm on #2326): judged at the rate
+/// set, `bph`, against the rate `guessed` from the sound and the lock's
+/// rate `lock_rate` ([`crate::timing::lock_rate`]), only where a watch is
+/// heard; naming the beat rate heard over the whole take on the clock its
+/// rate is read on (its USB lines' where they apply).
+fn set_rate_heard(
+    cfg: &AnalysisConfig,
+    (bph, guessed): (u32, u32),
+    fits: &Fits,
+    heard: &Heard,
+    lock_rate: Option<f64>,
+) -> Option<u32> {
+    let rate = fits.overall.map(|f| {
+        heard
+            .usb_clock
+            .and_then(UsbClock::applied)
+            .map_or(f.rate_s_per_day, |c| {
+                crate::clockstore::correct_rate(f.rate_s_per_day, c.ppm)
+            })
+    });
+    let measured = crate::timing::MeasuredRate::of(bph, rate, None).map(|m| m.bph);
+    let watch = heard.no_watch.is_none() && !heard.awaiting;
+    crate::set_rate::disagrees(cfg.bph, watch, guessed, lock_rate, measured)
+}
+
 /// A whole take's assessment, from its `jumps` and the jumps that name
-/// Tick and Tock by count (`by_count`), the rate set and the rate guessed,
-/// its fits, and whether a watch is heard; with a caveat for a lead of
-/// noise left out up to `lead_s`.
+/// Tick and Tock by count (`by_count`), the rate read at and the beat rate
+/// heard that a rate set disagrees with, its fits, and whether a watch is
+/// heard; with a caveat for a lead of noise left out up to `lead_s`.
 fn assess_take(
     cfg: &AnalysisConfig,
     beats: &[Beat],
     (jumps, by_count): (&[f64], usize),
-    (bph, guessed): (u32, u32),
+    (bph, bph_heard): (u32, Option<u32>),
     fits: &Fits,
     heard: &Heard,
     lead_s: Option<f64>,
@@ -732,7 +759,7 @@ fn assess_take(
     let context = crate::measure::Context {
         watch_heard: heard.no_watch.is_none(),
         no_watch_reason: heard.no_watch.unwrap_or_default(),
-        bph_heard: (bph != guessed).then_some(guessed),
+        bph_heard,
         lift_known: cfg.lift_known,
         clock_known: heard.usb_clock.and_then(UsbClock::applied).is_some(),
         beats: beats.len(),
