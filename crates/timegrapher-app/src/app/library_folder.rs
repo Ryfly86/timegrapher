@@ -53,6 +53,13 @@ const COPYING_INSIDE: &str = "The Watches folder can't move while a take is stil
      copied in or having its sound removed. Wait for that to finish, then choose Move Watches… \
      again.";
 
+/// Move Watches… while Save Report… writes its zip into the folder, or
+/// reads a take in it, on a thread of its own: the zip could land after
+/// the copy was checked, or be copied half written (#2754).
+pub(super) const REPORT_INSIDE: &str = "The Watches folder can't move while a report is being \
+     saved into it or from a take in it. Wait for the report to finish, then choose Move \
+     Watches… again.";
+
 /// Saving into the Watches folder while it is moved (#2718).
 pub(super) const MOVING_NOW: &str =
     "Not saved while your watches are being moved. Try again once the move ends.";
@@ -417,7 +424,8 @@ impl TimegrapherApp {
     /// half written, and the save would note the old place after the
     /// move (Vernon on #1667); nor while a take in it is played, or read
     /// or waiting to be read for the Watches list, its sound open
-    /// (#2576, #2644, #2645), or for the Dynamic Poise test (#2721).
+    /// (#2576, #2644, #2645), or for the Dynamic Poise test (#2721), or
+    /// while a report is saved into it or from a take in it (#2754).
     fn move_refused(&self, root: &Path) -> Option<&'static str> {
         let recording =
             self.running() && self.session.saved_to().is_some_and(|p| p.starts_with(root));
@@ -437,6 +445,9 @@ impl TimegrapherApp {
         }
         if recording || saving {
             return Some(RECORDING_INSIDE);
+        }
+        if self.report.saving_under(root) {
+            return Some(REPORT_INSIDE);
         }
         if self.playing_in(root) {
             return Some(PLAYING_INSIDE);
@@ -737,6 +748,52 @@ mod tests {
         app.bench.recording.capture = None;
         assert_eq!(app.move_wait(&root), None);
         assert_eq!(app.take_busy(&take, false), None);
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Move Watches… waits while Save Report… writes its zip into the
+    /// folder, or reads a take in it, on its own thread; a report saved
+    /// elsewhere from a take elsewhere doesn't hold it, and once the save
+    /// ends, with the report window shut, the move goes ahead (#2754).
+    #[test]
+    fn the_watches_folder_waits_while_a_report_is_saved_into_it_or_from_it() {
+        let base = std::env::temp_dir().join(format!("tg-app-move-report-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Timegrapher Data");
+        drop(library::Library::create(&root).unwrap());
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root.clone()));
+        let take = (root.join(library::UNSORTED).join(library::TAKES)).join("2026-10-20 14.32");
+        let away = base.join("Downloads");
+        let waits = Some(library_folder::REPORT_INSIDE);
+        let to = base.join("Elsewhere");
+        for places in [
+            vec![root.join("report.zip"), away.join("a.wav")],
+            vec![away.join("report.zip"), take.join("audio-001.flac")],
+        ] {
+            let held = app.report.saving_held(places);
+            app.library_action(settings_window::LibraryAction::Move);
+            assert!(!app.picking(), "no folder asked for");
+            assert_eq!(app.move_refusal(), waits);
+            app.move_library(root.clone(), to.clone());
+            assert!(app.bench.keeping.library_moving.is_none());
+            assert_eq!(app.move_refusal(), waits);
+            assert!(root.is_dir() && !to.exists());
+            drop(held);
+            let ctx = egui::Context::default();
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                app.report.ui(ctx);
+            });
+            assert_eq!(app.move_refusal(), None, "the save has ended");
+        }
+        let held = app
+            .report
+            .saving_held(vec![away.join("r.zip"), away.join("a.wav")]);
+        assert_eq!(app.move_wait(&root), None, "saved and read elsewhere");
+        app.library_action(settings_window::LibraryAction::Move);
+        assert!(app.picking());
+        drop(held);
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
     }

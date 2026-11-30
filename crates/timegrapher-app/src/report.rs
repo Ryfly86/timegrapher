@@ -156,6 +156,14 @@ fn saved_answer(rx: &Receiver<Saved>) -> Option<Saved> {
     }
 }
 
+/// A save under way on its own thread: its answer to come, and every
+/// place it writes or reads (the zip, the take's sound or kept folder),
+/// so Move Watches… waits for it (#2754).
+struct Saving {
+    rx: Receiver<Saved>,
+    places: Vec<PathBuf>,
+}
+
 #[derive(Default)]
 pub struct ReportDialog {
     pub open: bool,
@@ -174,7 +182,7 @@ pub struct ReportDialog {
     dragging: Option<usize>,
     player: Option<Player>,
     player_error: Option<String>,
-    saving: Option<Receiver<Saved>>,
+    saving: Option<Saving>,
     result: Option<Saved>,
     save_dir: Option<PathBuf>,
     /// Save Report… was pressed: the app asks where ([`Self::save_asked`]).
@@ -212,12 +220,54 @@ impl ReportDialog {
     }
 
     pub fn ui(&mut self, ctx: &egui::Context) -> Option<String> {
+        // Looked at with the window shut too: Cancel doesn't stop a save
+        // already begun, and Move Watches… waits until it ends (#2754).
+        let message = self.poll_save(ctx);
         if !self.open {
-            return None;
+            return message;
         }
+        if self.include && self.clip.is_none() && self.source.is_some() {
+            self.load();
+        }
+        self.take_player();
+        if self.player.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(30));
+        }
+        let mut open = self.open;
+        egui::Window::new("Report a Problem")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(620.0)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| self.contents(ui));
+        if !open {
+            self.close();
+        }
+        message
+    }
+
+    /// Whether a save under way writes or reads anything under `root`:
+    /// its zip, or the take its sound or analysis comes from (#2754).
+    pub fn saving_under(&self, root: &Path) -> bool {
+        (self.saving.as_ref()).is_some_and(|s| s.places.iter().any(|p| p.starts_with(root)))
+    }
+
+    /// A save under way that touches `places`, for a test: it ends, as
+    /// one that stopped part way, once what is returned is dropped.
+    #[cfg(test)]
+    pub(crate) fn saving_held(&mut self, places: Vec<PathBuf>) -> Box<dyn std::any::Any> {
+        let (tx, rx) = channel::<Saved>();
+        self.saving = Some(Saving { rx, places });
+        Box::new(tx)
+    }
+
+    /// The save's answer, once it is in: its folder and the GitHub form
+    /// opened, and what to say.
+    fn poll_save(&mut self, ctx: &egui::Context) -> Option<String> {
         let mut message = None;
-        if let Some(rx) = &self.saving {
-            if let Some(r) = saved_answer(rx) {
+        if let Some(s) = &self.saving {
+            if let Some(r) = saved_answer(&s.rx) {
                 self.saving = None;
                 if let Saved::Done { zip, .. } = &r {
                     let kind = self.kind.unwrap_or(Kind::Bug);
@@ -238,24 +288,6 @@ impl ReportDialog {
             } else {
                 ctx.request_repaint_after(Duration::from_millis(100));
             }
-        }
-        if self.include && self.clip.is_none() && self.source.is_some() {
-            self.load();
-        }
-        self.take_player();
-        if self.player.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(30));
-        }
-        let mut open = self.open;
-        egui::Window::new("Report a Problem")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(620.0)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| self.contents(ui));
-        if !open {
-            self.close();
         }
         message
     }
@@ -670,6 +702,11 @@ impl ReportDialog {
             }),
             _ => None,
         };
+        let mut places = vec![zip.clone()];
+        if let Some(src) = &self.source {
+            places.extend(src.files.iter().cloned());
+            places.extend(src.kept.iter().cloned());
+        }
         let job = Job {
             zip,
             created,
@@ -693,7 +730,7 @@ impl ReportDialog {
             let _ = tx.send(r);
         });
         self.result = None;
-        self.saving = Some(rx);
+        self.saving = Some(Saving { rx, places });
     }
 }
 
