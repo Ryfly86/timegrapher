@@ -63,3 +63,20 @@ impl Serialize for Reading {
         .serialize(s)
     }
 }
+
+impl Reading {
+    /// The beat rate set or heard for this reading, none where it was
+    /// only guessed from noise or where the verdict hears no watch
+    /// ([`crate::measure::rate_given`], Norm on #2548 and on #2669): what
+    /// its JSON's `bph` and a session's header give (#2566).
+    pub fn rate(&self) -> Option<u32> {
+        let m = &self.measurement;
+        crate::measure::rate_given(
+            self.bph_set.is_some(),
+            m.rate_guessed,
+            m.watch_heard,
+            m.awaiting,
+        )
+        .then_some(self.bph)
+    }
+}
