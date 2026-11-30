@@ -34,6 +34,15 @@ impl Pcm {
 /// segments of one recording), with their samples untouched. The files must
 /// share a sample rate, channel count and sample size.
 pub fn cut(files: &[PathBuf], from_s: f64, len_s: f64) -> Result<Pcm, AudioError> {
+    cut_with_reader(files, from_s, len_s, read)
+}
+
+fn cut_with_reader(
+    files: &[PathBuf],
+    from_s: f64,
+    len_s: f64,
+    read_segment: impl Fn(&Path) -> Result<Pcm, AudioError>,
+) -> Result<Pcm, AudioError> {
     let no_audio = || AudioError::Unsupported("no audio in that stretch".into());
     let first = audio::info(files.first().ok_or_else(no_audio)?)?;
     let rate = f64::from(first.sample_rate);
@@ -61,7 +70,7 @@ pub fn cut(files: &[PathBuf], from_s: f64, len_s: f64) -> Result<Pcm, AudioError
                 continue;
             }
         }
-        let p = read(f)?;
+        let p = read_segment(f)?;
         let n = p.frames() as u64;
         if p.sample_rate != info.sample_rate
             || out
@@ -352,6 +361,60 @@ mod tests {
             at_boundary.unwrap().samples,
             (4000..8000).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn cut_rejects_a_rate_change_between_the_header_and_sample_reads() {
+        let wav =
+            std::env::temp_dir().join(format!("otg-excerpt-switch-{}.wav", std::process::id()));
+        write_test_segment(&wav, 8000, 1, 16);
+        let replacement = Pcm {
+            sample_rate: 16000,
+            ..read(&wav).unwrap()
+        };
+        let flac = wav.with_extension("flac");
+        let result = cut_with_reader(std::slice::from_ref(&wav), 0.0, f64::INFINITY, |path| {
+            // The header came from the WAV. The ordinary reader now finds its kept FLAC.
+            write_flac(&flac, &replacement).unwrap();
+            std::fs::remove_file(path).unwrap();
+            let decoded = read(path)?;
+            assert_eq!(decoded, replacement);
+            Ok(decoded)
+        });
+        std::fs::remove_file(flac).unwrap();
+        assert_segment_mismatch(result);
+    }
+
+    #[test]
+    fn cut_rejects_segments_with_different_channels_or_bit_depth() {
+        let dir = std::env::temp_dir().join(format!("otg-excerpt-formats-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let files = [dir.join("first.wav"), dir.join("second.wav")];
+        write_test_segment(&files[0], 8000, 1, 16);
+        for (channels, bits) in [(2, 16), (1, 24)] {
+            write_test_segment(&files[1], 8000, channels, bits);
+            assert_segment_mismatch(cut(&files, 0.0, f64::INFINITY));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn write_test_segment(path: &Path, sample_rate: u32, channels: u16, bits_per_sample: u16) {
+        let spec = hound::WavSpec {
+            channels,
+            sample_rate,
+            bits_per_sample,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(path, spec).unwrap();
+        for i in 0..32 * i32::from(channels) {
+            writer.write_sample(i).unwrap();
+        }
+        writer.finalize().unwrap();
+    }
+
+    fn assert_segment_mismatch(result: Result<Pcm, AudioError>) {
+        assert!(matches!(result, Err(AudioError::Unsupported(message))
+            if message.contains("does not match the segments before it")));
     }
 
     #[test]
