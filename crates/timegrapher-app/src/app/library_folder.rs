@@ -254,9 +254,11 @@ impl TimegrapherApp {
     /// restart. Its cache keeps this quick: only a take whose files
     /// changed is read again. The take the session was saved in is looked
     /// at again too. Then the clocks of takes its scans left for later.
-    /// Not while the folder is moved: a scan writes its cache there, and
-    /// a cache changed mid-copy fails the copy's check (#2664). The move's
-    /// end reads the folder again either way.
+    /// Not while the folder is moved: a scan would open the old folder's
+    /// files while they are copied and then removed (Windows can't remove
+    /// a file held open), and list a folder half removed. Unlocked for the
+    /// move, it writes no cache there (#2664). The move's end reads the
+    /// folder again either way.
     pub(super) fn reread_library_on_focus(&mut self, ctx: &egui::Context) {
         let back = ctx.input(|i| {
             i.events
@@ -744,9 +746,9 @@ mod tests {
     }
 
     /// While the Watches folder is moved, neither the window coming back
-    /// to the front nor a clock landing scans it: a scan rewrites its
-    /// cache, and a cache changed mid-copy fails the copy's check. The
-    /// move's end reads the folder again, and is drawn without input
+    /// to the front nor a clock landing scans it, so none opens its files
+    /// as they are copied and removed; nothing is written there either.
+    /// The move's end reads the folder again, and is drawn without input
     /// (#2664, #2668).
     #[test]
     fn nothing_scans_the_watches_folder_while_it_is_moved() {
@@ -778,7 +780,11 @@ mod tests {
         let cache = root.join(library::CACHE_FILE);
         let before = std::fs::read(&cache).unwrap();
         let (tx, rx) = mpsc::channel();
-        // Held where it is: its end reads the same folder.
+        // Held where it is, unlocked as `move_library` does: its end
+        // reads the same folder.
+        if let Ok(Some(l)) = &mut app.library {
+            l.unlock();
+        }
         app.bench.keeping.library_moving = Some((root.clone(), rx));
         let listed = |app: &TimegrapherApp| match &app.library {
             Ok(Some(l)) => (l.unsorted.takes.len(), l.clocks_unread().len()),
@@ -794,7 +800,7 @@ mod tests {
         assert_eq!(listed(&app), (1, 1), "not scanned as the clock lands");
         let _ = ctx.run(back.clone(), |ctx| app.reread_library_on_focus(ctx));
         assert_eq!(listed(&app), (1, 1), "nor on focus");
-        assert_eq!(std::fs::read(&cache).unwrap(), before, "cache as it was");
+        assert_eq!(std::fs::read(&cache).unwrap(), before, "nothing written");
         // Still moving, the next look is asked for later; once it ends,
         // its end is drawn at once (a frame drawn before this frame's
         // panes knew), and the folder is read again.
