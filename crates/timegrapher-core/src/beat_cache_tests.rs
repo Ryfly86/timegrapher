@@ -335,20 +335,22 @@ fn the_folder_is_held_to_its_size_by_the_least_recently_used() {
 
 /// A `.part` left by a write that never finished is removed once it has
 /// been untouched for an hour; a newer one, maybe still being written,
-/// and any other file are left alone (#2571).
+/// one changed after the sweep began, and any other file are left alone
+/// (#2571).
 #[test]
 fn a_stale_part_is_removed_when_the_folder_is_held() {
     let dir = folder("stale-part");
     let now = SystemTime::now();
-    for (name, age) in [
-        ("old.1-0.part", STALE_PART + Duration::from_secs(1)),
-        ("new.1-1.part", STALE_PART - Duration::from_secs(60)),
-        ("other.txt", STALE_PART * 2),
-        ("copy", STALE_PART * 2),
+    for (name, changed) in [
+        ("old.1-0.part", now - STALE_PART - Duration::from_secs(1)),
+        ("new.1-1.part", now - STALE_PART + Duration::from_secs(60)),
+        ("later.1-2.part", now + Duration::from_secs(60)),
+        ("other.txt", now - STALE_PART * 2),
+        ("copy", now - STALE_PART * 2),
     ] {
         let p = dir.join(name);
         fs::write(&p, vec![0u8; 10]).unwrap();
-        set_changed(&p, now - age);
+        set_changed(&p, changed);
     }
     hold_to(&dir, KEEP_BYTES);
     let mut left: Vec<String> = fs::read_dir(&dir)
@@ -357,7 +359,10 @@ fn a_stale_part_is_removed_when_the_folder_is_held() {
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
     left.sort();
-    assert_eq!(left, ["copy", "new.1-1.part", "other.txt"]);
+    assert_eq!(
+        left,
+        ["copy", "later.1-2.part", "new.1-1.part", "other.txt"]
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
