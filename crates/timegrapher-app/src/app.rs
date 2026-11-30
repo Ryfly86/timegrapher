@@ -3197,10 +3197,7 @@ impl eframe::App for TimegrapherApp {
         self.poll_take_keep();
         self.poll_take_add();
         self.reread_library_on_focus(ctx);
-        self.report_reads_held();
-        if let Some(m) = self.report.ui(ctx) {
-            self.info_msg(m);
-        }
+        self.report_ui(ctx);
         self.report_save_asked();
         theme::popups_above_dialogs(ctx);
         self.draw_again(ctx, was_working);

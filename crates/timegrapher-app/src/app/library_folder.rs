@@ -66,8 +66,7 @@ pub(super) const MOVING_NOW: &str =
 
 /// Report a Problem's preview of a take in the Watches folder while it is
 /// moved: its files are being copied, then removed (#2763).
-pub(super) const MOVING_PREVIEW: &str =
-    "The sound shows once your watches have finished moving.";
+pub(super) const MOVING_PREVIEW: &str = "The sound shows once your watches have finished moving.";
 
 /// Move Watches… while a take's sound is open to be read for the Watches
 /// list: on Windows its folder can't be renamed, so a move on the same
@@ -479,12 +478,15 @@ impl TimegrapherApp {
         path.starts_with(to) || self.library_root().is_some_and(|r| path.starts_with(r))
     }
 
-    /// Report a Problem reads none of a take's sound for its preview while
-    /// the move holds it, and says why there (#2763). Asked each frame,
-    /// before the window is drawn.
-    pub(super) fn report_reads_held(&mut self) {
+    /// Report a Problem, drawn: it reads none of a take's sound for its
+    /// preview while the move holds it, and says why there (#2763); what
+    /// a save that ended says goes to the status bar.
+    pub(super) fn report_ui(&mut self, ctx: &egui::Context) {
         let held = self.report.reads().iter().any(|p| self.moving_holds(p));
         self.report.hold_reads(held.then_some(MOVING_PREVIEW));
+        if let Some(m) = self.report.ui(ctx) {
+            self.info_msg(m);
+        }
     }
 
     /// [`Self::moving_holds`], said: what was asked for is not done, and
@@ -1151,11 +1153,10 @@ mod tests {
         let ctx = egui::Context::default();
         theme::install(&ctx);
         let frame = |app: &mut TimegrapherApp| {
-            app.report_reads_held();
-            let mut said = None;
-            let _ = ctx.run(egui::RawInput::default(), |ctx| said = app.report.ui(ctx));
+            app.message = None;
+            let _ = ctx.run(egui::RawInput::default(), |ctx| app.report_ui(ctx));
             app.poll_library_move(&ctx);
-            said
+            app.message.take().map(|(m, _)| m)
         };
         let to = base.join("Other Disk").join("Timegrapher Data");
         app.move_library(root.clone(), to.clone());

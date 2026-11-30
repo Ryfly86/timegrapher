@@ -445,7 +445,10 @@ fn a_held_take_is_not_read_for_the_preview_until_the_hold_ends() {
 /// outside it stay (#2764).
 #[test]
 fn the_report_follows_a_folder_that_moved() {
-    let (from, to) = (Path::new("/w/Timegrapher Data"), Path::new("/v/Timegrapher Data"));
+    let (from, to) = (
+        Path::new("/w/Timegrapher Data"),
+        Path::new("/v/Timegrapher Data"),
+    );
     let mut d = ReportDialog::default();
     let src = |files: Vec<PathBuf>, kept: Option<PathBuf>| Source {
         files,
@@ -461,17 +464,26 @@ fn the_report_follows_a_folder_that_moved() {
     let away = Path::new("/w/Downloads/a.wav");
     d.show(
         Kind::Bug,
-        Some(src(vec![take.join("audio-001.flac"), away.into()], Some(take.clone()))),
+        Some(src(
+            vec![take.join("audio-001.flac"), away.into()],
+            Some(take.clone()),
+        )),
         Shown::default(),
     );
     d.save_dir = Some(from.join("reports"));
     d.paths_moved(from, to);
     let now = to.join("takes").join("2026-10-20 14.32");
-    assert_eq!(d.reads(), vec![now.join("audio-001.flac"), away.into(), now.clone()]);
+    assert_eq!(
+        d.reads(),
+        vec![now.join("audio-001.flac"), away.into(), now.clone()]
+    );
     assert_eq!(d.save_dir.as_deref(), Some(to.join("reports").as_path()));
     // A folder moved that holds none of it changes nothing.
     d.paths_moved(Path::new("/elsewhere"), Path::new("/x"));
-    assert_eq!(d.reads(), vec![now.join("audio-001.flac"), away.into(), now]);
+    assert_eq!(
+        d.reads(),
+        vec![now.join("audio-001.flac"), away.into(), now]
+    );
 }
 
 /// What saving came to: the size, a warning over GitHub's limit, or why
