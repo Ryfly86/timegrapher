@@ -202,7 +202,7 @@ pub fn clock_of_files(
             .frames
             .unwrap_or(0);
     }
-    let duration_s = frames as f64 / info.sample_rate as f64;
+    let duration_s = crate::take_length::length_s(frames, info.sample_rate);
     let mut fit = clock(
         text.as_deref(),
         info.sample_rate,

@@ -439,8 +439,9 @@ impl Recorder {
         &self.notes
     }
 
+    /// The take's length so far, the frames recorded ([`crate::take_length`]).
     pub fn duration_s(&self) -> f64 {
-        self.frames as f64 / self.info.sample_rate as f64
+        crate::take_length::length_s(self.frames, self.info.sample_rate)
     }
 
     /// Mark a break before block `b`, the first after a pause whose last
