@@ -345,6 +345,30 @@ impl Changed {
 }
 
 impl Biquad {
+    /// Run the samples `at` names, in that order, from `state` (x1, x2,
+    /// y1, y2) with nothing kept to compare: the new sound. Gives the
+    /// state after them.
+    fn run_new(
+        &self,
+        input: &impl Fn(usize) -> f64,
+        out: &mut Slide<f64>,
+        at: impl Iterator<Item = usize>,
+        start: u64,
+        (mut x1, mut x2, mut y1, mut y2): (f64, f64, f64, f64),
+        back: bool,
+    ) -> (f64, f64, f64, f64) {
+        for i in at {
+            if ring_check_at(start + i as u64, back) {
+                floor_ring(&mut y1, &mut y2);
+            }
+            let x0 = input(i);
+            let y0 = self.step(x0, x1, x2, y1, y2);
+            (x2, x1, y2, y1) = (x1, x0, y1, y0);
+            out[i] = y0;
+        }
+        (x1, x2, y1, y2)
+    }
+
     /// One pass, backward if `back`, as [`Biquad::run_from`] gives it,
     /// over a window whose sample i is stream sample `start + i` and whose
     /// input there reads `input(i)` (the `f64` the recurrence takes it
@@ -380,15 +404,8 @@ impl Biquad {
         // The new sound, which the kept run never heard. Backward, it
         // comes first.
         if back {
-            for i in (kept..n).rev() {
-                if ring_check_at(start + i as u64, back) {
-                    floor_ring(&mut y1, &mut y2);
-                }
-                let x0 = input(i);
-                let y0 = self.step(x0, x1, x2, y1, y2);
-                (x2, x1, y2, y1) = (x1, x0, y1, y0);
-                out[i] = y0;
-            }
+            let held = (x1, x2, y1, y2);
+            (x1, x2, y1, y2) = self.run_new(&input, out, (kept..n).rev(), start, held, back);
         }
         // How many samples in a row just before this one had the kept
         // run's input and output: three make the state the kept run's,
@@ -445,15 +462,8 @@ impl Biquad {
             if kept >= 2 {
                 (x1, x2, y1, y2) = state(out, kept - 1, kept - 2, kept.checked_sub(3));
             }
-            for i in kept..n {
-                if ring_check_at(start + i as u64, back) {
-                    floor_ring(&mut y1, &mut y2);
-                }
-                let x0 = input(i);
-                let y0 = self.step(x0, x1, x2, y1, y2);
-                (x2, x1, y2, y1) = (x1, x0, y1, y0);
-                out[i] = y0;
-            }
+            let held = (x1, x2, y1, y2);
+            self.run_new(&input, out, kept..n, start, held, back);
         }
         if back {
             found.reverse();
