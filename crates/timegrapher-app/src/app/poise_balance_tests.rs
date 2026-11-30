@@ -784,18 +784,7 @@ fn a_kept_trial_sets_the_next_kept_test_against_it() {
     assert!(lines.contains(&"Trial"), "the row's name: {drawn}");
     assert!(lines.contains(&c.short_text.as_str()), "the row: {drawn}");
     assert!(drawn.contains(&c.text), "Info: {drawn}");
-    // Fewer stops: worked out again on them.
-    let fewer = &readings[..6];
-    let got = answered(&mut app, &ctx, fewer);
-    let want = poise_correction::correct(
-        &state,
-        &State::of(fewer, None),
-        None,
-        &trial.trial(),
-        None,
-        None,
-    );
-    assert_eq!(got.correction.map(|c| c.text), Some(want.text));
+    answer_follows_each_test(&mut app, &ctx, (&readings, &trial, &c.text));
     // A trial recorded: looked for again.
     let rev = app.bench.test.poise_trial.rev;
     app.record_trial(&TrialDialog {
@@ -927,4 +916,61 @@ fn greyed_for_a_kept_test(
         why,
         Err("The test is not kept in a watch: move its take into the watch first".into())
     );
+}
+
+/// `readings` with the rate of a heavy spot `u` (s/d at a small swing)
+/// hanging lowest with `deg` at the top, each with a ±, as [`state`].
+fn with_wave(readings: &[Reading], u: f64, deg: f64) -> Vec<Reading> {
+    use timegrapher_core::confidence::{Confidence, Reading as Pm};
+    let pm = |se| Pm {
+        se: Some(se),
+        no_pm: None,
+    };
+    readings
+        .iter()
+        .map(|r| {
+            let mut r = r.clone();
+            let top = r.position.top_deg().unwrap();
+            let m = &mut r.measurement;
+            m.rate_s_per_day =
+                Some(5.0 + amplitude_factor(270.0) * u * (top - deg).to_radians().cos());
+            m.amplitude_deg = Some(270.0);
+            m.confidence = Some(Confidence {
+                rate: pm(0.3),
+                amplitude: pm(1.0),
+                beat_error: Pm {
+                    se: None,
+                    no_pm: None,
+                },
+                rate_pool_values: 0,
+            });
+            r
+        })
+        .collect()
+}
+
+/// Core's answer turns on each test, so one swapped, or the readings on
+/// show passed over, gives another (Trevor 155 on #2690): the kept test
+/// read as a heavy spot of 20 s/d, the test on show 12 then 6.
+fn answer_follows_each_test(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+    (readings, trial, first): (&[Reading], &KeptTrial, &str),
+) {
+    let before = state(20.0, 0.0);
+    let st = &mut app.bench.test.poise_trial;
+    (st.read, st.answer) = (Some(Ok(vec![before.clone()])), None);
+    let mut was = first.to_string();
+    for u in [12.0, 6.0] {
+        let shown = with_wave(readings, u, 0.0);
+        let after = State::of(&shown, None);
+        let t = trial.trial();
+        let want = poise_correction::correct(&before, &after, None, &t, None, None);
+        assert_ne!(want.text, was, "{u}: the answer moves");
+        let swapped = poise_correction::correct(&after, &before, None, &t, None, None);
+        assert_ne!(want.text, swapped.text, "{u}: the order tells");
+        let got = answered(app, ctx, &shown).correction.map(|c| c.text);
+        assert_eq!(got.as_deref(), Some(want.text.as_str()), "{u}");
+        was = want.text;
+    }
 }
