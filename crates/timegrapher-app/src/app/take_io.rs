@@ -2726,15 +2726,17 @@ pub(super) fn ready_engine(
     breaks: &[timegrapher_core::breaks::Break],
     clock: Option<&timegrapher_core::clock::ClockFit>,
 ) -> LiveAnalyzer {
-    let mut live = LiveAnalyzer::from_log(log, config_for(i));
-    live.set_breaks(timegrapher_core::take::reading_cuts(
-        breaks, &i.changes, &i.settles,
-    ));
-    live.set_masked(&engine_masked(i));
-    // The new engine's first sight of the take's clock; after this only
-    // put_take_clock gives it one.
-    live.set_rate_clock(clock);
-    live
+    // Core's one set-up of a take's readings, as `series` and `analyze
+    // --trend` read their heard flags (Norm on #2480). The new engine's
+    // first sight of the take's clock; after this only put_take_clock
+    // gives it one.
+    let cuts = timegrapher_core::heard_read::Cuts {
+        breaks,
+        changes: &i.changes,
+        settles: &i.settles,
+        masked: &i.masked,
+    };
+    timegrapher_core::heard_read::reading_engine(log, config_for(i), cuts, clock)
 }
 
 /// `live`, readied on `was`, brought to what changed by `now` while its

@@ -953,6 +953,22 @@ pub const STRUCTURE_MIN_SPAN_S: f64 = 120.0;
 /// 120 s). Says "too few" always, which the MCP summary keys on.
 fn too_few_headline(kind: SeriesKind, n: usize, step: f64, span: f64) -> String {
     let span_text = crate::figure_text::duration_text(STRUCTURE_MIN_SPAN_S);
+    if n == 0 {
+        // No span: "over 0 s" reads as a take of no length (Hugh on #2624).
+        // The span rule is named only where 30 readings at this step fall
+        // short of it.
+        let short = STRUCTURE_MIN_READINGS as f64 * step < STRUCTURE_MIN_SPAN_S;
+        let span_rule = if short {
+            format!(", covering at least {span_text}")
+        } else {
+            String::new()
+        };
+        return format!(
+            "No {step:.0} s {} readings: too few to search for structure, which needs at least \
+             {STRUCTURE_MIN_READINGS} readings{span_rule}.",
+            kind.name()
+        );
+    }
     let needs = match (n < STRUCTURE_MIN_READINGS, span < STRUCTURE_MIN_SPAN_S) {
         (true, false) => format!("at least {STRUCTURE_MIN_READINGS} readings"),
         (false, _) => format!("readings covering at least {span_text}"),

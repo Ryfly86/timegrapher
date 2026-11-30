@@ -20,7 +20,8 @@ const SIDE_AXIS_W: f32 = 44.0;
 /// is shown, the take's [`Revision`], the position counted, Average
 /// Over, core's readings and how far they reach, how many 2 s rates and
 /// amplitude windows and which breaks the take has, and its changes of
-/// position and settlings, which a reading's position is tested on. Any
+/// position and settlings, which a reading's position is tested on, and
+/// the stretches heard no watch in, which the 2 s values leave out. Any
 /// change works the plot out again; while listening, each new 2 s
 /// stretch does. The breaks and positions are kept whole: listening adds
 /// a break (a jump) with no [`Revision`] moved.
@@ -38,6 +39,9 @@ pub(super) struct PlotKey {
     breaks: Vec<f64>,
     stretches: Vec<(f64, Position)>,
     settles: Vec<(f64, f64)>,
+    /// The stretches no reading hears a watch in, which the 2 s values
+    /// leave out (#2480).
+    unheard: Vec<(f64, f64)>,
 }
 
 /// A distribution's plot as worked out for its [`PlotKey`]: core's
@@ -152,8 +156,9 @@ impl TimegrapherApp {
         );
     }
 
-    /// The runs in the position the watch is in now that the distributions
-    /// and the steadiness tests read, joined ([`Session::current_runs`]).
+    /// The runs in the position the watch is in now, joined
+    /// ([`Session::current_runs`]); the readings, the 2 s values and the
+    /// steadiness tests leave out each stretch in them heard no watch in.
     pub(super) fn current_runs(&self) -> timegrapher_core::take_context::Stretches<Position> {
         self.session.current_runs(self.bench.take.position)
     }
@@ -162,20 +167,23 @@ impl TimegrapherApp {
     /// the watch is in now, settled: core's one rule for which windows a
     /// stretch takes ([`core_session::stretch_windows`], #636), so none
     /// overlaps a masked stretch or reaches across a break, as the
-    /// readings do.
+    /// readings do. Only where a watch is heard, as `series` reads them:
+    /// none reaches into a stretch no reading hears one in (#2480).
     pub(super) fn position_windows(&self) -> Vec<&timegrapher_core::amplitude::AmplitudeWindow> {
         let Some(live) = self.bench.recording.live.as_ref() else {
             return Vec::new();
         };
         let cuts = live.cuts();
         let runs = self.current_runs();
-        // None reaching into a hole in a run, as a mask leaves none (#1156).
+        // None reaching into a hole in a run or a stretch heard no watch
+        // in, as a mask leaves none (#1156).
+        let left_out = core_session::with_holes(&runs.holes, &self.heard().unheard());
         runs.read
             .iter()
             .flat_map(|&(a, b)| {
                 core_session::stretch_windows(&cuts, live.amplitude_windows(), a, b)
             })
-            .filter(|w| !core_session::window_in_mask(&runs.holes, w))
+            .filter(|w| !core_session::window_in_mask(&left_out, w))
             .collect()
     }
 
@@ -211,13 +219,11 @@ impl TimegrapherApp {
         let pal = theme::pal(ui);
         let short = !self.bench.panes_view.hist_readings;
         if reading == SeriesKind::Rate && short {
+            // None reaching into a stretch heard no watch in (#2480).
+            let left_out =
+                core_session::with_holes(&self.bench.take.masked, &self.heard().unheard());
             match self.bench.recording.live.as_ref() {
-                Some(live) => self
-                    .bench
-                    .panes_view
-                    .dist
-                    .rate_2s
-                    .refresh(live, &self.bench.take.masked),
+                Some(live) => self.bench.panes_view.dist.rate_2s.refresh(live, &left_out),
                 None => self.bench.panes_view.dist.rate_2s = RateTwoS::default(),
             }
         }
@@ -313,6 +319,7 @@ impl TimegrapherApp {
             breaks: live.map_or_else(Vec::new, |l| l.breaks().to_vec()),
             stretches: self.session.stretches(),
             settles: self.session.settles(),
+            unheard: self.heard().unheard(),
         }
     }
 
@@ -377,10 +384,13 @@ impl TimegrapherApp {
 
     /// Keeps core's readings for the pane ([`DistReadings`]) up to date
     /// with the take, the position on show and Average Over: read over what
-    /// the steadiness tests read ([`Self::steady_log`]) in the background
-    /// with `ctx`, the last ones showing until the next are ready, or here
-    /// and now without. While listening they are read again once a new
-    /// reading can have come.
+    /// the steadiness tests read ([`Self::steady_read`] of the position's
+    /// runs), each stretch no reading hears a watch in left
+    /// out and cut at both ends, in the background with `ctx`, the last
+    /// ones showing until the next are ready, or here and now without.
+    /// While listening they are read again once a new reading can have
+    /// come. What is heard rests on the readings at the Average Over, so
+    /// none is read on readings not yet read again (#2480).
     pub(super) fn update_dist_readings(&mut self, ctx: Option<&egui::Context>) {
         let key = DistKey {
             rev: self.bench.take.rev,
@@ -419,7 +429,7 @@ impl TimegrapherApp {
                 Err(TryRecvError::Empty) => {}
             }
         }
-        let runs = self.current_runs();
+        let runs = self.heard_runs();
         let clock = Self::rate_clock(&self.bench.take.take_clock).cloned();
         let joined = !self.session.stretches().is_empty();
         let Some(live) = self.bench.recording.live.as_ref() else {
@@ -436,12 +446,10 @@ impl TimegrapherApp {
             .dist_readings
             .as_ref()
             .is_none_or(|d| dur - d.upto_s >= self.bench.take.average_s);
-        if self.bench.results.dist_job.is_some() || !due {
+        if self.bench.results.dist_job.is_some() || !due || !self.trend_current() {
             return;
         }
-        let Some((log, breaks)) =
-            steady::log_of(live).map(|l| self.steady_log(l, &runs, clock.as_ref()))
-        else {
+        let Some((log, breaks)) = self.steady_read(&self.current_runs(), clock.as_ref()) else {
             return;
         };
         let clock = clock.filter(|_| !joined); // A joined log is on it.
@@ -1020,12 +1028,117 @@ mod source_tests {
         );
         app.bench.take.average_s = 20.0;
         app.update_dist_readings(None);
+        assert!(
+            app.bench.results.dist_readings.is_none(),
+            "read on the readings at the old Average Over"
+        );
+        app.refresh_trend();
+        app.update_dist_readings(None);
         let longer = count(&app, SeriesKind::Rate);
         assert!(
             (4..=6).contains(&longer.len()),
             "{} rate readings at 20 s",
             longer.len()
         );
+    }
+
+    /// A stretch no reading hears a watch in (the stand's noise, here a
+    /// watch's beats the readings say are not one) is left out of the
+    /// readings and cut at both ends, as the steadiness tests leave it
+    /// out: no reading counts a beat of it (#2480).
+    #[test]
+    fn the_readings_leave_out_what_no_reading_hears() {
+        let mut app = super::super::tests::synthetic(400.0, 5.0);
+        app.bench.take.average_s = 10.0;
+        for p in &mut app.bench.results.trend {
+            if (150.0..=250.0).contains(&p.t) {
+                p.heard = false;
+            }
+        }
+        let end = app.bench.recording.live.as_ref().unwrap().duration_s();
+        let unheard = timegrapher_core::live::unheard_spans(&app.bench.results.trend, 10.0, end);
+        assert_eq!(unheard.len(), 1, "{unheard:?}");
+        let (u, v) = unheard[0];
+        app.update_dist_readings(None);
+        let grids = &app.bench.results.dist_readings.as_ref().unwrap().got.0;
+        let rate = &grids[0];
+        let mut kept = 0;
+        for (i, y) in rate.y.iter().enumerate() {
+            let from = rate.t0 + i as f64 * rate.step;
+            if y.is_finite() {
+                kept += 1;
+                assert!(
+                    from + rate.step <= u + 1e-6 || from >= v - 1e-6,
+                    "a reading over {from}..{} reaches into {u}..{v}",
+                    from + rate.step
+                );
+            }
+        }
+        assert!(kept >= 20, "{kept} readings");
+    }
+
+    /// In positions, a run with a stretch no reading hears a watch in keeps
+    /// its time in the Distributions readings, as `series` reads it: the
+    /// stretch is left out of the run as a mask is, not joined over, so
+    /// the readings after it keep their place (Norm on #2480).
+    #[test]
+    fn a_runs_unheard_stretch_keeps_the_runs_time_in_the_readings() {
+        let mut app = super::super::tests::synthetic(400.0, 5.0);
+        app.bench.take.average_s = 10.0;
+        app.session
+            .load(&[(0.0, Position::DialUp), (300.0, Position::DialDown)], &[]);
+        app.bench.take.position = Position::DialUp;
+        for p in &mut app.bench.results.trend {
+            if (100.0..=200.0).contains(&p.t) {
+                p.heard = false;
+            }
+        }
+        app.update_dist_readings(None);
+        let grids = &app.bench.results.dist_readings.as_ref().unwrap().got.0;
+        let rate = &grids[0];
+        let last = rate.y.iter().rposition(|y| y.is_finite()).unwrap();
+        let end = rate.t0 + (last + 1) as f64 * rate.step;
+        assert!(
+            (280.0..=300.0 + 1e-6).contains(&end),
+            "the Dial Up run's readings end at {end} s, not near its 300 s"
+        );
+    }
+
+    /// A take opened with a mask reads none of the masked stretch into its
+    /// readings over time: its engine is readied with the take's masks, as
+    /// `series` reads its heard flags (Norm on #2480).
+    #[test]
+    fn an_opened_takes_readings_leave_out_its_masks() {
+        let app = super::super::tests::synthetic(400.0, 5.0);
+        let live = app.bench.recording.live.as_ref().unwrap();
+        let log = crate::steady::log_of(live).unwrap();
+        let mask = (150.0, 250.0);
+        let inputs = super::super::take_io::OpenInputs {
+            bph: live.bph(),
+            lift_deg: 52.0,
+            lift_known: true,
+            escapement: Default::default(),
+            average_s: 10.0,
+            masked: vec![mask],
+            changes: Vec::new(),
+            settles: Vec::new(),
+        };
+        let trend = super::super::take_io::ready_engine(log, &inputs, &[], None).trend(10.0);
+        let read: Vec<_> = trend
+            .iter()
+            .filter(|p| p.rate_s_per_day.is_some())
+            .collect();
+        assert!(read.len() >= 200, "{} readings", read.len());
+        // To within one 2 s cell, on which the readings are tiled.
+        let cell = timegrapher_core::distribution::STRETCH_S;
+        for p in read {
+            assert!(
+                p.t <= mask.0 + cell || p.t - 10.0 >= mask.1 - cell,
+                "a reading over {}..{} reaches into the mask {mask:?}",
+                p.t - 10.0,
+                p.t
+            );
+        }
     }
 }
 
@@ -1115,6 +1228,71 @@ mod plot_cache_tests {
             was = now;
         }
         assert_eq!(was.n, first + 40_001);
+    }
+
+    /// The 2 s plot is worked out again when only the readings' heard
+    /// flags change, and then holds none of the stretch no reading hears a
+    /// watch in (#2480).
+    #[test]
+    fn the_2_s_plot_follows_the_heard_flags() {
+        let mut app = super::super::tests::synthetic(400.0, 5.0);
+        app.bench.take.average_s = 10.0;
+        app.bench.panes_view.hist_readings = false;
+        let ctx = super::super::tests::themed();
+        let amp = SeriesKind::Amplitude as usize;
+        let _ = circles(&mut app, &ctx, SeriesKind::Amplitude);
+        let was = app.bench.panes_view.dist.plots[amp].clone().unwrap();
+        for p in &mut app.bench.results.trend {
+            if (150.0..=250.0).contains(&p.t) {
+                p.heard = false;
+            }
+        }
+        let _ = circles(&mut app, &ctx, SeriesKind::Amplitude);
+        let now = app.bench.panes_view.dist.plots[amp].clone().unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&was, &now));
+        assert_eq!(now.n, app.position_windows().len());
+        assert!(now.n + 40 <= was.n, "{} then {}", was.n, now.n);
+    }
+
+    /// The 2 s values, the amplitude and beat error windows and the 2 s
+    /// rates, leave out every one reaching into a stretch no reading hears
+    /// a watch in, as `series` reads them (Norm on #2480).
+    #[test]
+    fn the_2_s_values_leave_out_what_no_reading_hears() {
+        let mut app = super::super::tests::synthetic(400.0, 5.0);
+        app.bench.take.average_s = 10.0;
+        app.bench.panes_view.hist_readings = false;
+        for p in &mut app.bench.results.trend {
+            if (150.0..=250.0).contains(&p.t) {
+                p.heard = false;
+            }
+        }
+        let end = app.bench.recording.live.as_ref().unwrap().duration_s();
+        let unheard = timegrapher_core::live::unheard_spans(&app.bench.results.trend, 10.0, end);
+        assert_eq!(unheard.len(), 1, "{unheard:?}");
+        let (u, v) = unheard[0];
+        let outside = |a: f64, b: f64| b <= u + 1e-9 || a >= v - 1e-9;
+        let windows = app.position_windows();
+        assert!(windows.len() >= 100, "{} windows", windows.len());
+        for w in &windows {
+            assert!(
+                outside(w.start_s, w.end_s),
+                "a 2 s window over {}..{} reaches into {u}..{v}",
+                w.start_s,
+                w.end_s
+            );
+        }
+        let ctx = super::super::tests::themed();
+        let _ = circles(&mut app, &ctx, SeriesKind::Rate);
+        let rates = &app.bench.panes_view.dist.rate_2s.values;
+        assert!(rates.len() >= 100, "{} 2 s rates", rates.len());
+        for &(from, _) in rates {
+            let to = from + RateTwoS::STEP_S;
+            assert!(
+                outside(from, to),
+                "a 2 s rate over {from}..{to} reaches into {u}..{v}"
+            );
+        }
     }
 
     /// The Amplitude plot is worked out again when listening brings a
