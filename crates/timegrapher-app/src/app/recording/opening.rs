@@ -840,4 +840,76 @@ mod tests {
         app.forget_clock(&a);
         assert!(app.bench.recording.clock.is_none());
     }
+
+    /// Twins the menu labels alike keep their ids in Settings, a kept
+    /// clock whose name isn't shared keeps its plain name, and Forget on
+    /// one twin's row asks with that twin's own figures (#2406).
+    #[test]
+    fn rows_and_forget_of_twins_labelled_alike() {
+        let input = |id: &str, name: &str| capture::InputDevice {
+            id: id.into(),
+            name: name.into(),
+            manufacturer: None,
+            is_default: false,
+            default_config: None,
+            supported: Vec::new(),
+        };
+        let mut app = TimegrapherApp::with_devices(
+            vec![
+                input("wasapi:1", "USB Audio"),
+                input("wasapi:2", "USB Audio"),
+            ],
+            None,
+        );
+        let kept = |id: &str, name: &str, ppm: f64, day: &str| clockstore::DeviceClock {
+            device: name.into(),
+            id: Some(id.into()),
+            ppm,
+            ppm_sd: Some(0.2),
+            span_s: 1200.0,
+            measured_utc: format!("2026-11-{day}T00:00:00Z"),
+            source: "measure".into(),
+        };
+        let (a, b) = (
+            kept("wasapi:1", "USB Audio", 20.0, "28"),
+            kept("wasapi:2", "USB Audio", -30.0, "29"),
+        );
+        let mut store = clockstore::ClockStore::default();
+        store.set(a.clone());
+        store.set(b.clone());
+        store.set(kept("alsa:hw:CARD=Solo,DEV=0", "Solo Mic", 5.0, "27"));
+        app.kept_clocks = Ok(store);
+        assert_eq!(
+            app.kept_row_names(),
+            ["USB Audio (wasapi:1)", "USB Audio (wasapi:2)", "Solo Mic"]
+        );
+        // A name no other kept clock has stays plain where the menu
+        // labels its input otherwise.
+        app.bench.recording.devices = vec![input("alsa:hw:CARD=Solo,DEV=0", "Solo Mic")];
+        assert_eq!(
+            app.kept_row_names(),
+            ["USB Audio (wasapi:1)", "USB Audio (wasapi:2)", "Solo Mic"]
+        );
+        app.forget_ask = Some(b.clone());
+        app.settings_tab = Some(crate::settings_window::Tab::Microphone);
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.settings_window(ctx));
+        let out = ctx.run(egui::RawInput::default(), |ctx| app.settings_window(ctx));
+        let question = out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text().starts_with("Forget the clock") => {
+                Some(t.galley.text().to_string())
+            }
+            _ => None,
+        });
+        let words =
+            |c: &clockstore::DeviceClock| timegrapher_core::clock::ppm_words(c.ppm, c.ppm_sd);
+        let question = question.expect("Forget asks");
+        assert!(
+            question.starts_with("Forget the clock kept for \"USB Audio (wasapi:2)\", ")
+                && question.contains(&words(&b))
+                && !question.contains(&words(&a)),
+            "{question}"
+        );
+    }
 }
