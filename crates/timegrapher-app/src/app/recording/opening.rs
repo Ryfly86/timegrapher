@@ -73,6 +73,34 @@ impl TimegrapherApp {
         }
     }
 
+    /// Another input picked in the microphone menu while one opens: let
+    /// that opening go and open the pick instead, for what the first was
+    /// opening for, with what waited on it (#2733). Otherwise the first
+    /// input's failure would show under the pick, and the pick go untried.
+    pub(in crate::app) fn open_the_pick(&mut self) {
+        let picked = self.bench.recording.device.clone();
+        let Some(o) = self
+            .bench
+            .recording
+            .opening_input
+            .take_if(|o| o.device != picked)
+        else {
+            return;
+        };
+        applog::info("another input picked while one opened: that opening was let go");
+        // A resume opens at the paused session's sample rate, as it did.
+        let rate = match o.open_for {
+            OpenFor::Start(_) => None,
+            OpenFor::Resume => self.bench.recording.live.as_ref().map(|l| l.sample_rate()),
+        };
+        self.put_opening(Opening {
+            away: inputs::open_away(picked.clone(), rate),
+            device: picked,
+            open_for: o.open_for,
+            then: o.then,
+        });
+    }
+
     /// The input opening, once it has answered: listening starts or
     /// carries on, or the status line says why not; then what waited on
     /// it goes ahead. Each frame, from `poll`.
@@ -404,6 +432,95 @@ mod tests {
             app.bench.recording.input_fault.is_some(),
             "{:?}",
             app.message
+        );
+    }
+
+    /// Two inputs listed, "a" opening for a new session, answered when
+    /// the test sends.
+    fn opening_a() -> (TimegrapherApp, Sender<Answer>) {
+        let device = |id: &str| InputDevice {
+            id: id.into(),
+            name: format!("Input {id}"),
+            manufacturer: None,
+            is_default: false,
+            default_config: None,
+            supported: Vec::new(),
+        };
+        let mut app = TimegrapherApp::with_devices(vec![device("a"), device("b")], None);
+        app.bench.recording.device = Some("a".into());
+        let (tx, rx) = channel();
+        app.put_opening(Opening {
+            device: app.bench.recording.device.clone(),
+            away: Away::on(rx),
+            open_for: OpenFor::Start(clockstore::ClockStore::default()),
+            then: Vec::new(),
+        });
+        (app, tx)
+    }
+
+    /// Another input picked while one opens is opened instead, and what
+    /// waited on the first waits on it: the first's failure never shows
+    /// under the pick (#2733). The same input picked again opens nothing
+    /// more.
+    #[test]
+    fn another_input_picked_while_one_opens_is_opened_instead() {
+        let (mut app, tx) = opening_a();
+        let ran = Arc::new(AtomicBool::new(false));
+        let seen = ran.clone();
+        app.when_opened(move |_| seen.store(true, Ordering::SeqCst));
+        app.open_the_pick();
+        assert!(app.opening_input(), "the same input: still opening");
+        assert!(!ran.load(Ordering::SeqCst));
+        app.bench.recording.device = Some("b".into());
+        app.open_the_pick();
+        assert!(tx.send(Err("a hangs".into())).is_err(), "the first let go");
+        // Opened: in tests, as on a computer with no such input.
+        assert!(!app.opening_input());
+        assert!(ran.load(Ordering::SeqCst), "what waited went ahead");
+        let (m, error) = app.message.clone().unwrap();
+        assert!(error && m.contains("'b'"), "the pick was tried: {m}");
+    }
+
+    /// Words drawn by `draw`'s third frame.
+    fn drawn(
+        app: &mut TimegrapherApp,
+        draw: impl Fn(&mut TimegrapherApp, &egui::Context),
+    ) -> String {
+        let ctx = crate::app::tests::themed();
+        let mut out = None;
+        for _ in 0..3 {
+            out = Some(ctx.run(crate::app::tests::screen(), |ctx| draw(app, ctx)));
+        }
+        crate::app::tests::painted_text(&out.unwrap())
+    }
+
+    /// While the input opens, Set Up the Microphone says so, in the main
+    /// window's words, not "Not listening." (#2734); and the Microphone
+    /// row in Settings says so, not an earlier input's failure (#2733).
+    #[test]
+    fn the_sheet_and_the_microphone_row_say_the_input_is_opening() {
+        let (mut app, _tx) = opening_a();
+        app.setup_sheet = true;
+        app.setup_tried = true;
+        let sheet = drawn(&mut app, |app, ctx| app.setup_sheet_dialog(ctx));
+        assert!(sheet.contains(OPENING_TEXT), "{sheet}");
+        assert!(!sheet.contains("Not listening."), "{sheet}");
+        app.setup_sheet = false;
+        let fault = "Can't open the input. An earlier input failed.";
+        app.bench.recording.input_fault = Some(fault.into());
+        let row = |app: &mut TimegrapherApp, ctx: &egui::Context| {
+            egui::CentralPanel::default().show(ctx, |ui| app.microphone_page(ui));
+        };
+        let page = drawn(&mut app, row);
+        assert!(
+            page.contains(OPENING_TEXT) && !page.contains(fault),
+            "{page}"
+        );
+        app.drop_opening();
+        let page = drawn(&mut app, row);
+        assert!(
+            page.contains(fault),
+            "the failure again once let go: {page}"
         );
     }
 
