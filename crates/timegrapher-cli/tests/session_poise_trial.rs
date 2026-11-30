@@ -27,6 +27,12 @@ const STOP_S: f64 = 50.0;
 /// wobbling a little so it has a scatter, marked as the app marks the
 /// test.
 fn poise_take(dir: &Path, size: f64, seed: u64) {
+    poise_take_at(dir, size, seed, |_| "");
+}
+
+/// [`poise_take`], each stop's session-file entry given `wind(i)`'s
+/// extra lines.
+fn poise_take_at(dir: &Path, size: f64, seed: u64, wind: impl Fn(usize) -> &'static str) {
     std::fs::create_dir_all(dir).unwrap();
     let stops = ["9H", "7H30", "6H", "4H30", "3H", "1H30", "12H", "10H30"];
     let rate_at = move |i: usize| size * f64::to_radians(-45.0 * i as f64).cos();
@@ -48,8 +54,9 @@ fn poise_take(dir: &Path, size: f64, seed: u64) {
     for (i, pos) in stops.iter().enumerate() {
         let start = STOP_S * i as f64;
         toml += &format!(
-            "[[recording]]\nfile = \"take.wav\"\nposition = \"{pos}\"\nstart_s = {start}\nend_s = {}\nsettle_s = 5\n\n",
-            start + STOP_S
+            "[[recording]]\nfile = \"take.wav\"\nposition = \"{pos}\"\nstart_s = {start}\nend_s = {}\nsettle_s = 5\n{}\n",
+            start + STOP_S,
+            wind(i)
         );
     }
     std::fs::write(dir.join("session.toml"), toml).unwrap();
@@ -159,4 +166,29 @@ fn a_take_outside_a_watches_folder_gives_no_trial() {
         serde_json::from_slice(&session(&dir, &root.join("config"), true).stdout).unwrap();
     assert!(doc["poise"].as_array().is_some_and(|p| !p.is_empty()));
     assert!(doc.get("poise_trial").is_none(), "{doc}");
+}
+
+/// A re-test whose upright positions span two states of wind is not one
+/// test: no correction, and core's words why (Norm 109 on #2760).
+#[test]
+fn a_retest_at_two_states_of_wind_gives_no_correction() {
+    let (root, _before, after) = watch_with_trial("winds");
+    std::fs::remove_dir_all(&after).unwrap();
+    poise_take_at(&after, 4.0, 91, |i| {
+        if i < 4 {
+            "wind_h = 0\n"
+        } else {
+            "wind_h = 24\n"
+        }
+    });
+    let doc: Value =
+        serde_json::from_slice(&session(&after, &root.join("config"), true).stdout).unwrap();
+    let t = &doc["poise_trial"];
+    assert_eq!(
+        t["error"],
+        "Can't say how much to correct: the take read holds upright positions at more than \
+         one state of wind, so it is not one test.",
+        "{t}"
+    );
+    assert!(t.get("correction").is_none(), "{t}");
 }

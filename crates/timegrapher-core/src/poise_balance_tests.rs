@@ -840,3 +840,15 @@ fn a_watch_starts_from_its_own_balance_else_its_calibres() {
     w.balance_kept = None;
     assert_eq!(of_watch(&w, &user).1, StartsFrom::Nothing);
 }
+
+#[test]
+fn an_unread_test_or_watches_folder_is_said_in_one_set_of_words() {
+    assert_eq!(
+        super::tests_unread("t1: no session.toml"),
+        "Couldn't read the tests the trial rests on: t1: no session.toml"
+    );
+    assert_eq!(
+        super::watches_unread("W: no library.toml"),
+        "Couldn't read the Watches folder: W: no library.toml"
+    );
+}

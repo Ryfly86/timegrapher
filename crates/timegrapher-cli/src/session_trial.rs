@@ -8,7 +8,7 @@ use super::{load_manifest, position_of, read_one_or_left_out, Ctx, Options};
 use std::path::{Path, PathBuf};
 use timegrapher_core::library::{self, Library, WatchEntry};
 use timegrapher_core::poise_balance::{self, Tested, TrialTests};
-use timegrapher_core::poise_compare::{self, State};
+use timegrapher_core::poise_compare::State;
 use timegrapher_core::poise_correction::{self, Correction};
 use timegrapher_core::session::Reading;
 
@@ -48,14 +48,9 @@ impl PoiseTrial {
 /// The trial correction for the take in `folder`, read as `readings`:
 /// none where it is not a Dynamic Poise take of a watch in a Watches
 /// folder, or no older Dynamic Poise take of that watch keeps a trial.
-/// `prior` is the session's own two-amplitude comparison, where it has
-/// one.
-pub(super) fn of_take(
-    folder: &Path,
-    readings: &[Reading],
-    prior: Option<&poise_compare::Outcome>,
-    o: &Options,
-) -> Option<PoiseTrial> {
+/// No two-amplitude comparison is passed, as in the app: a test it rests
+/// on is at one state of wind, or there is no answer.
+pub(super) fn of_take(folder: &Path, readings: &[Reading], o: &Options) -> Option<PoiseTrial> {
     if !library::is_poise_test(folder) {
         return None;
     }
@@ -67,7 +62,11 @@ pub(super) fn of_take(
     }
     let lib = match Library::read(root) {
         Ok(l) => l,
-        Err(e) => return Some(PoiseTrial::Unread { error: e }),
+        Err(e) => {
+            return Some(PoiseTrial::Unread {
+                error: poise_balance::watches_unread(&e),
+            })
+        }
     };
     let entry = lib.watch_of(&folder)?;
     let tests = match poise_balance::trial_tests(entry, Some(&folder)) {
@@ -75,26 +74,28 @@ pub(super) fn of_take(
         Err(error) => return Some(PoiseTrial::Unread { error }),
     };
     Some(
-        answer(entry, &folder, &tests, readings, prior, o).unwrap_or_else(|e| PoiseTrial::Unread {
-            error: format!("Couldn't read the tests the trial rests on: {e}"),
-        }),
+        answer(entry, &folder, &tests, readings, o)
+            .unwrap_or_else(|error| PoiseTrial::Unread { error }),
     )
 }
 
 /// Core's answer over the tests `tests` names, the kept ones read here
-/// and this take's from `readings`.
+/// and this take's from `readings`; or why there is none, in core's
+/// words.
 fn answer(
     entry: &WatchEntry,
     folder: &Path,
     tests: &TrialTests,
     readings: &[Reading],
-    prior: Option<&poise_compare::Outcome>,
     o: &Options,
 ) -> Result<PoiseTrial, String> {
     let state_of = |t: &Tested| -> Result<State, String> {
         match t {
-            Tested::Kept(dir) => Ok(State::of(&kept_readings(dir, o)?, wind_h(entry, dir))),
-            Tested::OnShow => Ok(State::of(readings, wind_h(entry, folder))),
+            Tested::Kept(dir) => {
+                let kept = kept_readings(dir, o).map_err(|e| poise_balance::tests_unread(&e))?;
+                one_test(&kept, entry, dir, &name_of(dir))
+            }
+            Tested::OnShow => one_test(readings, entry, folder, "the take read"),
         }
     };
     let before = state_of(&Tested::Kept(tests.before.clone()))?;
@@ -106,7 +107,7 @@ fn answer(
         later.as_ref(),
         &tests.trial.trial(),
         None,
-        prior,
+        None,
     );
     Ok(PoiseTrial::Found {
         before: name_of(&tests.before),
@@ -114,6 +115,21 @@ fn answer(
         later: tests.later.as_ref().map(kept_name),
         correction: Box::new(correction),
     })
+}
+
+/// A test as core takes it, the take in `dir` read as `readings`; core's
+/// words why not where its upright positions span more than one state of
+/// wind ([`poise_balance::winds_mixed`]).
+fn one_test(
+    readings: &[Reading],
+    entry: &WatchEntry,
+    dir: &Path,
+    name: &str,
+) -> Result<State, String> {
+    match poise_balance::winds_mixed(readings, name) {
+        Some(why) => Err(why),
+        None => Ok(State::of(readings, wind_h(entry, dir))),
+    }
 }
 
 /// A test's take by its folder's name; None for this session's take.

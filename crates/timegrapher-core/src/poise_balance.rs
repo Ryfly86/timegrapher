@@ -719,6 +719,41 @@ pub fn trial_tests_in(
     }))
 }
 
+/// Why no trial correction is given where a test it rests on can't be
+/// read, `e` saying what failed; every surface says it in these words
+/// (Hugh 90 on #2760).
+pub fn tests_unread(e: &str) -> String {
+    format!("Couldn't read the tests the trial rests on: {e}")
+}
+
+/// Why no trial correction is given where a test it rests on, the take
+/// `name`, holds upright positions at more than one state of wind, as
+/// [`poise::by_state`] groups them: it is not one test, and pooled its
+/// heavy spot would rest on two amplitudes (Norm 109 on #2760). None
+/// where its upright positions are at one state.
+///
+/// [`poise::by_state`]: crate::poise::by_state
+pub fn winds_mixed(readings: &[crate::session::Reading], name: &str) -> Option<String> {
+    use crate::session::wind_key;
+    let mut keys = readings
+        .iter()
+        .filter(|r| crate::poise::point(r.position, &r.measurement).is_some())
+        .map(|r| wind_key(r.wind_h));
+    let first = keys.next()?;
+    keys.any(|k| k != first).then(|| {
+        format!(
+            "Can't say how much to correct: {name} holds upright positions at more than one \
+             state of wind, so it is not one test."
+        )
+    })
+}
+
+/// Why no trial correction is given where the Watches folder that holds
+/// the take can't be read, `e` saying what failed (Hugh 90 on #2760).
+pub fn watches_unread(e: &str) -> String {
+    format!("Couldn't read the Watches folder: {e}")
+}
+
 #[cfg(test)]
 #[path = "poise_balance_tests.rs"]
 mod tests;

@@ -1035,10 +1035,7 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         .or(long_run),
         text_reports: Vec::new(),
     };
-    let poise_trial = take_folder(paths).and_then(|folder| {
-        let prior = s.poise_compare.as_ref().map(|c| &c.outcome);
-        trial::of_take(&folder, &s.readings, prior, o)
-    });
+    let poise_trial = take_folder(paths).and_then(|folder| trial::of_take(&folder, &s.readings, o));
     let s = Session {
         text_reports: text_reports(&s, &base),
         poise_trial,
