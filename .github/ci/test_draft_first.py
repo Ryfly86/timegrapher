@@ -334,3 +334,70 @@ class ModeDecides(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def step(job_text, name):
+    """The text of the step called `name` in a job, up to the next step."""
+    found = re.search(rf"(?ms)^      - name: {re.escape(name)}\n(.*?)(?=^      - |\Z)", job_text)
+    assert found, f"no step {name}"
+    # Its own lines only: not the comments or blank line before the next.
+    return "".join(line for line in found.group(1).splitlines(keepends=True)
+                   if line.startswith("        "))
+
+
+def shared_steps():
+    return WORKFLOW.split("    steps: &test-steps\n", 1)[1].split("\n\n", 1)[0]
+
+
+class MacArchive(unittest.TestCase):
+    """macOS builds its tests once (build-macos) and its halves run them
+    from nextest's archive (#2691). Their steps are copies of the shared
+    test steps, so these keep the copies' rules the same as the shared."""
+
+    def test_the_halves_run_as_the_shared_tests_step_does(self):
+        shared = step(shared_steps(), "Tests")
+        mac = step(jobs()["test-macos"], "Tests")
+        for text in (shared, mac):
+            self.assertIn("--no-fail-fast", text)
+            self.assertIn("TIMEGRAPHER_MCP_TEST_CLI: ${{ github.workspace }}/target/release/timegrapher", text)
+            self.assertIn("        if: steps.changes.outputs.full != 'false'\n", text)
+        self.assertIn("${{ matrix.part && format('--partition slice:{0}', matrix.part) || '' }}", shared)
+        self.assertIn(" --partition slice:${{ matrix.part }} ", mac)
+        # PRs leave the heaviest pure-maths tests to Linux (#1755); main runs all.
+        self.assertIn("github.event_name == 'pull_request' && runner.os != 'Linux' && '--profile pr-off-linux'", shared)
+        self.assertIn("${{ github.event_name == 'pull_request' && '--profile pr-off-linux' || '' }}", mac)
+        # From the build job's archive, unpacked where it was built.
+        self.assertIn('cargo nextest run --archive-file "$RUNNER_TEMP/macos-tests.tar.zst" '
+                      "--extract-to . --extract-overwrite --workspace-remap . ", mac)
+        self.assertNotIn("--release", mac)
+        fetch = step(jobs()["test-macos"], "Fetch the tests")
+        self.assertIn("name: macos-tests\n", fetch)
+        self.assertIn("        if: steps.changes.outputs.full != 'false'\n", fetch)
+
+    def test_the_build_job_archives_and_checks_as_the_shared_steps_do(self):
+        build = jobs()["build-macos"]
+        shared = shared_steps()
+        self.assertIn("    env: *test-env\n", build)
+        archive = step(build, "Build the tests")
+        self.assertIn("        if: steps.changes.outputs.full != 'false'\n", archive)
+        self.assertIn('cargo nextest archive --locked --release ${{ steps.changes.outputs.packages }} '
+                      '--archive-file "$RUNNER_TEMP/macos-tests.tar.zst"', archive)
+        keep = step(build, "Keep the tests for the halves")
+        self.assertIn("name: macos-tests\n", keep)
+        self.assertIn("path: ${{ runner.temp }}/macos-tests.tar.zst\n", keep)
+        self.assertIn("if-no-files-found: error\n", keep)
+        self.assertIn("overwrite: true\n", keep)
+        # fmt, clippy and the doc tests: the shared steps' commands, run
+        # unless the run is light (the doc tests only when not narrow).
+        for command in ("cargo fmt --check",
+                        "cargo clippy --locked --all-targets ${{ steps.changes.outputs.packages }} -- -D warnings"):
+            self.assertIn(f"      - run: {command}\n", shared)
+            self.assertIn(f"      - run: {command}\n        if: steps.changes.outputs.full != 'false'\n", build)
+        doc = step(build, "Doc tests")
+        self.assertEqual(doc, step(shared, "Doc tests").replace("matrix.part != '2/2' && ", ""))
+        self.assertIn("steps.changes.outputs.packages == ''", doc)
+        self.assertIn("run: cargo test --locked --release --doc\n", doc)
+        # The same offline tests as every shared test job.
+        for name in ("Release CI gate tests (offline)", "CI watchdog tests (offline)",
+                     "Packaging script tests (offline)", "Light-run rule tests (offline)"):
+            self.assertEqual(step(build, name), step(shared, name), name)
