@@ -81,43 +81,33 @@ class Rule(unittest.TestCase):
         self.assertEqual(ask(FakeApi(runs=runs + [passed_later])), HEAD)
 
     def test_off_a_push_or_without_the_api_everything_runs(self):
-        import io, os, contextlib, tempfile
+        def unreachable(self, path):
+            raise OSError("no")
         for env in ({"EVENT": "pull_request"}, {"EVENT": "workflow_dispatch"},
                     {"EVENT": "push", "REPO": "x/y", "GH_TOKEN": "", "SHA": "bad"}):
-            with tempfile.NamedTemporaryFile("r+") as out:
-                old = dict(os.environ)
-                os.environ.clear()
-                os.environ.update(env, GITHUB_OUTPUT=out.name)
-                real = tested_at.Api.get
-                tested_at.Api.get = lambda self, path: (_ for _ in ()).throw(OSError("no"))
-                try:
-                    with contextlib.redirect_stdout(io.StringIO()):
-                        tested_at.main()
-                finally:
-                    tested_at.Api.get = real
-                    os.environ.clear()
-                    os.environ.update(old)
-                self.assertEqual(out.read(), "macos_tested_at=\n", env)
+            self.assertEqual(run_main(env, unreachable), "macos_tested_at=\n", env)
+
+
+def run_main(env, get):
+    """tested_at.main() under env, with Api.get replaced by get; what it
+    wrote to GITHUB_OUTPUT. The file is closed while main() writes it, as
+    Windows lets no second open() touch a file still held open."""
+    import contextlib, io, os, tempfile
+    from unittest import mock
+    with tempfile.TemporaryDirectory() as folder:
+        out = os.path.join(folder, "output")
+        with mock.patch.dict(os.environ, dict(env, GITHUB_OUTPUT=out), clear=True), \
+                mock.patch.object(tested_at.Api, "get", get), \
+                contextlib.redirect_stdout(io.StringIO()):
+            tested_at.main()
+        with open(out, encoding="utf-8") as handle:
+            return handle.read()
 
 
 class OnlyOnAPush(unittest.TestCase):
     def run_main(self, env):
-        import io, os, contextlib, tempfile
-        with tempfile.NamedTemporaryFile("r+") as out:
-            old = dict(os.environ)
-            real = tested_at.Api.get
-            # An API that would name the head: only the event can say no.
-            tested_at.Api.get = lambda self, path: FakeApi().get(path)
-            os.environ.clear()
-            os.environ.update(env, GITHUB_OUTPUT=out.name)
-            try:
-                with contextlib.redirect_stdout(io.StringIO()):
-                    tested_at.main()
-            finally:
-                tested_at.Api.get = real
-                os.environ.clear()
-                os.environ.update(old)
-            return out.read()
+        # An API that would name the head: only the event can say no.
+        return run_main(env, lambda self, path: FakeApi().get(path))
 
     def test_the_event_decides_even_when_the_head_passed(self):
         base = {"REPO": "x/y", "GH_TOKEN": "", "SHA": MAIN}
