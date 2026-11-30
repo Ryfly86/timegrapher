@@ -1283,11 +1283,11 @@ fn chip_w(kind: Kind) -> f32 {
 
 /// The figures as the pane writes them, by core's `figure_text`: signed
 /// or plain, with a true minus, no sign on a zero, a dash when missing.
-fn signed(v: Option<f64>, d: usize) -> String {
+pub(crate) fn signed(v: Option<f64>, d: usize) -> String {
     v.map_or_else(|| "—".to_string(), |x| true_minus(&signed_text(x, d)))
 }
 
-fn plain(v: Option<f64>, d: usize) -> String {
+pub(crate) fn plain(v: Option<f64>, d: usize) -> String {
     v.map_or_else(|| "—".to_string(), |x| true_minus(&fixed_text(x, d)))
 }
 
@@ -1305,7 +1305,7 @@ fn right(ui: &mut egui::Ui, text: String, strong: bool, color: egui::Color32) ->
 }
 
 /// [`right`] in a cell `w` wide.
-fn right_in(
+pub(crate) fn right_in(
     ui: &mut egui::Ui,
     w: f32,
     text: String,
@@ -1327,7 +1327,7 @@ fn right_in(
 
 /// The position column's heading, at the left, as wide as the longest
 /// name.
-fn position_head(ui: &mut egui::Ui) {
+pub(crate) fn position_head(ui: &mut egui::Ui) {
     let pal = theme::pal(ui);
     let size = Vec2::new(LABEL_W, ui.spacing().interact_size.y);
     ui.allocate_ui_with_layout(
@@ -1343,7 +1343,7 @@ fn position_head(ui: &mut egui::Ui) {
 /// A figure column's heading, at the right like its figures: its name,
 /// and its unit on its own line under it (Hugh's ruling on #1086, as #1052
 /// set for axes); `unit` empty for none.
-fn column_head(ui: &mut egui::Ui, w: f32, name: &str, unit: &str, hint: &str) {
+pub(crate) fn column_head(ui: &mut egui::Ui, w: f32, name: &str, unit: &str, hint: &str) {
     column_head_swatch(ui, w, name, unit, hint, None);
 }
 
@@ -1404,13 +1404,13 @@ fn head_w(ui: &egui::Ui, text: &str) -> f32 {
 }
 
 /// The width of a figure's column, and of the position names'.
-const FIGURE_W: f32 = 88.0;
+pub(crate) const FIGURE_W: f32 = 88.0;
 /// The gap between a table's columns.
-const GAP: f32 = 16.0;
+pub(crate) const GAP: f32 = 16.0;
 /// A figure column's width, and the gap, in the tight Dynamic Poise
 /// table: each heading still fits, as [`column_head`] keeps it.
-const TIGHT_FIGURE_W: f32 = 54.0;
-const TIGHT_GAP: f32 = 10.0;
+pub(crate) const TIGHT_FIGURE_W: f32 = 54.0;
+pub(crate) const TIGHT_GAP: f32 = 10.0;
 /// A results table's width at its widths: Position and four figures.
 pub(crate) const TABLE_W: f32 = 590.0;
 /// The Dynamic Poise table's width at its widths, and tight: a Duration
