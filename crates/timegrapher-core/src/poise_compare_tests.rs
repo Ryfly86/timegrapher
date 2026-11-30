@@ -41,6 +41,7 @@ const TRIALS: usize = 100;
 fn states(rng: &mut Rng, c: &Case) -> (State, State) {
     let make = |rng: &mut Rng, amp: f64, mean: f64, wind_h: f64| State {
         wind_h: Some(wind_h),
+        let_down: false,
         points: (0..c.n)
             .map(|i| {
                 let deg = i as f64 * 360.0 / c.n as f64;
@@ -255,6 +256,7 @@ fn t7_four_positions_in_a_test_give_no_comparison() {
             Outcome::CantTell {
                 why: CantTell::NoFit {
                     wind_h: Some(24.0),
+                    let_down: false,
                     lacks: Lacks::Positions
                 }
             }
@@ -810,6 +812,7 @@ fn a_session_names_the_test_that_lacks_a_fit() {
             Outcome::CantTell {
                 why: CantTell::NoFit {
                     wind_h: short_wind,
+                    let_down: false,
                     lacks: Lacks::Positions
                 }
             }
@@ -845,6 +848,7 @@ fn a_positions_test_at_two_winds_gets_no_comparison() {
         Some(Outcome::CantTell {
             why: CantTell::NoFit {
                 wind_h: Some(24.0),
+                let_down: false,
                 lacks: Lacks::Positions
             }
         })
@@ -1082,6 +1086,7 @@ fn the_heavy_rows_say_why_two_tests_cant_be_compared() {
     };
     let lacks = |lacks| CantTell::NoFit {
         wind_h: None,
+        let_down: false,
         lacks,
     };
     assert_eq!(
@@ -1106,6 +1111,7 @@ fn the_heavy_rows_say_why_two_tests_cant_be_compared() {
     );
     let band = CantTell::NullBand {
         wind_h: None,
+        let_down: false,
         angle_deg: 0.0,
         amplitude_deg: 221.0,
         reached_by_se: None,
@@ -1142,8 +1148,45 @@ fn a_pair_in_either_order_is_one_comparison() {
     assert_eq!(c, compare(&full, &low, None));
     let bare = State {
         wind_h: None,
+        let_down: false,
         points: Vec::new(),
     };
     assert!(is_fuller(&full, &bare) && !is_fuller(&bare, &full));
     assert!(is_fuller(&bare, &bare));
+}
+
+/// A test is named by the best fact it has (Hugh 79 on #2721): its hours
+/// since full wind, else "let down" where the take says it was run let
+/// down, else "wind not given".
+#[test]
+fn a_test_run_let_down_is_named_let_down() {
+    let (full, mut low) = states(&mut Rng::new(23), &BASE);
+    (low.wind_h, low.let_down) = (None, true);
+    let c = compare(&full, &low, None);
+    assert_eq!(
+        c.text,
+        "Full wind at 280° against let down at 171°. One heavy spot on the balance explains \
+         both tests. Heavy spot hangs lowest with 4H30 at the top (137 ± 6°). Any part that \
+         does not follow the balance's amplitude is under 2.3 s/d. This is consistent with \
+         the balance; it is not proof. Compares two tests of the same watch, with nothing \
+         adjusted between them."
+    );
+    low.points.truncate(3);
+    let short = compare(&full, &low, None);
+    assert_eq!(
+        short.text,
+        "Full wind at 280° against let down at 171°. Can't compare the tests: the test let \
+         down has 3 upright positions, and a comparison needs 5."
+    );
+    // Hours given win over the mark: Full Wind sets them.
+    let mut fuller = full.clone();
+    fuller.let_down = true;
+    assert!(compare(&fuller, &low, None)
+        .text
+        .starts_with("Full wind at "));
+    // Neither: as before.
+    low.let_down = false;
+    assert!(compare(&full, &low, None)
+        .text
+        .contains(" against wind not given at "));
 }

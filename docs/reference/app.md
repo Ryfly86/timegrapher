@@ -982,14 +982,20 @@ has a column group for each, headed by its amplitude range, low on the
 left, with Rate and Amplitude and one Mean row (From Mean and Beat Error
 stay in Info and Copy); over the picture one line per wave, its key (a
 filled point and solid line for the lower amplitude, a hollow point and
-dashed line for the higher) and core's `PoiseFit::wave_line`; the heavy
-facts box has core's two rows, `Comparison::heavy_rows`: **Heavy spot**
+dashed line for the higher) and core's `PoiseFit::wave_line`; over the
+pictures, not on them (two waves leave no corner clear), a facts box
+with core's two rows, `Comparison::heavy_rows`: **Heavy spot**
 ("12H at the top, 6 ± 2°", or "Not stated") and **Two Amplitudes** ("one
 heavy spot fits both waves", "one heavy spot does not fit both waves", or
 "can't compare: " and why); the plot and
 the dial draw both at one scale (`poise_picture::scale_of`), each wave
 with its own dotted mean, and without the Fastest names, which the lines
-give. Info opens with core's whole `Comparison::text`.
+give; with two tests, each mean's name keeps off both waves' lines and
+fastest lines too. Info's third paragraph is core's whole
+`Comparison::text`, after this test's fit and the 219.5° note. Core
+names each test by its hours since full wind where given, else "let
+down" where its mark says so, else "wind not given" (`State::let_down`).
+Compare With leaves out a test read with no position measured.
 
 **The balance seen from the back** (#2672). The Balance view draws the
 balance at rest in core's case outline mirrored (`poise_case::case_from_back`),

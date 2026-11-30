@@ -21,12 +21,18 @@ use timegrapher_core::session::Reading;
 /// shorter label, points: the take's name, then its time (spec section 1).
 const COMPARE_W: f32 = 300.0;
 
-/// A kept test read to compare with: its upright readings and its hours
-/// since full wind.
+/// A kept test read to compare with: its upright readings, its hours
+/// since full wind and whether its mark says it was run let down.
 #[derive(Debug, Clone)]
 pub(super) struct Other {
     pub(super) readings: Vec<Reading>,
     pub(super) wind_h: Option<f64>,
+    pub(super) let_down: bool,
+}
+
+/// Whether the take in `dir` was run let down, as its mark says.
+fn let_down_in(dir: &Path) -> bool {
+    Mark::read(dir).ok().flatten().and_then(|m| m.wind) == Some(Wind::LetDown)
 }
 
 /// Each take read: its folder, and its readings or why they can't be.
@@ -101,6 +107,31 @@ pub(crate) struct CompareState {
     pub(crate) open: OpenReads,
 }
 
+impl CompareState {
+    /// A take's three labels, longest first ([`poise_picture::test_labels`]).
+    fn labels(&self, dir: &Path) -> [String; 3] {
+        let name = dir
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let read = self.read.get(dir).and_then(|r| r.as_ref().ok());
+        poise_picture::test_labels(&name, read.map(|o| o.readings.as_slice()))
+    }
+
+    /// Compare With's rows, each take listed with its whole label; a test
+    /// stopped before its first position left out once read, since it can
+    /// never compare (Hugh 79 on #2721).
+    pub(super) fn rows(&self) -> Vec<(PathBuf, String)> {
+        let none_measured =
+            |d: &PathBuf| matches!(self.read.get(d), Some(Ok(o)) if o.readings.is_empty());
+        self.listed
+            .iter()
+            .flat_map(|l| &l.1)
+            .filter(|d| !none_measured(d))
+            .map(|d| (d.clone(), self.labels(d)[0].clone()))
+            .collect()
+    }
+}
+
 /// The two tests drawn together: the one on show and the one it is set
 /// against, the comparison, and whether the one on show is the fuller.
 pub(super) struct Compared {
@@ -168,14 +199,7 @@ impl TimegrapherApp {
     /// Compare With's drop-down: None, the tests listed, From a File….
     fn poise_compare_with(&mut self, ui: &mut egui::Ui) {
         let st = &self.bench.test.poise_compare;
-        let listed: Vec<PathBuf> = st.listed.as_ref().map(|l| l.1.clone()).unwrap_or_default();
-        let labels = |dir: &Path| {
-            let name = dir
-                .file_name()
-                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-            let read = st.read.get(dir).and_then(|r| r.as_ref().ok());
-            poise_picture::test_labels(&name, read.map(|o| o.readings.as_slice()))
-        };
+        let labels = |dir: &Path| st.labels(dir);
         let font = egui::TextStyle::Button.resolve(ui.style());
         let fits = |t: &str| {
             ui.painter()
@@ -191,10 +215,7 @@ impl TimegrapherApp {
                 l.iter().find(|t| fits(t)).unwrap_or(&l[2]).clone()
             }
         };
-        let rows: Vec<(PathBuf, String)> = listed
-            .iter()
-            .map(|d| (d.clone(), labels(d)[0].clone()))
-            .collect();
+        let rows = st.rows();
         let picked_now = st.picked.clone();
         let mut picked: Option<Option<PathBuf>> = None;
         let mut from_file = false;
@@ -341,6 +362,7 @@ impl TimegrapherApp {
                 .and_then(|t| t.wind_h)
         });
         let settings = self.entry_settings(&m);
+        let let_down = let_down_in(&dir);
         let st = &mut self.bench.test.poise_compare;
         let tx = st
             .channel
@@ -356,6 +378,7 @@ impl TimegrapherApp {
                 .map(|t| Other {
                     readings: t.upright.0,
                     wind_h,
+                    let_down,
                 })
                 .map_err(|e| format!("{}: {e}", dir.display()));
             let _ = tx.send((dir, read));
@@ -404,6 +427,16 @@ impl TimegrapherApp {
         }
     }
 
+    /// Whether the test on show was run let down: the test running's
+    /// Wind, else the take on show's mark.
+    pub(super) fn poise_let_down(&self) -> bool {
+        if self.poise_test().is_some() {
+            let run = self.bench.test.poise_compare.run.as_ref();
+            return run.is_some_and(|r| r.0 == Wind::LetDown);
+        }
+        self.take_on_show().is_some_and(|t| let_down_in(&t))
+    }
+
     /// The Dynamic Poise Test's mark for its take: its Wind and the test
     /// it was set against, kept beside the watch's takes by name.
     pub(crate) fn poise_mark(&self) -> Mark {
@@ -417,15 +450,21 @@ impl TimegrapherApp {
 }
 
 /// The two tests compared, where there is another: core's answer on
-/// both, the one on show at `wind_h`.
+/// both, the one on show at `wind_h`, run let down or not.
 pub(super) fn compared(
     this: &[Reading],
-    wind_h: Option<f64>,
+    (wind_h, let_down): (Option<f64>, bool),
     other: Option<Other>,
 ) -> Option<Compared> {
     let other = other?;
-    let a = State::of(this, wind_h);
-    let b = State::of(&other.readings, other.wind_h);
+    let a = State {
+        let_down,
+        ..State::of(this, wind_h)
+    };
+    let b = State {
+        let_down: other.let_down,
+        ..State::of(&other.readings, other.wind_h)
+    };
     let (comparison, this_full) = poise_compare::compare_pair(&a, &b, None);
     Some(Compared {
         other,

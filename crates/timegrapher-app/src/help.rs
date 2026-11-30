@@ -703,8 +703,8 @@ pub static DYNAMIC_POISE: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         "- Each wave has a line over the picture: filled points and a solid wave for the \
      lower amplitude, hollow and dashed for the higher."
             .into(),
-        "- The heavy spot's box says whether one heavy spot fits both waves; Info says why, \
-     and the possible causes where it doesn't."
+        "- The heavy spot's box, over the pictures, says whether one heavy spot fits both \
+     waves; Info says why, and the possible causes where it doesn't."
             .into(),
         "## The Balance".into(),
         "- Place each screw with the balance at rest and in beat, as it sits in the watch.".into(),

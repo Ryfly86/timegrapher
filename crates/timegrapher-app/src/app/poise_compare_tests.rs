@@ -144,7 +144,17 @@ fn the_list_holds_the_other_wind_only_newest_first() {
     );
     app.bench.test.poise_compare.let_down = true;
     app.poise_list(&ctx);
-    assert_eq!(listed(&app), [old3, full1], "at Let Down");
+    assert_eq!(listed(&app), [old3.clone(), full1.clone()], "at Let Down");
+    // A test read with no position measured is never offered (Hugh 79).
+    let empty = Other {
+        readings: Vec::new(),
+        wind_h: None,
+        let_down: false,
+    };
+    let st = &mut app.bench.test.poise_compare;
+    st.read.insert(old3, Ok(empty));
+    let rows: Vec<PathBuf> = st.rows().into_iter().map(|r| r.0).collect();
+    assert_eq!(rows, [full1]);
     // Each listed was read for its label: these have no sound, so each
     // says why, and none is picked by itself.
     assert!(app.bench.test.poise_compare.picked.is_none());
@@ -282,6 +292,7 @@ fn a_kept_test_reopens_with_its_comparison_drawn() {
     let other = Other {
         readings: full.clone(),
         wind_h: Some(0.0),
+        let_down: false,
     };
     app.bench.test.poise_compare.read.insert(fuller, Ok(other));
     let got = app
@@ -290,7 +301,7 @@ fn a_kept_test_reopens_with_its_comparison_drawn() {
     assert_eq!(got.readings.len(), 8);
     // The two drawn: the one on show let down, the other fuller.
     let low = waved(&kept, 170.0, 20.0, 45.0);
-    let c = compared(&low, Some(24.0), Some(got)).unwrap();
+    let c = compared(&low, (None, true), Some(got)).unwrap();
     assert!(!c.this_full);
     let [(_, place), (_, answer)] = c.comparison.heavy_rows();
     assert_eq!(answer, "one heavy spot fits both waves");
@@ -303,6 +314,11 @@ fn a_kept_test_reopens_with_its_comparison_drawn() {
                 _ => None,
             })
             .collect();
+        // Drawn first, so a failing width can be seen.
+        if let Ok(dir) = std::env::var("SHOT_DIR") {
+            let svg = crate::export::svg(&shapes, rect, theme::palette(false).card);
+            std::fs::write(format!("{dir}/poise-compare-{w}.svg"), svg).unwrap();
+        }
         let lines: Vec<&String> = words.iter().filter(|t| t.starts_with("At ")).collect();
         assert_eq!(lines.len(), 2, "{w}: {words:?}");
         assert!(
@@ -310,19 +326,37 @@ fn a_kept_test_reopens_with_its_comparison_drawn() {
             "{w}: low first: {lines:?}"
         );
         assert!(lines[1].starts_with("At 279–281°: "), "{w}: {lines:?}");
-        // Core's two rows, whole.
+        // Core's two rows, whole, in a box over the pictures, inside
+        // the pane: clear of both waves at every width (Walter 99).
         for t in [&place, &answer, &"Two Amplitudes".to_string()] {
             assert!(words.contains(t), "{w}: {t} in {words:?}");
+        }
+        let at = |want: &str| -> Vec<egui::Rect> {
+            shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == want => {
+                        Some(t.galley.rect.translate(t.pos.to_vec2()))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        // The plot's unit, the lowest "s/d": the table's are over it.
+        let plot_top = at("s/d").iter().map(|r| r.top()).fold(f32::MIN, f32::max);
+        for t in [&place, &answer] {
+            let r = at(t)[0];
+            assert!(
+                r.bottom() < plot_top,
+                "{w}: {t} at {r:?}, plot at {plot_top}"
+            );
+            assert!(r.right() <= w, "{w}: {t} at {r:?}");
         }
         assert!(words.contains(&"169–171°".to_string()), "{w}: {words:?}");
         assert!(
             !words.iter().any(|t| t.starts_with("Fastest")),
             "{w}: {words:?}"
         );
-        if let Ok(dir) = std::env::var("SHOT_DIR") {
-            let svg = crate::export::svg(&shapes, rect, theme::palette(false).card);
-            std::fs::write(format!("{dir}/poise-compare-{w}.svg"), svg).unwrap();
-        }
     }
     drop(app);
     let _ = std::fs::remove_dir_all(&base);

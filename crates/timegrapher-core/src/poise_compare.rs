@@ -51,6 +51,9 @@ pub fn agree_chi2() -> f64 {
 pub struct State {
     /// Hours after full wind, as the session report's states name them.
     pub wind_h: Option<f64>,
+    /// Run let down, as the app's take mark says (#2672): its name where
+    /// the hours aren't given.
+    pub let_down: bool,
     pub points: Vec<Point>,
 }
 
@@ -63,6 +66,7 @@ impl State {
     ) -> State {
         State {
             wind_h,
+            let_down: false,
             points: readings
                 .into_iter()
                 .filter_map(|r| poise::point(r.position, &r.measurement))
@@ -75,6 +79,9 @@ impl State {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Side {
     pub wind_h: Option<f64>,
+    /// Run let down ([`State::let_down`]); left out of the JSON when not.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub let_down: bool,
     pub positions: usize,
     /// The mean amplitude over its upright positions, degrees, where any
     /// has one.
@@ -99,12 +106,20 @@ pub enum Lacks {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(tag = "why", rename_all = "snake_case")]
 pub enum CantTell {
-    /// A test lacks what a fit needs.
-    NoFit { wind_h: Option<f64>, lacks: Lacks },
+    /// A test lacks what a fit needs; that test's wind, as its
+    /// [`Side`] gives it.
+    NoFit {
+        wind_h: Option<f64>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        let_down: bool,
+        lacks: Lacks,
+    },
     /// A position in a test is in reach of 219.5°, where f's sign is
     /// uncertain: [`poise::Withheld::NullBand`]'s stop.
     NullBand {
         wind_h: Option<f64>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        let_down: bool,
         angle_deg: f64,
         amplitude_deg: f64,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -187,6 +202,7 @@ pub fn compare_states(
         .into_iter()
         .map(|k| State {
             wind_h: k.map(|k| k as f64 / 10.0),
+            let_down: false,
             points: readings
                 .iter()
                 .filter(|r| wind_key(r.wind_h) == k)
@@ -223,6 +239,7 @@ pub fn compare(full: &State, low: &State, slope: Option<Slope>) -> Comparison {
         outcome: Outcome::CantTell {
             why: CantTell::NoFit {
                 wind_h: full.wind_h,
+                let_down: full.let_down,
                 lacks: Lacks::Fit,
             },
         },
@@ -268,6 +285,7 @@ pub(crate) fn side(s: &State) -> Side {
     let amps: Vec<f64> = s.points.iter().filter_map(|p| p.amplitude_deg).collect();
     Side {
         wind_h: s.wind_h,
+        let_down: s.let_down,
         positions: s.points.len(),
         amplitude_deg: (!amps.is_empty()).then(|| poise::mean_amplitude(&amps)),
     }
@@ -323,6 +341,7 @@ fn judge(full: &State, low: &State, slope: Option<Slope>) -> Result<Judged, Cant
         if let Some(lacks) = lacks(s) {
             return Err(CantTell::NoFit {
                 wind_h: s.wind_h,
+                let_down: s.let_down,
                 lacks,
             });
         }
@@ -338,6 +357,7 @@ fn judge(full: &State, low: &State, slope: Option<Slope>) -> Result<Judged, Cant
         {
             return Err(CantTell::NullBand {
                 wind_h: s.wind_h,
+                let_down: s.let_down,
                 angle_deg,
                 amplitude_deg,
                 reached_by_se,
@@ -345,6 +365,7 @@ fn judge(full: &State, low: &State, slope: Option<Slope>) -> Result<Judged, Cant
         }
         let fit = poise::fit(&s.points, slope).ok_or(CantTell::NoFit {
             wind_h: s.wind_h,
+            let_down: s.let_down,
             lacks: Lacks::Fit,
         })?;
         own.push(fit);
@@ -353,6 +374,7 @@ fn judge(full: &State, low: &State, slope: Option<Slope>) -> Result<Judged, Cant
     let ses = widened(&d, slope);
     let fail = CantTell::NoFit {
         wind_h: full.wind_h,
+        let_down: full.let_down,
         lacks: Lacks::Fit,
     };
     // Check 3, on the positions, amplitudes and ±s alone: a part as large
@@ -582,10 +604,10 @@ impl Comparison {
         let name = |s: &Side| match s.amplitude_deg {
             Some(a) => format!(
                 "{} at {}°",
-                wind_state_words(s.wind_h),
+                wind_name(s.wind_h, s.let_down),
                 fixed_text(a, base_digits::AMPLITUDE)
             ),
-            None => wind_state_words(s.wind_h),
+            None => wind_name(s.wind_h, s.let_down),
         };
         let mut s = crate::reading_text::capitalised(&format!(
             "{} against {}. ",
@@ -707,13 +729,17 @@ fn cant_tell_short(why: CantTell) -> String {
 fn cant_tell_text(why: CantTell, full: &Side, low: &Side) -> String {
     let lead = "Can't compare the tests";
     match why {
-        CantTell::NoFit { wind_h, lacks } => {
-            let test = test_name(wind_h);
+        CantTell::NoFit {
+            wind_h,
+            let_down,
+            lacks,
+        } => {
+            let test = test_name(wind_h, let_down);
             match lacks {
                 Lacks::Positions => {
                     let n = [full, low]
                         .iter()
-                        .find(|s| s.wind_h == wind_h)
+                        .find(|s| (s.wind_h, s.let_down) == (wind_h, let_down))
                         .map_or(0, |s| s.positions);
                     format!(
                         "{lead}: {test} has {n} upright positions, and a comparison needs \
@@ -727,12 +753,13 @@ fn cant_tell_text(why: CantTell, full: &Side, low: &Side) -> String {
         }
         CantTell::NullBand {
             wind_h,
+            let_down,
             angle_deg,
             amplitude_deg,
             reached_by_se,
         } => {
             let band = null_band_clause(angle_deg, amplitude_deg, reached_by_se);
-            format!("{lead}: in {}, {band}", test_name(wind_h))
+            format!("{lead}: in {}, {band}", test_name(wind_h, let_down))
         }
         CantTell::Alike { .. } => format!(
             "{lead}: their amplitudes are too alike to tell a part that follows the balance's \
@@ -763,11 +790,26 @@ pub(crate) fn null_band_clause(
         .unwrap_or_default()
 }
 
-/// A test as the words name it: "the test at full wind", "the test 24 h
-/// after winding", "the test with wind not given".
-fn test_name(wind_h: Option<f64>) -> String {
-    let words = wind_state_words(wind_h);
+/// A test's wind as the words name it, by the best fact there is (Hugh 79
+/// on #2721): the hours since full wind where given, "full wind", "24 h
+/// after winding"; else "let down" where it was run let down; else "wind
+/// not given".
+fn wind_name(wind_h: Option<f64>, let_down: bool) -> String {
     match wind_h {
+        None if let_down => LET_DOWN.to_string(),
+        _ => wind_state_words(wind_h),
+    }
+}
+
+/// A test let down, its hours since full wind not given.
+const LET_DOWN: &str = "let down";
+
+/// A test as the words name it: "the test at full wind", "the test 24 h
+/// after winding", "the test let down", "the test with wind not given".
+fn test_name(wind_h: Option<f64>, let_down: bool) -> String {
+    let words = wind_name(wind_h, let_down);
+    match wind_h {
+        None if let_down => format!("the test {words}"),
         None => format!("the test with {words}"),
         Some(_) if words.ends_with("after winding") => format!("the test {words}"),
         Some(_) => format!("the test at {words}"),

@@ -367,7 +367,7 @@ impl TimegrapherApp {
                 None => kept.as_deref().unwrap_or_default(),
             };
             let wind_h = self.poise_wind_h(self.poise_take().as_deref());
-            poise_compare::compared(readings, wind_h, other)
+            poise_compare::compared(readings, (wind_h, self.poise_let_down()), other)
         };
         let info = self.bench.panes_view.poise_info;
         let view = self.bench.panes_view.poise_views.0;
@@ -506,6 +506,19 @@ fn facts_rows(heavy: (String, String), still: Option<&str>) -> Vec<(String, Stri
         .collect()
 }
 
+/// With two tests, core's two rows, the place then the answer (spec 2.3,
+/// Hugh 79 on #2721), with any trial's line, in a box of their own over
+/// the pictures: two waves leave no corner of the plot clear, and the
+/// box is wider than a narrow plot (Walter 99 on #2721).
+fn compare_facts(ui: &mut egui::Ui, s: &Second<'_>, still: Option<&str>) {
+    let [place, answer] = s.compared.comparison.heavy_rows();
+    let mut rows = facts_rows(place, still);
+    rows.insert(1, answer);
+    let facts = FactBox::plain(ui, "poise facts", "compare", rows, Vec::new());
+    let (rect, _) = ui.allocate_exact_size(facts.size(), egui::Sense::hover());
+    facts.paint(ui, ui.painter(), (&[rect.min], &[]), &[]);
+}
+
 /// The heavy spot's name, the hour at the top when it hangs lowest,
 /// degrees, where the fit names one.
 fn heavy_deg(fit: Option<&PoiseFit>) -> Option<f64> {
@@ -546,20 +559,11 @@ fn picture_block(
             _ => "plot",
         };
         // With both on, the heavy spot's plate once, on the plot (Hugh
-        // on #1794); with two tests, core's two rows on both, the place
-        // then the answer (spec 2.3, Hugh 79 on #2721).
-        let heavy = match second {
-            Some(s) => {
-                let [place, answer] = s.compared.comparison.heavy_rows();
-                Some((place, Some(answer)))
-            }
-            None => fit.map(|f| (f.heavy_spot_row(), None)),
-        };
-        let facts = heavy
-            .filter(|_| !(both && view == PoiseView::Dial))
-            .map(|(h, answer)| {
-                let mut rows = facts_rows(h, still.as_deref());
-                rows.splice(1..1, answer);
+        // on #1794); with two tests, over the pictures instead.
+        let facts = fit
+            .filter(|_| second.is_none() && !(both && view == PoiseView::Dial))
+            .map(|f| {
+                let rows = facts_rows(f.heavy_spot_row(), still.as_deref());
                 FactBox::plain(ui, "poise facts", name, rows, Vec::new())
             });
         Picture {
@@ -575,6 +579,9 @@ fn picture_block(
             this_hollow: second.is_some_and(|s| s.compared.this_full),
         }
     };
+    if let Some(s) = second {
+        compare_facts(ui, s, still.as_deref());
+    }
     let heavy = heavy_deg(fit);
     let mut pressed = None;
     let mut draw = |ui: &mut egui::Ui, view: PoiseView, rect: egui::Rect| match (view, balance) {
@@ -1225,13 +1232,34 @@ fn draw_dial(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) {
         let mean_r = pic.fit.and(pic.mean.as_ref()).map(|m| dial.radius(m.0));
         (bearing, mean_r)
     });
-    // Each wave's mean named on its own slowest bearing (#2672: two).
-    let mean_labels: Vec<(egui::Rect, &str)> = pic
+    // Each wave's mean named on its own slowest bearing (#2672: two,
+    // each clear of the other's and both waves' lines, Walter 99).
+    let mut lines = dial_lines(&dial, pic);
+    let mut mean_labels: Vec<(egui::Rect, &str)> = Vec::new();
+    for (f, (m, name)) in pic
         .waves()
         .into_iter()
         .filter_map(|(_, fit, mean, _)| Some((fit?, mean?)))
-        .map(|(f, (m, name))| mean_label_at(&painter, &dial, (f.slowest().0, *m, name), pic, pal))
-        .collect();
+    {
+        let label = mean_label_at(
+            &painter,
+            &dial,
+            (f.slowest().0, *m, name),
+            (&lines, pic.other.is_some()),
+            pal,
+        );
+        if pic.other.is_some() {
+            let r = label.0.expand(BACKING);
+            lines.extend([
+                r.left_top(),
+                r.right_top(),
+                r.left_bottom(),
+                r.right_bottom(),
+            ]);
+            lines.push(r.center());
+        }
+        mean_labels.push(label);
+    }
     let keep_off = ring_numbers_keep_off(&dial, &all, &mean_labels);
     dial_case(ui, &painter, &dial);
     dial_grid(&painter, &dial, pal, numbers, &keep_off);
@@ -1419,36 +1447,83 @@ fn mean_label_at<'n>(
     painter: &egui::Painter,
     dial: &Dial,
     (bearing, m, name): (f64, f64, &'n str),
-    pic: &Picture<'_>,
+    (keep_off, round): (&[egui::Pos2], bool),
     pal: &theme::Palette,
 ) -> (egui::Rect, &'n str) {
     let size = painter
         .layout_no_wrap(name.to_string(), egui::FontId::proportional(11.0), pal.text)
         .size();
-    let deg = mean_name_bearing(dial, (bearing, m, size), &pic.all_points());
+    let deg = mean_name_off(dial, (bearing, m, size), keep_off, round);
     let at = egui::Align2::CENTER_CENTER.anchor_size(dial.at(deg, dial.radius(m)), size);
     (at, name)
 }
 
+/// What a mean's name keeps off on the dial, as drawn: each point; and,
+/// with two tests, each wave's line and fastest line, a few points apart
+/// along them (Walter 99 on #2721). One test's name keeps off its points
+/// alone, as before.
+fn dial_lines(dial: &Dial, pic: &Picture<'_>) -> Vec<egui::Pos2> {
+    let mut at: Vec<egui::Pos2> = pic
+        .all_points()
+        .iter()
+        .map(|&(d, r, _)| dial.at(d, dial.radius(r)))
+        .collect();
+    if pic.other.is_none() {
+        return at;
+    }
+    for (_, fit, _, _) in pic.waves() {
+        let Some(f) = fit else { continue };
+        let curve: Vec<egui::Pos2> = f
+            .curve(DIAL_STEPS as usize)
+            .into_iter()
+            .map(|(d, r)| dial.at(d, dial.radius(r)))
+            .collect();
+        at.extend(along(&curve));
+        if f.wave_clear {
+            let (peak, top) = f.fastest();
+            at.extend(along(&[dial.centre, dial.at(peak, dial.radius(top))]));
+        }
+    }
+    at
+}
+
+/// Points along a line through `line`, never more than [`ALONG`] apart.
+fn along(line: &[egui::Pos2]) -> Vec<egui::Pos2> {
+    let mut out = Vec::new();
+    for w in line.windows(2) {
+        let n = (w[0].distance(w[1]) / ALONG).ceil().max(1.0) as usize;
+        out.extend((0..n).map(|i| w[0].lerp(w[1], i as f32 / n as f32)));
+    }
+    out.extend(line.last());
+    out
+}
+
+/// How far apart [`along`] takes points on a line, points: under the
+/// smallest a name's box is tall.
+const ALONG: f32 = 3.0;
+
 /// Where the mean ring's name of `size` goes: the first of the slowest
 /// `bearing` and half a stop either side of it whose whole box, backing
-/// and a dot's radius round it, holds no point (Walter, #1499).
-fn mean_name_bearing(
+/// and a dot's radius round it, holds none of `keep_off`, points as drawn
+/// (Walter, #1499); with `round`, further round in half stops after
+/// those (two tests, Walter 99 on #2721). Else half a stop past the
+/// slowest.
+fn mean_name_off(
     dial: &Dial,
     (bearing, m, size): (f64, f64, Vec2),
-    points: &[(f64, f64, Option<f64>)],
+    keep_off: &[egui::Pos2],
+    round: bool,
 ) -> f64 {
     let half = hours().1 / 2.0;
     let clear = |deg: f64| {
         let label = egui::Align2::CENTER_CENTER
             .anchor_size(dial.at(deg, dial.radius(m)), size)
             .expand(BACKING + DOT_R);
-        !points
-            .iter()
-            .any(|&(d, r, _)| label.contains(dial.at(d, dial.radius(r))))
+        !keep_off.iter().any(|p| label.contains(*p))
     };
-    [bearing, bearing + half, bearing - half]
-        .into_iter()
+    let steps = if round { (360.0 / half) as i32 / 2 } else { 1 };
+    (0..=steps)
+        .flat_map(|k| [bearing + f64::from(k) * half, bearing - f64::from(k) * half])
         .find(|&d| clear(d))
         .unwrap_or(bearing + half)
 }
@@ -2083,6 +2158,43 @@ mod tests {
         assert!(texts.contains(&number(-20.0)), "{texts:?}");
     }
 
+    /// With two tests, a mean's name keeps off the waves' lines, not
+    /// only the points, and goes further round where it must (Walter 99
+    /// on #2721): a line through the slowest bearing and half a stop
+    /// either side sends it a whole stop round, clear of it.
+    #[test]
+    fn a_mean_name_keeps_off_a_line_with_two_tests() {
+        let dial = Dial {
+            centre: egui::pos2(300.0, 300.0),
+            inner: 30.0,
+            outer: 200.0,
+            scale: (0.0, 20.0, 5.0),
+        };
+        let size = Vec2::new(60.0, 13.0);
+        let (bearing, mean) = (180.0, 10.0);
+        let half = hours().1 / 2.0;
+        let ring = |deg: f64| dial.at(deg, dial.radius(mean));
+        let line: Vec<egui::Pos2> = [-half, 0.0, half]
+            .iter()
+            .flat_map(|d| {
+                along(&[
+                    dial.centre,
+                    ring(bearing + d) + (ring(bearing + d) - dial.centre) * 0.3,
+                ])
+            })
+            .collect();
+        assert_eq!(
+            mean_name_off(&dial, (bearing, mean, size), &line, false),
+            bearing + half
+        );
+        let moved = mean_name_off(&dial, (bearing, mean, size), &line, true);
+        assert_eq!((moved - bearing).abs(), 2.0 * half);
+        let r = egui::Align2::CENTER_CENTER
+            .anchor_size(ring(moved), size)
+            .expand(BACKING);
+        assert!(!line.iter().any(|p| r.contains(*p)));
+    }
+
     /// A point under the name's end, not its centre, moves the name off
     /// its bearing: Walter's ETA 2824 run, where "Mean +11.2" on the 6H
     /// spoke covered the 6H point at +10.8.
@@ -2097,9 +2209,14 @@ mod tests {
         let size = Vec2::new(60.0, 13.0);
         let (bearing, mean) = (180.0, 11.2);
         // Clear of the name: it stays on the bearing.
-        let far = [(0.0, 11.2, None)];
+        let drawn = |p: &[(f64, f64, Option<f64>)]| -> Vec<egui::Pos2> {
+            p.iter()
+                .map(|&(d, r, _)| dial.at(d, dial.radius(r)))
+                .collect()
+        };
+        let far = drawn(&[(0.0, 11.2, None)]);
         assert_eq!(
-            mean_name_bearing(&dial, (bearing, mean, size), &far),
+            mean_name_off(&dial, (bearing, mean, size), &far, false),
             bearing
         );
         // At 6H, 0.4 s/d in: 3.4 pt from the name's centre along the
@@ -2110,7 +2227,7 @@ mod tests {
         let deg_end = f64::from((at - dial.centre).angle().to_degrees() + 90.0);
         let rate_end = (f64::from(r_end - dial.inner) / f64::from(dial.outer - dial.inner)) * 20.0;
         for under in [(180.0, 10.8, None), (deg_end, rate_end, None)] {
-            let moved = mean_name_bearing(&dial, (bearing, mean, size), &[under]);
+            let moved = mean_name_off(&dial, (bearing, mean, size), &drawn(&[under]), false);
             assert_ne!(moved, bearing, "{under:?}");
             assert_eq!((moved - bearing).abs(), hours().1 / 2.0);
         }
