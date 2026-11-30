@@ -4,8 +4,8 @@
 //! found by core alone ([`poise_balance::trial_tests`]), and the answer is
 //! core's ([`poise_correction::correct`]); here the tests are only read.
 
-use super::{load_manifest, position_of, read_one_or_left_out, Ctx, Options};
-use std::path::{Path, PathBuf};
+use super::{open_take, read_entries, Ctx, Options};
+use std::path::Path;
 use timegrapher_core::library::{self, Library, WatchEntry};
 use timegrapher_core::poise_balance::{self, Tested, TrialTests};
 use timegrapher_core::poise_compare::State;
@@ -160,28 +160,11 @@ fn wind_h(entry: &WatchEntry, dir: &Path) -> Option<f64> {
 }
 
 /// The readings of the kept take in `dir`, read as `session` reads its
-/// own take with the same options: entries with nothing to read are left
-/// out, as they are from a session's readings.
-fn kept_readings(dir: &PathBuf, o: &Options) -> Result<Vec<Reading>, String> {
-    let (m, base) = load_manifest(std::slice::from_ref(dir))?;
-    let selection = o.calibre(&m)?;
-    for e in &m.recordings {
-        position_of(e)?;
-    }
-    let ctx = Ctx {
-        m: &m,
-        calibre: &selection,
-        base: &base,
-        o,
-        tty: false,
-        quiet: true,
-        card_clock: false,
-    };
-    let mut out = Vec::new();
-    for e in &m.recordings {
-        if let Ok((r, _)) = read_one_or_left_out(e, &ctx)? {
-            out.push(r);
-        }
-    }
-    Ok(out)
+/// own take with the same options ([`open_take`], [`read_entries`]):
+/// entries with nothing to read are left out, as from a session's
+/// readings.
+fn kept_readings(dir: &Path, o: &Options) -> Result<Vec<Reading>, String> {
+    let (m, base, selection) = open_take(std::slice::from_ref(&dir.to_path_buf()), o)?;
+    let ctx = Ctx::of(&m, &selection, &base, o, true);
+    Ok(read_entries(&m, &ctx, |_| {})?.0)
 }

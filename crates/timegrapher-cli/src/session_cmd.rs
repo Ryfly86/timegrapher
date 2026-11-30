@@ -451,6 +451,28 @@ pub(crate) struct Ctx<'a> {
     pub card_clock: bool,
 }
 
+impl<'a> Ctx<'a> {
+    /// The context `session` reads the take in `base` in: progress lines
+    /// on a terminal unless `quiet`, rates on the take's own clock.
+    pub(crate) fn of(
+        m: &'a Manifest,
+        calibre: &'a SessionCalibre,
+        base: &'a Path,
+        o: &'a Options,
+        quiet: bool,
+    ) -> Ctx<'a> {
+        Ctx {
+            m,
+            calibre,
+            base,
+            o,
+            tty: !quiet && std::io::stderr().is_terminal(),
+            quiet,
+            card_clock: false,
+        }
+    }
+}
+
 /// The analysis settings for a session's recordings, and its calibre.
 fn stream_config<'a>(c: &Ctx<'a>) -> Result<(StreamConfig, Option<&'a ResolvedCalibre>), String> {
     let cal = c.calibre.train.calibre.as_ref();
@@ -956,30 +978,18 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
     if o.init {
         return init(paths, o);
     }
-    let (m, base) = load_manifest(paths)?;
+    let (m, base, selection) = open_take(paths, o)?;
     // The take's files in the order a folder of them is joined in, as the
     // app opens it.
     if let Ok(files) = take::sound_files(std::slice::from_ref(&base)) {
         crate::long::note_join_order(&files);
     }
-    let selection = o.calibre(&m)?;
     let cal = selection.train.calibre.as_ref();
     let calibre_notes = o.calibre_notes(&m, &selection);
     for n in &calibre_notes {
         eprintln!("note: {n}");
     }
-    for e in &m.recordings {
-        position_of(e)?;
-    }
-    let ctx = Ctx {
-        m: &m,
-        calibre: &selection,
-        base: &base,
-        o,
-        tty: std::io::stderr().is_terminal(),
-        quiet: false,
-        card_clock: false,
-    };
+    let ctx = Ctx::of(&m, &selection, &base, o, false);
     let (readings, left_out, long_run) = read_all(&m, &ctx)?;
     if readings.is_empty() {
         return Err(format!(
@@ -1050,6 +1060,29 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
 /// from that entry's read ([`long_run_of`]), one of several read whole
 /// once ([`whole_take_run`]), as the app opens it (#1150).
 fn read_all(m: &Manifest, ctx: &Ctx<'_>) -> Result<ReadAll, String> {
+    let (readings, left_out, mut long_run, heard_s) = read_entries(m, ctx, |l| {
+        if ctx.tty {
+            eprintln!();
+        }
+        eprintln!("note: {}", l.text());
+    })?;
+    // No run is that long in less sound: the take is read again only when
+    // it could hold one.
+    if m.recordings.len() > 1 && heard_s >= power_reserve::LONG_TAKE_S {
+        long_run = whole_take_run(ctx)?;
+    }
+    Ok((readings, left_out, long_run))
+}
+
+/// Every entry of the session file read, in its order, as `session`
+/// reads its take and the kept tests a trial correction rests on: an
+/// entry with nothing to read is left out and passed to `on_left`. With
+/// them, the run of an entry read as a long take, and the seconds heard.
+pub(crate) fn read_entries(
+    m: &Manifest,
+    ctx: &Ctx<'_>,
+    mut on_left: impl FnMut(&LeftOut),
+) -> Result<Entries, String> {
     let mut readings = Vec::new();
     let mut left_out = Vec::new();
     let mut long_run = None;
@@ -1062,20 +1095,35 @@ fn read_all(m: &Manifest, ctx: &Ctx<'_>) -> Result<ReadAll, String> {
                 heard_s += s;
             }
             Err(l) => {
-                if ctx.tty {
-                    eprintln!();
-                }
-                eprintln!("note: {}", l.text());
+                on_left(&l);
                 left_out.push(l);
             }
         }
     }
-    // No run is that long in less sound: the take is read again only when
-    // it could hold one.
-    if m.recordings.len() > 1 && heard_s >= power_reserve::LONG_TAKE_S {
-        long_run = whole_take_run(ctx)?;
+    Ok((readings, left_out, long_run, heard_s))
+}
+
+/// [`read_entries`]' readings, entries left out, an entry's long run and
+/// the seconds heard.
+pub(crate) type Entries = (
+    Vec<Reading>,
+    Vec<LeftOut>,
+    Option<power_reserve::Results>,
+    f64,
+);
+
+/// The take `paths` name opened as `session` opens it: its session file,
+/// its folder and its calibre, every entry's position checked.
+pub(crate) fn open_take(
+    paths: &[PathBuf],
+    o: &Options,
+) -> Result<(Manifest, PathBuf, SessionCalibre), String> {
+    let (m, base) = load_manifest(paths)?;
+    let selection = o.calibre(&m)?;
+    for e in &m.recordings {
+        position_of(e)?;
     }
-    Ok((readings, left_out, long_run))
+    Ok((m, base, selection))
 }
 
 /// The run of the take `c` names read whole, once, as its take context

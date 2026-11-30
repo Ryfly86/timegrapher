@@ -174,13 +174,7 @@ fn a_take_outside_a_watches_folder_gives_no_trial() {
 fn a_retest_at_two_states_of_wind_gives_no_correction() {
     let (root, _before, after) = watch_with_trial("winds");
     std::fs::remove_dir_all(&after).unwrap();
-    poise_take_at(&after, 4.0, 91, |i| {
-        if i < 4 {
-            "wind_h = 0\n"
-        } else {
-            "wind_h = 24\n"
-        }
-    });
+    poise_take_at(&after, 4.0, 91, two_winds);
     let doc: Value =
         serde_json::from_slice(&session(&after, &root.join("config"), true).stdout).unwrap();
     let t = &doc["poise_trial"];
@@ -191,4 +185,100 @@ fn a_retest_at_two_states_of_wind_gives_no_correction() {
         "{t}"
     );
     assert!(t.get("correction").is_none(), "{t}");
+}
+
+/// Two winds as a session file gives them: stops 1 to 4 at full wind,
+/// 5 to 8 a day later.
+fn two_winds(i: usize) -> &'static str {
+    if i < 4 {
+        "wind_h = 0\n"
+    } else {
+        "wind_h = 24\n"
+    }
+}
+
+fn json(dir: &Path, root: &Path) -> Value {
+    serde_json::from_slice(&session(dir, &root.join("config"), true).stdout).unwrap()
+}
+
+/// A later test after a kept re-test rests on the same trial: the kept
+/// re-test is `after` by its folder's name, the take read is `later`, and
+/// core's answer carries the third test.
+#[test]
+fn a_later_test_rests_on_the_trial_and_the_kept_retest() {
+    let (root, _before, after) = watch_with_trial("later");
+    let later = after.parent().unwrap().join("2026-11-22 10.00");
+    poise_take(&later, 1.6, 111);
+    let t = &json(&later, &root)["poise_trial"];
+    assert_eq!(t["before"], "2026-11-20 10.00", "{t}");
+    assert_eq!(t["after"], "2026-11-21 10.00", "{t}");
+    assert!(t["later"].is_null() && t.get("later").is_some(), "{t}");
+    let c = &t["correction"];
+    assert_eq!(c["later"]["positions"], 8, "{c}");
+    assert_eq!(c["outcome"]["outcome"], "share", "{c}");
+}
+
+/// Each test's state of wind is the one its take keeps, as the app reads
+/// it: a re-test a day after full wind against a test at full wind gives
+/// core's wind-states answer, not a share.
+#[test]
+fn each_test_is_at_the_wind_its_take_keeps() {
+    let (root, _before, after) = watch_with_trial("wind");
+    std::fs::remove_dir_all(&after).unwrap();
+    poise_take_at(&after, 4.0, 91, |_| "wind_h = 24\n");
+    let c = &json(&after, &root)["poise_trial"]["correction"];
+    assert_eq!(c["after"]["wind_h"], 24.0, "{c}");
+    assert!(c["before"]["wind_h"].is_null(), "{c}");
+    assert_eq!(c["outcome"]["outcome"], "no_share", "{c}");
+    assert_eq!(c["outcome"]["why"], "wind_states", "{c}");
+}
+
+/// A kept test at two states of wind is named by its role, and no
+/// correction is given.
+#[test]
+fn a_kept_test_at_two_winds_gives_no_correction() {
+    let (root, before, after) = watch_with_trial("kept-winds");
+    let trial = std::fs::read(before.join(TRIAL_FILE)).unwrap();
+    std::fs::remove_dir_all(&before).unwrap();
+    poise_take_at(&before, 10.0, 71, two_winds);
+    std::fs::write(before.join(TRIAL_FILE), trial).unwrap();
+    let t = &json(&after, &root)["poise_trial"];
+    assert_eq!(
+        t["error"],
+        "Can't say how much to correct: the test before the trial holds upright positions at \
+         more than one state of wind, so it is not one test.",
+        "{t}"
+    );
+}
+
+/// A kept test whose sound can't be read gives core's words why, and no
+/// correction.
+#[test]
+fn a_kept_test_that_cant_be_read_gives_no_correction() {
+    let (root, before, after) = watch_with_trial("kept-unread");
+    std::fs::write(before.join("take.wav"), b"not a sound file").unwrap();
+    let t = &json(&after, &root)["poise_trial"];
+    let why = t["error"].as_str().expect("why");
+    assert!(
+        why.starts_with("Couldn't read the tests the trial rests on: "),
+        "{why}"
+    );
+    assert!(t.get("correction").is_none(), "{t}");
+}
+
+/// A Watches folder this build can't read gives core's words why.
+#[test]
+fn a_watches_folder_that_cant_be_read_is_said() {
+    let (root, _before, after) = watch_with_trial("library");
+    std::fs::write(
+        root.join("Watches").join("library.toml"),
+        "format = \"x\"\n",
+    )
+    .unwrap();
+    let t = &json(&after, &root)["poise_trial"];
+    let why = t["error"].as_str().expect("why");
+    assert!(
+        why.starts_with("Couldn't read the Watches folder: "),
+        "{why}"
+    );
 }
