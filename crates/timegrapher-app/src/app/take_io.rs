@@ -682,6 +682,9 @@ impl TimegrapherApp {
     /// folder a take; refused where the folder holds other recordings.
     pub(super) fn save_marks(&mut self) {
         let path = PathBuf::from(&self.bench.keeping.opened_path);
+        if self.moving_refuses(&path) {
+            return;
+        }
         let masked: Vec<[f64; 2]> = self
             .bench
             .take
@@ -709,9 +712,7 @@ impl TimegrapherApp {
                 self.info_msg(format!("Saved {what} to {}.", file.display()));
                 // A take in a watch: its row in the Watches view reads what
                 // was saved.
-                if let Ok(Some(l)) = &mut self.library {
-                    l.scan();
-                }
+                self.scan_library();
             }
             Err(e) => self.error(format!("Couldn't save {what}: {e}")),
         }
@@ -866,7 +867,11 @@ impl TimegrapherApp {
     }
 
     fn save_into_as(&mut self, parent: &Path, streamed: Streamed) {
-        if self.refuse_faulted_recording() || self.refuse_hours_gone() || self.saving_busy() {
+        if self.refuse_faulted_recording()
+            || self.refuse_hours_gone()
+            || self.saving_busy()
+            || self.moving_refuses(parent)
+        {
             return;
         }
         let metadata = self.session.metadata_snapshot(self.save_metadata());
@@ -1054,9 +1059,7 @@ impl TimegrapherApp {
                 self.read_test_again(&copy.dir, s.streamed);
                 self.session.mark_saved(s.secs, copy.dir, s.metadata);
                 if s.rescan {
-                    if let Ok(Some(l)) = &mut self.library {
-                        l.scan();
-                    }
+                    self.scan_library();
                 }
             }
             Ok(Err(e)) => self.save_failed(s.streamed, &s.dest, e.to_string()),
@@ -2053,9 +2056,7 @@ impl TimegrapherApp {
         self.session.recording_failed(now, reason);
         self.bench.keeping.stream_wait = None;
         self.reserve_failed();
-        if let Ok(Some(l)) = &mut self.library {
-            l.scan();
-        }
+        self.scan_library();
         if let Some(fault) = self.session.recording_fault() {
             self.error(fault.description());
         }
