@@ -42,23 +42,37 @@ class DraftRule(unittest.TestCase):
         self.assertIn(f"if: &full-suite {FULL}", WORKFLOW)
         found = jobs()
         self.assertIn("quick", found)
-        # macOS's summary goes by its build job, which runs off a draft
-        # only, as its halves do (they need it).
-        summaries = {"test-linux-result": "test-linux", "test-macos-result": "build-macos"}
+        summaries = {"test-linux-result": "test-linux"}
         for name, text in found.items():
             if name in ("mode", "quick"):
                 continue
             rule = job_if(text)
+            if name == "test-macos-result":
+                # It goes by macOS's build job, which runs off a draft only,
+                # as its halves do (they need it); and also on a push to main
+                # whose macOS jobs skipped as already tested. The mode job
+                # gives no answer on a pull request (tested_at.py), so a
+                # draft still skips it.
+                self.assertEqual(rule, "${{ !cancelled() && (needs.build-macos.result != 'skipped'"
+                                       " || needs.mode.outputs.macos_tested_at != '') }}")
+                continue
             if name in summaries:
                 # Its halves ran off a draft, so it runs only when they did:
                 # run there, it would fail on their "skipped".
                 self.assertEqual(rule, f"${{{{ !cancelled() && needs.{summaries[name]}.result != 'skipped' }}}}")
                 continue
+            if name in ("build-macos", "test-macos"):
+                # The full-suite rule, and not on a push to main whose tree
+                # a pull request's full run already passed (tested_at.py).
+                self.assertEqual(rule, "${{ needs.mode.outputs.full == 'true'"
+                                       " && needs.mode.outputs.macos_tested_at == '' }}", name)
+                needs = r"(?m)^    needs: \[mode, build-macos\]$" if name == "test-macos" else r"(?m)^    needs: mode$"
+                self.assertRegex(text, needs, name)
+                continue
             # A job with no `if`, or one that reads the event's draft
             # state, would run on a draft.
             self.assertIn(rule, ("*full-suite", f"&full-suite {FULL}"), name)
-            needs = r"(?m)^    needs: \[mode, build-macos\]$" if name == "test-macos" else r"(?m)^    needs: mode$"
-            self.assertRegex(text, needs, name)
+            self.assertRegex(text, r"(?m)^    needs: mode$", name)
 
     def test_mode_reads_the_pull_request_live(self):
         # The event's draft state and head can be a few seconds old (#2368):

@@ -74,6 +74,9 @@ jobs:
       # Whether the code is ours (TRUSTED below), for the test halves'
       # summary-runner step.
       trusted: ${{ steps.runner.outputs.trusted }}
+      # On a push to main: the merged pull request's head, when its full
+      # run passed at this same tree, so macOS's test jobs skip (below).
+      macos_tested_at: ${{ steps.tested.outputs.macos_tested_at }}
     steps:
       # Only the scripts: release.yml's mode job runs pr_mode.sh too.
       - uses: actions/checkout@v7
@@ -82,6 +85,8 @@ jobs:
           sparse-checkout: |
             .github/ci/pr_mode.sh
             .github/ci/linux_runner.sh
+            .github/ci/tested_at.py
+            .github/scripts/release_ci_gate.py
           sparse-checkout-cone-mode: false
       - name: Draft or ready
         id: mode
@@ -112,6 +117,22 @@ jobs:
         run: |
           bash .github/ci/linux_runner.sh
           echo "trusted=$TRUSTED" >> "$GITHUB_OUTPUT"
+      # A push to main whose tree a pull request's full run already tested
+      # (.github/ci/tested_at.py): in 16 of 69 merges on 28-29 Nov, main's
+      # tree was the merged head's. macOS's test halves then skip, as the
+      # Macs were main's longest wait. Linux, Windows and regress still run
+      # in full, so main still runs the pure-maths tests that pull requests
+      # leave out on macOS, on Windows and Linux. A later push to main that
+      # is not skipped runs them on macOS. Never on a pull request or a run
+      # started by hand, which test everything. Any doubt runs everything.
+      - name: Already tested
+        id: tested
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: python3 .github/ci/tested_at.py
 
   test:
     name: test (${{ matrix.os }}${{ matrix.part && format(' {0}', matrix.part) || '' }})
@@ -388,7 +409,9 @@ jobs:
       matrix:
         os: [macos-latest]
     needs: mode
-    if: *full-suite
+    # Not when this push's tree already passed in full (the mode job's
+    # Already tested step); test-macos-result then says where.
+    if: ${{ needs.mode.outputs.full == 'true' && needs.mode.outputs.macos_tested_at == '' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env: *test-env
@@ -458,7 +481,8 @@ jobs:
         os: [macos-latest]
         part: [1/2, 2/2]
     needs: [mode, build-macos]
-    if: *full-suite
+    # As build-macos's.
+    if: ${{ needs.mode.outputs.full == 'true' && needs.mode.outputs.macos_tested_at == '' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     # Where test-macos-result runs (the Summary runner step).
@@ -516,12 +540,14 @@ jobs:
 
   # The required check `test (macos-latest)`, as test-linux-result is
   # Linux's: it passes only when the build and both halves did. It runs
-  # when the build ran, so a failed build (its halves skipped) fails it.
+  # when the build ran, so a failed build (its halves skipped) fails it,
+  # and when the build and halves skipped because this push's tree already
+  # passed in full (tested_at.py), to say so.
   # A one-entry matrix for the same reason as test-linux-result.
   test-macos-result:
     name: test (${{ matrix.os }})
-    needs: [build-macos, test-macos]
-    if: ${{ !cancelled() && needs.build-macos.result != 'skipped' }}
+    needs: [mode, build-macos, test-macos]
+    if: ${{ !cancelled() && (needs.build-macos.result != 'skipped' || needs.mode.outputs.macos_tested_at != '') }}
     strategy:
       matrix:
         os: [macos-latest]
@@ -529,7 +555,8 @@ jobs:
     # ended, else ubuntu-24.04 (the Summary runner step). No output (a half
     # timed out before that step, the build failed, or an old run) means
     # ubuntu-24.04. Its one step needs no checkout. The check's name is
-    # the same on either.
+    # the same on either. Halves skipped as already tested leave no
+    # output: ubuntu-24.04.
     runs-on: ${{ fromJSON(needs.test-macos.outputs.summary_runner || '"ubuntu-24.04"') }}
     timeout-minutes: 5
     steps:
@@ -537,7 +564,13 @@ jobs:
         env:
           BUILD: ${{ needs.build-macos.result }}
           RESULT: ${{ needs.test-macos.result }}
+          TESTED_AT: ${{ needs.mode.outputs.macos_tested_at }}
         run: |
+          if [ -n "$TESTED_AT" ] && [ "$BUILD" = skipped ] && [ "$RESULT" = skipped ]; then
+            echo "skipped: tested at $TESTED_AT"
+            echo "macOS tests skipped: tested at $TESTED_AT, whose tree this is" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           echo "macOS tests, build: $BUILD, both halves: $RESULT"
           test "$BUILD" = success
           test "$RESULT" = success
