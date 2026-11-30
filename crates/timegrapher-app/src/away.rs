@@ -6,7 +6,9 @@
 //! not answer at all. Done on the window's frame, the window stops for
 //! that long. Here the frame starts the work, draws on, and takes the
 //! answer on a later frame. Letting go of an [`Away`] before it answers
-//! leaves what it makes to be dropped on its own thread, as it comes.
+//! leaves what it makes to be dropped on its own thread, as it comes. An
+//! answer already sent but not yet taken is dropped with the [`Away`],
+//! on the thread that lets it go.
 
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 

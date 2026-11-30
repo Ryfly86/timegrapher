@@ -190,13 +190,6 @@ impl TimegrapherApp {
         self.open_input_for(None, OpenFor::Start(clocks));
     }
 
-    pub(super) fn device_label(&self, c: &Capture) -> String {
-        capture::choices(&self.bench.recording.devices)
-            .into_iter()
-            .find(|ch| Some(&ch.id) == self.bench.recording.device.as_ref())
-            .map_or_else(|| c.label.clone(), |ch| ch.label)
-    }
-
     /// A microphone session that is paused and can carry on.
     pub(super) fn can_resume(&self) -> bool {
         self.session.allows(Action::Resume)

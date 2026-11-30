@@ -28,6 +28,9 @@ pub(in crate::app) enum OpenFor {
 
 /// The input being opened, and what waits on it.
 pub(in crate::app) struct Opening {
+    /// The input asked for, as chosen when it began to open: the menu
+    /// can change while it opens (Trevor 168 on #2726).
+    device: Option<String>,
     away: inputs::OpenAway,
     open_for: OpenFor,
     then: Vec<AfterOpen>,
@@ -42,8 +45,10 @@ impl TimegrapherApp {
     /// Open the chosen input at `rate` (any when none) for `open_for`, off
     /// the frame. The status line says so while it opens.
     pub(in crate::app) fn open_input_for(&mut self, rate: Option<u32>, open_for: OpenFor) {
-        let away = inputs::open_away(self.bench.recording.device.clone(), rate);
+        let device = self.bench.recording.device.clone();
+        let away = inputs::open_away(device.clone(), rate);
         self.put_opening(Opening {
+            device,
             away,
             open_for,
             then: Vec::new(),
@@ -83,8 +88,8 @@ impl TimegrapherApp {
             self.message = None;
         }
         match (answer.and_then(|r| r), o.open_for) {
-            (Ok(c), OpenFor::Start(clocks)) => self.started(c, &clocks),
-            (Ok(c), OpenFor::Resume) => self.resumed(c),
+            (Ok(c), OpenFor::Start(clocks)) => self.started(c, o.device.as_deref(), &clocks),
+            (Ok(c), OpenFor::Resume) => self.resumed(c, o.device.as_deref()),
             (Err(e), _) => self.input_failed(&e),
         }
         for then in o.then {
@@ -102,10 +107,19 @@ impl TimegrapherApp {
         }
     }
 
-    /// A new session listening to `c`, just opened, its clock corrected
-    /// from `clocks`.
-    fn started(&mut self, c: Capture, clocks: &clockstore::ClockStore) {
-        let label = self.device_label(&c);
+    /// How the microphone menu names `c`, opened as its choice `device`;
+    /// the input's own name when the menu doesn't list it.
+    fn device_label(&self, c: &Capture, device: Option<&str>) -> String {
+        capture::choices(&self.bench.recording.devices)
+            .into_iter()
+            .find(|ch| Some(ch.id.as_str()) == device)
+            .map_or_else(|| c.label.clone(), |ch| ch.label)
+    }
+
+    /// A new session listening to `c`, just opened as `device`, its clock
+    /// corrected from `clocks`.
+    fn started(&mut self, c: Capture, device: Option<&str>, clocks: &clockstore::ClockStore) {
+        let label = self.device_label(&c, device);
         applog::info(&format!(
             "microphone opened: {label}, {} Hz, {}-bit",
             c.sample_rate, c.bits
@@ -151,9 +165,9 @@ impl TimegrapherApp {
         self.apply_agc();
     }
 
-    /// The paused session carried on with `c`, just opened.
-    fn resumed(&mut self, c: Capture) {
-        let shown = self.device_label(&c);
+    /// The paused session carried on with `c`, just opened as `device`.
+    fn resumed(&mut self, c: Capture, device: Option<&str>) {
+        let shown = self.device_label(&c, device);
         if let Some(why) = self.resume_refusal(&c.label, &shown, c.sample_rate) {
             return self.error(why);
         }
@@ -196,6 +210,7 @@ mod tests {
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         let (tx, rx) = channel();
         app.put_opening(Opening {
+            device: None,
             away: Away::on(rx),
             open_for: OpenFor::Start(clockstore::ClockStore::default()),
             then: Vec::new(),
@@ -308,6 +323,7 @@ mod tests {
         assert!(app.can_save_analysis());
         let (tx, rx) = channel();
         app.put_opening(Opening {
+            device: None,
             away: Away::on(rx),
             open_for: OpenFor::Start(clockstore::ClockStore::default()),
             then: Vec::new(),
@@ -316,6 +332,42 @@ mod tests {
         tx.send(Err("no".into())).unwrap();
         app.poll();
         assert!(app.can_save_analysis(), "the session stays when it fails");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A session is named for the input it opened, not for one picked in
+    /// the menu while it opened (Trevor 168 on #2726).
+    #[test]
+    fn a_session_is_named_for_the_input_it_opened() {
+        let device = |id: &str, name: &str| InputDevice {
+            id: id.into(),
+            name: name.into(),
+            manufacturer: None,
+            is_default: false,
+            default_config: None,
+            supported: Vec::new(),
+        };
+        let mut app = TimegrapherApp::with_devices(
+            vec![device("a", "Input A"), device("b", "Input B")],
+            None,
+        );
+        app.bench.recording.device = Some("a".into());
+        let (tx, rx) = channel();
+        app.put_opening(Opening {
+            device: app.bench.recording.device.clone(),
+            away: Away::on(rx),
+            open_for: OpenFor::Start(clockstore::ClockStore::default()),
+            then: Vec::new(),
+        });
+        app.bench.recording.device = Some("b".into());
+        let dir = base("named");
+        let (c, _audio) = quiet_input(&dir);
+        tx.send(Ok(c)).unwrap();
+        app.poll();
+        assert!(app.running(), "{:?}", app.message);
+        let shown = &app.bench.recording.clock_track.as_ref().unwrap().shown;
+        assert_eq!(shown, "Input A");
+        app.stop();
         let _ = std::fs::remove_dir_all(dir);
     }
 
