@@ -1111,6 +1111,13 @@ fn stopped_on_silence_the_strip_ends_with_the_sound() {
     app.stop();
     let heard = app.bench.recording.live.as_ref().unwrap().duration_s();
     assert_eq!(app.strip_end_s(), heard);
+    // No watch heard: Fit ends with the sound, and the hover is the
+    // field's alone (Hugh on #2740).
+    let plain = app.strip_length_hint();
+    app.fit_strip();
+    assert!(app.strip_fitted());
+    assert_eq!(app.strip_length_hint(), plain);
+    assert!(!plain.contains(super::paper_strip::FITTED_SHORT));
     drop(tx);
     let _ = std::fs::remove_dir_all(base);
 }
@@ -1136,10 +1143,11 @@ fn a_run_downs_length_is_its_sound_and_fit_ends_at_the_last_beat() {
     let audio = generate(&cfg, |_| 270.0, |_| 0.0);
     hear(&mut app, &tx, &audio.samples, 2000);
     hear(&mut app, &tx, &vec![0.0; 48000 * 35], 42_000);
-    // Listening and Fitted, the hover gives no last beat yet.
+    // Listening and Fitted, the hover is the field's alone.
+    app.bench.panes_view.strip_fit = false;
+    let plain = app.strip_length_hint();
     app.fit_strip();
-    let fitted = "to the watch's last beat";
-    assert!(!app.strip_length_hint().contains(fitted));
+    assert_eq!(app.strip_length_hint(), plain);
     app.stop();
     let heard = app.bench.recording.live.as_ref().unwrap().duration_s();
     assert!((heard - 75.0).abs() < 1e-9, "{heard}");
@@ -1162,10 +1170,43 @@ fn a_run_downs_length_is_its_sound_and_fit_ends_at_the_last_beat() {
     );
     assert_eq!(app.strip_end_s(), last);
     assert_eq!(app.bench.panes_view.strip.span_s, last);
-    assert!(app.strip_length_hint().contains(fitted));
+    assert_eq!(
+        app.strip_length_hint(),
+        format!("{plain}\n\n{}", super::paper_strip::FITTED_SHORT)
+    );
     // Unfitted, the hover is the field's alone.
     app.bench.panes_view.strip_fit = false;
-    assert!(!app.strip_length_hint().contains(fitted));
+    assert_eq!(app.strip_length_hint(), plain);
+    drop(tx);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A watch that beats to the end of the take, stopped and Fitted: Fit ends
+/// at its last beat, a fraction of a second before the sound's end (which
+/// can round a second apart), and no sound ran on after the watch, so the
+/// Length hover is the field's alone (Hugh on #2740).
+#[test]
+fn a_watch_beating_to_the_end_fits_with_the_plain_length_hover() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("tg-strip-to-end-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&base);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "to end".into());
+    let tx = super::tests::queued_capture(&mut app, &base);
+    let cfg = SynthConfig {
+        duration_s: 40.0,
+        rate_s_per_day: 5.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 270.0, |_| 0.0);
+    hear(&mut app, &tx, &audio.samples, 2000);
+    app.stop();
+    let plain = app.strip_length_hint();
+    app.fit_strip();
+    assert!(app.strip_fitted());
+    assert!(app.take_span().is_some());
+    assert_eq!(app.strip_length_hint(), plain);
+    assert!(!plain.contains(super::paper_strip::FITTED_SHORT));
     drop(tx);
     let _ = std::fs::remove_dir_all(base);
 }

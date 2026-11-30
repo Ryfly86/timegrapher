@@ -13,6 +13,10 @@ pub(super) const LENGTH_FIELD_W: f32 = 112.0;
 /// What the strip says over beats heard where no watch is (#2177).
 const POSSIBLE_BEATS: &str = "Possible Beats";
 
+/// The Length field's hover's last line, fitted on a run-down (Hugh, #2740).
+pub(super) const FITTED_SHORT: &str = "Fitted, the strip ends at the watch's last beat heard. \
+     The take's length, on the Listen card, runs on to the end of its sound.";
+
 impl TimegrapherApp {
     /// Show the whole session so far along the strip, ending at its latest
     /// beat, and keep it so as beats arrive: Fit on.
@@ -391,9 +395,12 @@ impl TimegrapherApp {
         });
     }
 
-    /// The Length field's hover. Fitted on a stopped or opened take, it says
-    /// what the Length spans: to the watch's last beat, so short of the
-    /// take's length by any sound after the watch stopped (Norm on #2351).
+    /// The Length field's hover. Fitted on a stopped or opened take whose
+    /// sound ran on after Fit's end, the watch's last beat (a run-down:
+    /// readings after it heard no watch), it says where the strip ends
+    /// (Norm on #2351; Hugh's words). Told by those readings, not by
+    /// comparing rounded lengths, so a watch heard to the end whose last
+    /// beat rounds a second short never reads as one.
     pub(super) fn strip_length_hint(&self) -> String {
         let hint = format!(
             "Time shown along the strip, such as 30 s, 5 min or 2 h, and no less than \
@@ -401,11 +408,15 @@ impl TimegrapherApp {
              the strip change it too, out to the whole take.",
             fields::duration(StripView::MIN_SPAN_S)
         );
-        if self.strip_fitted() && !self.running() {
-            format!(
-                "{hint}\n\nFitted, it runs from the take's start to the watch's last beat, \
-                 so it is shorter than the take when the sound ran on after the watch stopped."
-            )
+        let fit_end = self.take_span().map_or(0.0, |(_, end)| end);
+        let short = self
+            .bench
+            .results
+            .trend
+            .iter()
+            .any(|p| !p.heard && p.t > fit_end);
+        if self.strip_fitted() && !self.running() && short {
+            format!("{hint}\n\n{FITTED_SHORT}")
         } else {
             hint
         }
