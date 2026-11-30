@@ -264,7 +264,7 @@ way.
 | `--highpass` | 1500 | High-pass corner, Hz |
 | `--escape-teeth` | the calibre's, or 15 | Escape wheel teeth. With no calibre, the escape wheel is named only when this is given |
 | `--beats` | | CSV, one row per beat: `index,time_s,quality,residual_us` |
-| `--windows` | | CSV of rate (10 s windows) and amplitude (2 s windows): `kind,start_s,end_s,rate_s_per_day,beat_error_ms,beat_error_unlock_ms,amplitude_even_deg,amplitude_odd_deg,unlock_even_ms,unlock_odd_ms,drop_even_ms,drop_odd_ms` (the last four: where the unlock and the drop fall on each side) |
+| `--windows` | | CSV of rate (10 s windows) and amplitude (2 s windows): `kind,start_s,end_s,rate_s_per_day,beat_error_ms,beat_error_unlock_ms,amplitude_even_deg,amplitude_odd_deg,unlock_even_ms,unlock_odd_ms,drop_even_ms,drop_odd_ms` (the last four: where the unlock and the drop fall on each side). A figure the headline withholds is empty: the rate off every standard rate on Auto (`off_standard_rate`) or where only guessed; where no regular beat is found, no rows |
 
 `--beats`, `--windows` and `--trend` exit 1, before anything is read or
 written, when they name the recording read, a file of its take (its
