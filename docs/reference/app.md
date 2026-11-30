@@ -2361,7 +2361,7 @@ it off (only for an input whose automatic gain the app can reach), and
 the **Peak** meter with its dBFS, over a shaded band from −10 to −6
 dBFS. Under them a status line two lines tall says one thing: the green
 dot and "Listening to …", a failure (the red icon, then its words, cut at
-two lines with the whole of it on hover), a warning such as "Clipping:
+two lines with the whole of it on hover), "Opening the microphone…" while the microphone opens, a warning such as "Clipping:
 lower the Input Level.", or "Not listening.". It changes nothing around
 it. At the bottom are two notes and **Not Now** and **Done**; Return
 presses Done and Escape presses Not Now. Choosing another microphone
