@@ -17,6 +17,10 @@ struct CardCtx<'a> {
     be_pm: Option<f64>,
     whole: &'a Option<WholeTake>,
     whole_breaks: String,
+    /// The whole take's own caveats in their paragraph, for the end of
+    /// the Rate, Amplitude and Beat Error hovers that give the whole take
+    /// ([`whole_caveats_text`]).
+    whole_caveats: [String; 3],
     heard: bool,
     /// What every reading card says in its figure's place while the
     /// reading waits or hears no watch, and its hover (#2007).
@@ -794,7 +798,7 @@ impl TimegrapherApp {
         // Over the whole take, once it is stopped: `session`'s reading of
         // it beside the last window's figure.
         let whole = self.whole_take_shown(ui.ctx());
-        let whole_breaks = whole.as_ref().map_or_else(String::new, whole_breaks_text);
+        let (whole_breaks, whole_caveats) = whole_texts(whole.as_ref(), caveats, lift_now);
         let mut slots = vec![(Slot::Position, cards[0].inner)];
         // Listen: its caption here, its buttons and Average Over in the
         // rows under it.
@@ -830,6 +834,7 @@ impl TimegrapherApp {
             be_pm,
             whole: &whole,
             whole_breaks,
+            whole_caveats,
             heard,
             unheard,
             compact,
@@ -919,7 +924,8 @@ impl TimegrapherApp {
         if let Some(t) = r.filter(|_| heard).and_then(rate_pm_words) {
             behind += &format!("\n\n{t}");
         }
-        if let Some((w, v)) = whole.as_ref().and_then(|w| Some((w, w.m.rate_s_per_day?))) {
+        let whole_rate = whole.as_ref().and_then(|w| Some((w, w.m.rate_s_per_day?)));
+        if let Some((w, v)) = whole_rate {
             let se = w.m.confidence.and_then(|c| c.rate.se);
             let spread = w.m.rate_p05.zip(w.m.rate_p95).map(|(a, b)| {
                 let at = |x| signed_text(x, base::RATE_RANGE);
@@ -969,6 +975,9 @@ impl TimegrapherApp {
             .or_else(|| self.clock_read_note(rate))
         {
             behind = format!("{n}\n\n{}", behind.trim_start());
+        }
+        if whole_rate.is_some() {
+            behind += &c.whole_caveats[0];
         }
         let (fig, spark, place) = sparkline::lay(rows.inner, rows.figure, rows.controls);
         let spark = trend_chip(ui, spark, "Rate", &rate_facts, c.short);
@@ -1165,7 +1174,8 @@ impl TimegrapherApp {
         {
             behind += &format!(" {note}");
         }
-        if let Some((w, v)) = whole.as_ref().and_then(|w| Some((w, w.m.amplitude_deg?))) {
+        let whole_amplitude = whole.as_ref().and_then(|w| Some((w, w.m.amplitude_deg?)));
+        if let Some((w, v)) = whole_amplitude {
             let se = w.m.confidence.and_then(|c| c.amplitude.se);
             let spread = w.m.amplitude_p05.zip(w.m.amplitude_p95).map(|(a, b)| {
                 let deg = |x| fixed_text(x, base::AMPLITUDE);
@@ -1187,6 +1197,9 @@ impl TimegrapherApp {
             .and_then(|r| amplitude_pm_words(r, self.bench.take.average_s))
         {
             behind += &format!("\n\n{t}");
+        }
+        if whole_amplitude.is_some() {
+            behind += &c.whole_caveats[1];
         }
         let amplitude = r.and_then(amplitude_figure);
         // Faint sides, or sides out of range, say why it is empty, in the
@@ -1249,7 +1262,8 @@ impl TimegrapherApp {
         {
             from += &format!(" {note}");
         }
-        if let Some((w, v)) = whole.as_ref().and_then(|w| Some((w, w.m.beat_error()?))) {
+        let whole_be = whole.as_ref().and_then(|w| Some((w, w.m.beat_error()?)));
+        if let Some((w, v)) = whole_be {
             let se = w.m.confidence.and_then(|c| c.beat_error.se);
             let text = format!("{} ms", with_pm(v, se, base::BEAT_ERROR, false));
             // The unlock's stretch where it gives the figure (#1951).
@@ -1269,6 +1283,9 @@ impl TimegrapherApp {
             .and_then(|r| be_angle_words(r, lift_now))
         {
             from = format!("{words}\n\n{from}");
+        }
+        if whole_be.is_some() {
+            from += &c.whole_caveats[2];
         }
         let be = r.and_then(beat_error_figure);
         let wait = self.beat_error_words(c.unheard.as_ref(), r);
@@ -2616,6 +2633,57 @@ pub(super) fn amplitude_out_words(
 /// faint to read, on the Amplitude card.
 fn empties(c: &Caveat) -> Option<Scope> {
     matches!(c, Caveat::FaintSidesWithheld { .. }).then_some(Scope::Amplitude)
+}
+
+/// What the cards' hovers say of the whole take `w` beside its figures:
+/// its breaks and sides, in the whole line, and its own caveats
+/// for the Rate, Amplitude and Beat Error cards ([`whole_caveats_text`]),
+/// those of the reading shown, `shown`, left out. All empty where there
+/// is no whole take.
+fn whole_texts(w: Option<&WholeTake>, shown: &[Caveat], lift_deg: f64) -> (String, [String; 3]) {
+    w.map_or_else(Default::default, |w| {
+        let own = |card| whole_caveats_text(&w.m.caveats, shown, card, lift_deg);
+        (
+            whole_breaks_text(w),
+            [Scope::Rate, Scope::Amplitude, Scope::BeatError].map(own),
+        )
+    })
+}
+
+/// The whole take's own caveats, `whole`, for the hover of the card whose
+/// reading is `card`: those said for the take, and on the Amplitude and
+/// Beat Error hovers those said for both, in core's sentences and list
+/// order, as a paragraph of its own ("\n\n" first) for the end of the
+/// card's hover that gives the whole take. Not its breaks or sides, which
+/// the whole line says; not one said elsewhere ([`caveat_facts`]); and
+/// not one the reading shown carries, `shown`, which the status bar's
+/// chip already says (Hugh 84 on #2541). Empty where none is left.
+pub(super) fn whole_caveats_text(
+    whole: &[Caveat],
+    shown: &[Caveat],
+    card: Scope,
+    lift_deg: f64,
+) -> String {
+    let bears = |c: &Caveat| match c.scopes() {
+        [Scope::Take] => true,
+        [_] => false,
+        scopes => scopes.contains(&card),
+    };
+    let own: Vec<Caveat> = whole
+        .iter()
+        .filter(|c| bears(c) && !c.is_about_breaks())
+        .filter(|c| !shown.contains(c))
+        .copied()
+        .collect();
+    let sentences: Vec<String> = caveat_facts(&own, lift_deg, 0)
+        .into_iter()
+        .map(|(_, long)| long)
+        .collect();
+    if sentences.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n{}", sentences.join(" "))
+    }
 }
 
 /// Each caveat's short form and sentence, but those said elsewhere.
