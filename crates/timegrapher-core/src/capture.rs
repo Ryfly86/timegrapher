@@ -159,6 +159,22 @@ pub const FAST_INPUT_AHEAD_SHARE: f64 = 0.001;
 pub const FAST_TEXT: &str = "this input sends sound faster than real time, so a watch can't be \
      timed from it. Choose another input";
 
+/// How long opening an input or an output waits for the computer's sound
+/// system to start the stream (#2688). A sound server that never starts
+/// it (seen: PipeWire with no session manager, waiting for ever in
+/// `snd_pcm_prepare`) would otherwise hold whatever asked, and the app's
+/// window with it. Starting a stream takes well under a second as a rule;
+/// past this the stream is taken as not started, and is let go if it
+/// starts later.
+pub const START_WAIT_S: f64 = 5.0;
+
+/// Why an input or output is refused when the sound system doesn't start
+/// it within [`START_WAIT_S`] (#2688): the same for both, as it is the
+/// sound system that didn't answer.
+/// Names the wait, which a test holds to [`START_WAIT_S`].
+pub const START_TEXT: &str = "the sound system didn't start the sound within 5 s. Choose another \
+     input or output, or restart the desktop's sound server";
+
 /// The sending side of a live input's queue. A block that doesn't fit is
 /// dropped and counted, and the count goes as [`Event::Lost`] ahead of the
 /// next block that fits, so the loss is known where it fell. An input that
@@ -700,8 +716,9 @@ pub fn no_input(error: &str) -> bool {
 /// A plainer account of an error from opening or reading an input.
 pub fn explain_error(e: &str) -> String {
     let l = e.to_lowercase();
-    if e == FAST_TEXT {
-        // Said after "Input stopped.", so as a sentence of its own.
+    if e == FAST_TEXT || e == START_TEXT {
+        // Said after "Input stopped." or "Can't open the input.", so as a
+        // sentence of its own.
         let mut c = e.chars();
         c.next()
             .map(|f| f.to_uppercase().chain(c).collect())
@@ -737,7 +754,7 @@ mod device {
     use crate::audio::Audio;
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::{FromSample, SampleFormat, SizedSample};
-    use std::sync::mpsc::channel;
+    use std::sync::mpsc::{channel, RecvTimeoutError};
 
     fn describe(dev: &cpal::Device, default_id: Option<&str>) -> InputDevice {
         let id = dev.id().map(|i| i.to_string()).unwrap_or_default();
@@ -1032,41 +1049,59 @@ mod device {
     }
 
     impl Held {
-        /// Build a stream with `make` on a new thread and start it.
+        /// Build a stream with `make` on a new thread and start it, within
+        /// [`START_WAIT_S`].
         pub(crate) fn start(
             make: impl FnOnce() -> Result<cpal::Stream, String> + Send + 'static,
+        ) -> Result<Held, String> {
+            let make = move || {
+                let s = make()?;
+                s.play().map_err(|e| e.to_string())?;
+                Ok(s)
+            };
+            Held::start_within(make, Duration::from_secs_f64(START_WAIT_S))
+        }
+
+        /// Make a stream (`make` starts it too) on a new thread, and hold
+        /// it there. A stream not made within `wait` is refused with
+        /// [`START_TEXT`]; its thread is left to end on its own, and lets
+        /// go of the stream at once if it is ever made (#2688).
+        fn start_within<S: 'static>(
+            make: impl FnOnce() -> Result<S, String> + Send + 'static,
+            wait: Duration,
         ) -> Result<Held, String> {
             let (ready_tx, ready_rx) = channel();
             let (stop, stop_rx) = channel::<()>();
             let thread = std::thread::Builder::new()
                 .name("audio stream".into())
-                .spawn(move || {
-                    let stream = make().and_then(|s| {
-                        s.play().map_err(|e| e.to_string())?;
-                        Ok(s)
-                    });
-                    match stream {
-                        Ok(s) => {
-                            let _ = ready_tx.send(Ok(()));
-                            // Until the holder lets go.
-                            let _ = stop_rx.recv();
-                            drop(s);
-                        }
-                        Err(e) => {
-                            let _ = ready_tx.send(Err(e));
-                        }
+                .spawn(move || match make() {
+                    Ok(s) => {
+                        let _ = ready_tx.send(Ok(()));
+                        // Until the holder lets go: at once for a stream
+                        // made too late, whose `stop` went with the refusal.
+                        let _ = stop_rx.recv();
+                        drop(s);
+                    }
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(e));
                     }
                 })
                 .map_err(|e| e.to_string())?;
-            let ready = ready_rx
-                .recv()
-                .map_err(|_| "the audio stream's thread stopped".to_string())
-                .and_then(|r| r);
-            let held = Held {
-                stop: Some(stop),
-                thread: Some(thread),
-            };
-            ready.map(|()| held)
+            match ready_rx.recv_timeout(wait) {
+                Ok(Ok(())) => Ok(Held {
+                    stop: Some(stop),
+                    thread: Some(thread),
+                }),
+                Ok(Err(e)) => {
+                    let _ = thread.join();
+                    Err(e)
+                }
+                Err(RecvTimeoutError::Timeout) => Err(START_TEXT.to_string()),
+                Err(RecvTimeoutError::Disconnected) => {
+                    let _ = thread.join();
+                    Err("the audio stream's thread stopped".to_string())
+                }
+            }
         }
     }
 
@@ -1244,6 +1279,111 @@ mod device {
             },
             None,
         )
+    }
+
+    #[cfg(test)]
+    mod held_tests {
+        use super::*;
+        use std::sync::mpsc::Receiver;
+
+        /// A stand-in for a stream, that says when it is let go.
+        struct Probe(std::sync::mpsc::Sender<()>);
+
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                let _ = self.0.send(());
+            }
+        }
+
+        fn probe() -> (Probe, Receiver<()>) {
+            let (tx, rx) = channel();
+            (Probe(tx), rx)
+        }
+
+        /// A stream the sound system never starts (#2688) is refused once
+        /// the wait is up, however long making it goes on, and is let go
+        /// at once if it is made after all. Started on a thread of the
+        /// test's own, so a wait without end fails here and doesn't hang.
+        #[test]
+        fn a_stream_never_started_is_refused_in_time_and_let_go_if_made_late() {
+            let (go, gate) = channel::<()>();
+            let (probe, dropped) = probe();
+            let wait = Duration::from_millis(200);
+            let (done, result) = channel();
+            std::thread::spawn(move || {
+                let asked = Instant::now();
+                let held = Held::start_within(
+                    move || {
+                        let _ = gate.recv();
+                        Ok(probe)
+                    },
+                    wait,
+                );
+                let _ = done.send((held.map(|_| ()), asked.elapsed()));
+            });
+            let (held, took) = result
+                .recv_timeout(Duration::from_secs(10))
+                .expect("opening waited without end");
+            assert_eq!(held, Err(START_TEXT.to_string()));
+            assert!(took >= wait, "{took:?}");
+            // Made after the refusal: nobody holds it, so it goes.
+            go.send(()).unwrap();
+            dropped
+                .recv_timeout(Duration::from_secs(10))
+                .expect("a stream made late was kept");
+        }
+
+        /// `Held::start` itself waits [`START_WAIT_S`], no longer and no
+        /// less, then refuses (#2688). Its make blocks and then fails, so
+        /// no sound device is needed.
+        #[test]
+        fn opening_waits_start_wait_s_then_refuses() {
+            let (go, gate) = channel::<()>();
+            let (done, result) = channel();
+            std::thread::spawn(move || {
+                let asked = Instant::now();
+                let held = Held::start(move || {
+                    let _ = gate.recv();
+                    Err("made late".into())
+                });
+                let _ = done.send((held.map(|_| ()), asked.elapsed()));
+            });
+            let wait = Duration::from_secs_f64(START_WAIT_S);
+            let (held, took) = result
+                .recv_timeout(wait + Duration::from_secs(5))
+                .expect("opening waited without end");
+            let _ = go.send(());
+            assert_eq!(held, Err(START_TEXT.to_string()));
+            assert!(took >= wait, "{took:?}");
+        }
+
+        /// A stream made in time is held until its holder lets go, and one
+        /// that can't be made says why.
+        #[test]
+        fn a_stream_made_in_time_is_held_until_let_go() {
+            let (probe, dropped) = probe();
+            let held = Held::start_within(move || Ok(probe), Duration::from_secs(10))
+                .expect("made at once");
+            assert!(dropped.recv_timeout(Duration::from_millis(200)).is_err());
+            drop(held);
+            assert!(
+                dropped.try_recv().is_ok(),
+                "let go by the time drop returns"
+            );
+            let refused = Held::start_within(
+                || Err::<Probe, _>("no such stream".into()),
+                Duration::from_secs(10),
+            );
+            assert_eq!(refused.err().as_deref(), Some("no such stream"));
+        }
+
+        /// The refusal names the wait it is given, as a sentence of its
+        /// own after "Can't open the input.".
+        #[test]
+        fn the_refusal_names_its_wait() {
+            assert!(START_TEXT.contains(&format!("within {START_WAIT_S} s.")));
+            assert!(explain_error(START_TEXT).starts_with("The sound system didn't start"));
+        }
     }
 
     #[cfg(test)]
