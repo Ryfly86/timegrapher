@@ -105,10 +105,7 @@ fn edges_after(
     // the origin; a louder sound before the drop is never taken for it
     // (#2641, Norm's ruling).
     let snap = (crate::beats::DROP_SNAP_S * fs).round() as usize;
-    let (peak, _) = crate::dsp::argmax(&t, origin.saturating_sub(snap), origin + snap + 1)?;
-    // Where that point is the window's end with the template still
-    // rising past it, the drop's peak lies just beyond: climb to it.
-    let peak = climb(&t, peak);
+    let peak = drop_peak(&t, origin.saturating_sub(snap), origin + snap + 1)?;
     let peak_v = t[peak];
     let quiet = (FLOOR_S * fs) as usize;
     let mut floor_v = t[..quiet.min(t.len())].to_vec();
@@ -150,6 +147,22 @@ fn edges_after(
         floor,
         not_apart,
     })
+}
+
+/// The drop's peak in `t[lo..hi]`: the highest local maximum inside it.
+/// Only where the window holds none, rising or falling all across it, is
+/// the drop's peak just beyond its end: climb from the window's highest
+/// point to it. A louder sound standing past the window's end beside a
+/// drop that peaks inside it is never climbed onto (#2641, Norm 89).
+fn drop_peak(t: &[f32], lo: usize, hi: usize) -> Option<usize> {
+    let hi = hi.min(t.len());
+    let inside = (lo.max(1)..hi.min(t.len().saturating_sub(1)))
+        .filter(|&i| t[i] > t[i - 1] && t[i] >= t[i + 1])
+        .max_by(|&a, &b| t[a].total_cmp(&t[b]).then(b.cmp(&a)));
+    match inside {
+        Some(i) => Some(i),
+        None => Some(climb(t, crate::dsp::argmax(t, lo, hi)?.0)),
+    }
 }
 
 /// The local maximum of `t` reached by climbing from `i`, either way.

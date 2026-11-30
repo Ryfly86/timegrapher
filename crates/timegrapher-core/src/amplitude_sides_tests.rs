@@ -319,6 +319,29 @@ fn a_peak_just_outside_the_snap_window_is_climbed_to() {
     assert_eq!(e.drop.to_bits(), at.drop.to_bits(), "{e:?} {at:?}");
 }
 
+/// Norm 89's acceptance 1d on #2641: a 9906-shaped window whose louder
+/// earlier sound already stands above the drop at the window's end. The
+/// peak stays on the drop inside the window, never climbing onto the
+/// louder sound; the side is not apart, its edge on the drop's own rise.
+#[test]
+fn a_louder_sound_past_the_snap_window_is_not_climbed_onto() {
+    let fs = 48_000.0;
+    let louder = |ms: f64| 1.6 * (-((ms + 0.65) / 0.25).powi(2)).exp();
+    let (t, origin) = template(louder);
+    let (alone, _) = template(|_| 0.0);
+    let a = edges(&alone, fs, origin, 0.02).expect("edges");
+    let s = moving_average(&t, ((0.0002 * fs) as usize).max(1));
+    let snap = (crate::beats::DROP_SNAP_S * fs).round() as usize;
+    let lo = origin - snap;
+    let (top, _) = crate::dsp::argmax(&s, lo, origin + snap + 1).unwrap();
+    assert_eq!(top, lo, "the louder sound stands highest at the window's end");
+    assert!(s[lo - 1] > s[lo], "and rises past it");
+    let e = edges(&t, fs, origin, 0.02).expect("edges");
+    assert!(e.not_apart, "{e:?}");
+    assert!(e.peak.abs_diff(a.peak) <= 2, "{e:?} {a:?}");
+    assert!((e.drop - a.drop).abs() < 0.0003 * fs, "{e:?} {a:?}");
+}
+
 /// A window side whose drop was not apart gives no amplitude and is not
 /// culled; its edges are kept for the unlock beat error, it stays so at
 /// any lift, and a lever window with that side is not "unheard" (#2641).
