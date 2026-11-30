@@ -186,7 +186,7 @@ impl TimegrapherApp {
         if let Some(s) = self.bench.take.mic_setup.take() {
             self.set_watch_setup(s);
         }
-        match capture::open_input(self.bench.recording.device.as_deref(), None) {
+        match recording::inputs::open_input(self.bench.recording.device.as_deref(), None) {
             Ok(c) => {
                 let label = self.device_label(&c);
                 applog::info(&format!(
@@ -431,7 +431,7 @@ impl TimegrapherApp {
             return;
         }
         let rate = self.bench.recording.live.as_ref().map(|l| l.sample_rate());
-        match capture::open_input(self.bench.recording.device.as_deref(), rate) {
+        match recording::inputs::open_input(self.bench.recording.device.as_deref(), rate) {
             Ok(c) => {
                 let shown = self.device_label(&c);
                 if let Some(why) = self.resume_refusal(&c.label, &shown, c.sample_rate) {
