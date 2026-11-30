@@ -446,9 +446,23 @@ pub struct Measurement {
     pub confidence: Option<crate::confidence::Confidence>,
     /// What limits how far the readings can be trusted.
     pub caveats: Vec<crate::measure::Caveat>,
+    /// Whether the verdict still waits ([`crate::measure::verdict_heard`]):
+    /// no watch is heard yet, however `watch_heard` reads (#2333).
+    #[serde(skip)]
+    pub awaiting: bool,
+    /// On Auto, whether the log's beat rate was only guessed
+    /// ([`BeatLog::rate_guessed`], Norm on #2548).
+    #[serde(skip)]
+    pub rate_guessed: bool,
 }
 
 impl Measurement {
+    /// Whether a watch is heard: the verdict says so and no longer waits
+    /// ([`Self::awaiting`]), as [`crate::analysis::Summary::heard_as_watch`].
+    pub fn heard_as_watch(&self) -> bool {
+        self.watch_heard && !self.awaiting
+    }
+
     /// The beat rate heard over this measurement where it is read against
     /// `bph` (#2223): from its rate, on its clock, and the rate's ±. None
     /// when no rate is read.
@@ -485,10 +499,56 @@ impl Measurement {
     /// rate ([`Self::read_off_standard`]). The one judge-and-read for a
     /// saved take's reading, the app's whole take and its Positions Test
     /// rows.
+    ///
+    /// Then, on Auto, a reading whose own rate read at the log's
+    /// rate puts its beats within reach of another standard rate
+    /// ([`crate::timing::OffStandard::nearest_in_reach`]) was heard at
+    /// that rate, not the log's: its beats were found by a lock at it, as
+    /// a guided test's position measured while listening heard another
+    /// watch (#2448). It gives no readings
+    /// ([`Self::heard_at_another_rate`]).
     pub fn judge_lock(&mut self, bph_set: Option<u32>, log: &BeatLog) {
         if crate::analysis::lock_off_standard(bph_set, log) {
             self.read_off_standard(log.bph);
         }
+        let other = self
+            .rate_s_per_day
+            .filter(|_| self.watch_heard && bph_set.is_none())
+            .and_then(|r| crate::timing::OffStandard::nearest_in_reach(log.bph, r))
+            .filter(|&n| n != log.bph);
+        if let Some(heard) = other {
+            self.heard_at_another_rate(heard);
+        }
+    }
+
+    /// The stretch was heard at `heard`, another beat rate than the one
+    /// it is read at (Norm on #2448): a test reads one watch at one rate,
+    /// so no watch is heard at the test's rate and no readings are given,
+    /// as where no regular beat is found; the caveat
+    /// [`crate::measure::Caveat::OtherRateHeard`] names the rate heard.
+    /// What says what was heard (`beats`, `jitter_us`, the clock and the
+    /// cuts) stays. The caller finds the rate; this never does.
+    pub fn heard_at_another_rate(&mut self, heard: u32) {
+        use crate::measure::Caveat;
+        self.watch_heard = false;
+        self.rate_s_per_day = None;
+        self.rate_window_median_s_per_day = None;
+        (self.rate_p05, self.rate_p95) = (None, None);
+        self.beat_error_ms = None;
+        self.beat_error_unlock_ms = None;
+        self.beat_error_source = None;
+        self.amplitude_deg = None;
+        self.amplitude_even_deg = None;
+        self.amplitude_odd_deg = None;
+        (self.amplitude_p05, self.amplitude_p95) = (None, None);
+        self.unlock_coverage = None;
+        self.rate_states = twostate::find(&[], &twostate::Params::default());
+        self.amplitude_states = twostate::find(&[], &twostate::Params::default());
+        self.confidence = None;
+        // Caveats on figures no longer given go with them.
+        self.caveats
+            .retain(|c| c.scopes() == [crate::measure::Scope::Take]);
+        crate::measure::add(&mut self.caveats, Caveat::OtherRateHeard { heard });
     }
 
     /// The lift angle was a default, not the calibre's: the caveat is
@@ -1221,6 +1281,8 @@ pub fn measure_reading(
         },
         confidence: None,
         caveats: Vec::new(),
+        awaiting,
+        rate_guessed: log.rate_guessed,
     };
     // The take's windows nearest the stretch, to borrow the ±'s noise
     // from where it holds too few values (#1470).
@@ -1317,7 +1379,7 @@ pub fn measure_reading(
         );
     }
     // No regular beat, or no verdict yet (#2014): no figures.
-    if !m.watch_heard || awaiting {
+    if !m.heard_as_watch() {
         m.rate_s_per_day = None;
         m.beat_error_ms = None;
         m.beat_error_unlock_ms = None;
@@ -1348,7 +1410,7 @@ pub fn measure_reading(
     );
     // A reading still waiting has no figure for a window count to qualify
     // (#2333).
-    if m.watch_heard && !awaiting {
+    if m.heard_as_watch() {
         for (reading, coverage) in [
             (crate::confidence::Figure::Rate, m.coverage.rate),
             (crate::confidence::Figure::Amplitude, m.coverage.amplitude),
@@ -1369,14 +1431,14 @@ pub fn measure_reading(
     if let Some(caveat) = log.escapement.beat_error_caveat(
         m.beat_error_source,
         figures.drop_why(),
-        m.watch_heard && !awaiting,
+        m.heard_as_watch(),
     ) {
         crate::measure::add(&mut m.caveats, caveat);
     }
     if let Some(caveat) = log.escapement.amplitude_caveat(m.amplitude_deg.is_some()) {
         crate::measure::add(&mut m.caveats, caveat);
     }
-    let read = m.watch_heard && !awaiting;
+    let read = m.heard_as_watch();
     say_out_of_range_floored(&mut m.caveats, &amp, &figures, cells, read);
     m
 }
@@ -1845,7 +1907,17 @@ pub const NO_READINGS: &str = "There are no rate, amplitude or beat error readin
 
 /// [`crate::measure::no_watch_text`] for a measurement, by its no-watch
 /// reason ([`crate::measure::NoWatchReason::Scatter`] where it gives none).
+/// One heard at another beat rate than its take's
+/// ([`Measurement::heard_at_another_rate`]) says that rate instead (Hugh
+/// on #2448): "Heard at 21600 bph, not at the test's beat rate".
 pub fn no_regular_beat_in(m: &Measurement, bph_set: Option<u32>) -> String {
+    let other = m.caveats.iter().find_map(|c| match c {
+        crate::measure::Caveat::OtherRateHeard { heard } => Some(*heard),
+        _ => None,
+    });
+    if let Some(heard) = other {
+        return format!("Heard at {heard} bph, not at the test's beat rate");
+    }
     crate::measure::no_watch_text(
         crate::measure::no_watch_reason_in(&m.caveats).unwrap_or_default(),
         m.jitter_us,
