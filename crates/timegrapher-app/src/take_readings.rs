@@ -1300,4 +1300,23 @@ mod tests {
         drop(same);
         assert!(held(&now).is_empty());
     }
+
+    /// The second thread `start` runs is counted from before it starts
+    /// until it ends, so a stop while it runs can't let go of a take whose
+    /// sound it has open (#2664).
+    #[test]
+    fn the_second_reading_thread_is_counted_while_it_runs() {
+        let x = TakeReadings::default();
+        let work = start(&egui::Context::default(), x.now.clone(), &x.readers);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(x.readers.load(Ordering::SeqCst), 1, "waiting for a job");
+        drop(work);
+        for _ in 0..400 {
+            if x.readers.load(Ordering::SeqCst) == 0 {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("still counted after it ended");
+    }
 }
