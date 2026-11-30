@@ -671,15 +671,21 @@ const NO_INPUT_PHRASES: [&str; 4] = [
 ];
 
 /// [`find`]'s error when there is no default input.
-#[cfg(any(test, feature = "capture"))]
 fn no_default_input_error() -> String {
     format!("{NO_DEFAULT_INPUT}; name one (see the list of devices)")
 }
 
 /// [`find`]'s error when no input matches `query`.
-#[cfg(any(test, feature = "capture"))]
 fn no_matching_input_error(query: &str) -> String {
     format!("{NO_MATCHING_INPUT} '{query}'")
+}
+
+/// The error for `query` (the default input when `None`) where there is
+/// no such input, as on a computer with none: [`find`] returns it, and
+/// the app's tests answer with it rather than open an input through the
+/// computer's sound system (#2683).
+pub fn no_input_error(query: Option<&str>) -> String {
+    query.map_or_else(no_default_input_error, no_matching_input_error)
 }
 
 /// Whether an error from opening or finding an input, `error`, says there
@@ -820,7 +826,7 @@ mod device {
         let Some(q) = query else {
             let d = host
                 .default_input_device()
-                .ok_or_else(super::no_default_input_error)?;
+                .ok_or_else(|| super::no_input_error(None))?;
             let info = describe(&d, def.as_deref());
             return Ok((d, info));
         };
@@ -835,7 +841,7 @@ mod device {
         }
         match hits.len() {
             1 => Ok(hits.pop().expect("one hit")),
-            0 => Err(super::no_matching_input_error(q)),
+            0 => Err(super::no_input_error(Some(q))),
             _ => Err(format!(
                 "'{q}' matches several inputs: {}; give the whole id",
                 hits.iter()
