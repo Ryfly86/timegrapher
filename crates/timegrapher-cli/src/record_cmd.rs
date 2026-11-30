@@ -2325,6 +2325,32 @@ mod tests {
         assert_eq!(stream.analysis.amplitude.lift_deg, 52.0);
     }
 
+    /// #2614: joining a folder whose session file names the calibre, the
+    /// take is still opened with that calibre's row, and for the
+    /// escapement the folder's file names, which the take's own file
+    /// does not carry (#2345).
+    #[test]
+    fn a_take_joining_a_session_file_keeps_its_row_and_escapement() {
+        let dir = std::env::temp_dir().join(format!("tg-record-row-file-{}", std::process::id()));
+        let o = options(dir);
+        let folder: Manifest =
+            toml::from_str("calibre = \"Rolex 3135\"\nescapement = \"co-axial\"\n").unwrap();
+        let (set, _) = resolved(&o, Some(folder), &UserCalibres::default()).unwrap();
+        let row = set.calibre_row.as_ref().expect("the calibre's row is kept");
+        assert_eq!(row.escape_teeth, Some(20));
+        assert_eq!(row.escapement, None);
+        assert_eq!(set.escapement, Escapement::CoAxial);
+        let text = format!(
+            "{}\n[[recording]]\nfile = \".\"\nposition = \"DU\"\n",
+            header(&set)
+        );
+        let m: Manifest = toml::from_str(&text).unwrap();
+        assert_eq!(m.escapement, None);
+        let stream = set.take_stream(&m, take::Given::default());
+        assert_eq!(stream.analysis.escape_teeth, 20);
+        assert_eq!(stream.analysis.amplitude.escapement, Escapement::CoAxial);
+    }
+
     fn options(folder: PathBuf) -> Options {
         Options {
             folder: Some(folder),
