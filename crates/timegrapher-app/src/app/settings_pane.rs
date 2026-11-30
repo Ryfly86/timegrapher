@@ -569,7 +569,7 @@ impl TimegrapherApp {
             return;
         };
         let store = self.kept_clocks.as_ref().ok();
-        let device = store.map_or_else(|| asked.device.clone(), |s| s.label(&asked));
+        let device = self.kept_row_name(&asked);
         let kept = store
             .and_then(|s| s.devices.iter().find(|d| d.input() == asked.input()))
             .cloned();
@@ -753,13 +753,21 @@ impl TimegrapherApp {
         store.devices.iter().map(row).collect()
     }
 
+    /// How Quartz Correction names the kept clock `kept` (its row's name,
+    /// [`Self::kept_row_names`]), for Forget's question and status line.
+    pub(super) fn kept_row_name(&self, kept: &clockstore::DeviceClock) -> String {
+        let Ok(store) = &self.kept_clocks else {
+            return kept.device.clone();
+        };
+        let at = store.devices.iter().position(|d| d.input() == kept.input());
+        at.and_then(|i| self.kept_row_names().get(i).cloned())
+            .unwrap_or_else(|| store.label(kept))
+    }
+
     /// Forget the kept clock `kept`: its input's rates are read on its own
     /// clock again, here and for the command line and the MCP server.
     pub(super) fn forget_clock(&mut self, kept: &clockstore::DeviceClock) {
-        let device = match &self.kept_clocks {
-            Ok(s) => s.label(kept),
-            Err(_) => kept.device.clone(),
-        };
+        let device = self.kept_row_name(kept);
         let forgot = clockstore::ClockStore::update(|s| {
             s.remove_input(kept);
             Ok(())

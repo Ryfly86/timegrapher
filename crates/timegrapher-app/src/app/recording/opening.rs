@@ -671,5 +671,25 @@ mod tests {
                 "USB Audio Device, USB Audio (by name)",
             ]
         );
+        // Forget asks about the row by the name it shows (Walter 108).
+        let twin = app.kept_clocks.as_ref().unwrap().devices[1].clone();
+        assert_eq!(
+            app.kept_row_name(&twin),
+            "USB Audio Device, USB Audio (Device_1, direct)"
+        );
+        app.forget_ask = Some(twin);
+        // Open as Settings is, without reading the store from disk again.
+        app.settings_tab = Some(crate::settings_window::Tab::Microphone);
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.settings_window(ctx));
+        let out = ctx.run(egui::RawInput::default(), |ctx| app.settings_window(ctx));
+        let asked = out.shapes.iter().any(|s| match &s.shape {
+            egui::Shape::Text(t) => t.galley.text().starts_with(
+                "Forget the clock kept for \"USB Audio Device, USB Audio (Device_1, direct)\", ",
+            ),
+            _ => false,
+        });
+        assert!(asked, "the question names the row as shown");
     }
 }
