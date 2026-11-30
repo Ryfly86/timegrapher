@@ -1,0 +1,18 @@
+Positions Test
+
+Beat Rate  17,570 bph
+Software   Timegrapher 1.1.0, engine 16d08fe9
+
+Position            Rate  From Average  Amplitude  Beat Error
+                     s/d           s/d          °          ms
+-------------------------------------------------------------
+Dial Up (DU)        +5.0           0.0        270        0.40
+-------------------------------------------------------------
+Average             +5.0                      270        0.40
+Largest Difference     -                        -           -
+
+Vertical less horizontal rate       -
+Vertical less horizontal amplitude  -
+
+Notes
+- Beat Error from the Unlock: mean of 1 of 1 positions.

@@ -2246,46 +2246,60 @@ fn write_trend(file: &Path, cfg: &AnalysisConfig, t: &TrendOut) -> Result<(), St
 }
 
 fn write_windows(p: &Path, a: &Analysis) -> std::io::Result<()> {
-    // Where each side's unlock and drop sat, ms from the beat time; the
-    // sign matters here, so these are not run through `opt`.
-    let edge = |v: Option<f64>| v.map_or(String::new(), |v| format!("{v:.4}"));
+    // Where each side's unlock and drop sat, ms from the beat time, are
+    // written by `be_ms`: the sign matters here, so not run through `opt`.
     let mut w = BufWriter::new(File::create(p)?);
     writeln!(
         w,
         "kind,start_s,end_s,rate_s_per_day,beat_error_ms,beat_error_unlock_ms,amplitude_even_deg,amplitude_odd_deg,unlock_even_ms,unlock_odd_ms,drop_even_ms,drop_odd_ms"
     )?;
+    // Each kind's figures only where the reading gives them, as its
+    // headline does (core's verdict, #2404, #2355): no rate off every
+    // standard rate on Auto or where only guessed, and no row at all
+    // where no watch is heard.
+    use timegrapher_core::steadiness::SeriesKind;
+    let given = |kind: SeriesKind| !a.withholds(kind);
+    let (rate, amp, be) = (
+        given(SeriesKind::Rate),
+        given(SeriesKind::Amplitude),
+        given(SeriesKind::BeatError),
+    );
     // The drop's beat error, none on a co-axial (#2313).
     let drop = |v: Option<f64>| {
         a.summary
             .escapement
-            .drop_beat_error(v)
+            .drop_beat_error(v.filter(|_| be))
             .map_or(String::new(), |v| format!("{v:.3}"))
     };
-    for r in &a.rate_windows {
+    let be_ms = |v: Option<f64>, f: &dyn Fn(f64) -> String| {
+        v.filter(|_| be).map_or(String::new(), f)
+    };
+    for r in a.rate_windows.iter().filter(|_| rate || be) {
+        let rate_s_per_day = Some(r.fit.rate_s_per_day).filter(|_| rate);
         writeln!(
             w,
-            "rate,{:.2},{:.2},{:.2},{},,,,,,,",
+            "rate,{:.2},{:.2},{},{},,,,,,,",
             r.start_s,
             r.end_s,
-            r.fit.rate_s_per_day,
+            rate_s_per_day.map_or(String::new(), |v| format!("{v:.2}")),
             drop(Some(r.fit.beat_error_ms))
         )?;
     }
-    for m in &a.amplitude_windows {
+    let deg = |v: Option<f64>| opt(v.filter(|_| amp), 1).replace('-', "");
+    for m in a.amplitude_windows.iter().filter(|_| amp || be) {
         writeln!(
             w,
             "amplitude,{:.2},{:.2},,{},{},{},{},{},{},{},{}",
             m.start_s,
             m.end_s,
             drop(m.beat_error_ms),
-            m.beat_error_unlock_ms
-                .map_or(String::new(), |v| format!("{v:.3}")),
-            opt(m.even_deg, 1).replace('-', ""),
-            opt(m.odd_deg, 1).replace('-', ""),
-            edge(m.even_unlock_ms),
-            edge(m.odd_unlock_ms),
-            edge(m.even_drop_ms),
-            edge(m.odd_drop_ms)
+            be_ms(m.beat_error_unlock_ms, &|v| format!("{v:.3}")),
+            deg(m.even_deg),
+            deg(m.odd_deg),
+            be_ms(m.even_unlock_ms, &|v| format!("{v:.4}")),
+            be_ms(m.odd_unlock_ms, &|v| format!("{v:.4}")),
+            be_ms(m.even_drop_ms, &|v| format!("{v:.4}")),
+            be_ms(m.odd_drop_ms, &|v| format!("{v:.4}"))
         )?;
     }
     w.flush()
