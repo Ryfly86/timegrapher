@@ -965,6 +965,11 @@ mod tests {
         s.set(entry("Built-in", 1.0));
         assert_eq!(s.label(&s.devices[0]), "USB Audio (hw:A)");
         assert_eq!(s.label(&s.devices[2]), "Built-in");
+        // One measured entry of a name: forgotten by that name.
+        let mut one = ClockStore::default();
+        one.set(entry("Solo", 3.0).with_id(Some("hw:S".into())));
+        assert_eq!(one.remove("Solo"), Ok(true));
+        assert!(one.devices.is_empty());
         let e = s.remove("USB Audio").unwrap_err();
         assert!(e.contains("hw:A, hw:B"), "{e}");
         assert_eq!(s.devices.len(), 3);

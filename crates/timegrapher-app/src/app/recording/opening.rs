@@ -451,12 +451,40 @@ mod tests {
         assert!(ran.load(Ordering::SeqCst));
     }
 
+    fn track_input(id: &str) -> clockstore::InputId {
+        clockstore::InputId {
+            id: Some(id.into()),
+            name: "USB Audio".into(),
+        }
+    }
+
+    /// The input with endpoint `id` opened for a new session with `store`
+    /// the clocks kept, the only input of its name listed.
+    fn twin_opened_alone(
+        store: clockstore::ClockStore,
+        id: &str,
+        dir: &std::path::Path,
+    ) -> TimegrapherApp {
+        opened_among(store, id, dir, &[id])
+    }
+
     /// Two inputs of one name listed, `store` the clocks kept, and the
     /// input with endpoint `id` opened for a new session.
     fn twin_opened(
         store: clockstore::ClockStore,
         id: &str,
         dir: &std::path::Path,
+    ) -> TimegrapherApp {
+        opened_among(store, id, dir, &["alsa:hw:A", "alsa:hw:B"])
+    }
+
+    /// Inputs named "USB Audio" with endpoints `ids` listed, `store` the
+    /// clocks kept, and the one with endpoint `id` opened.
+    fn opened_among(
+        store: clockstore::ClockStore,
+        id: &str,
+        dir: &std::path::Path,
+        ids: &[&str],
     ) -> TimegrapherApp {
         let twin = |id: &str| capture::InputDevice {
             id: id.into(),
@@ -466,8 +494,7 @@ mod tests {
             default_config: None,
             supported: Vec::new(),
         };
-        let mut app =
-            TimegrapherApp::with_devices(vec![twin("alsa:hw:A"), twin("alsa:hw:B")], None);
+        let mut app = TimegrapherApp::with_devices(ids.iter().map(|i| twin(i)).collect(), None);
         let (tx, rx) = channel();
         app.put_opening(Opening {
             device: Some(id.into()),
@@ -489,6 +516,10 @@ mod tests {
     /// clock kept by the name alone corrects neither, since which one it
     /// was measured on isn't known (#2406).
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a timed clock for Keep, with no take to read it from"
+    )]
     fn twins_of_one_name_each_take_their_own_clock() {
         let dir = base("twins");
         let kept = |ppm: f64, id: Option<&str>| clockstore::DeviceClock {
@@ -519,8 +550,34 @@ mod tests {
                 serde_json::from_str(&std::fs::read_to_string(rec).unwrap()).unwrap();
             assert_eq!(json["device_id"], serde_json::json!(id));
             assert_eq!(json["device"], serde_json::json!("USB Audio"));
+            assert_eq!(
+                json["device_twin"],
+                serde_json::json!(true),
+                "a twin listed"
+            );
+            // Keep stores the clock timed for this endpoint, not the name.
+            let t = app.bench.recording.clock_track.as_mut().unwrap();
+            t.fit = Some(timegrapher_core::clock::ClockFit::fixed(5.0, 1200.0));
+            let keep = app.clock_to_keep().unwrap();
+            assert_eq!(keep.input(), track_input(id));
             app.stop();
         }
+        // One input of the name listed: the take names no twin.
+        let mut store_one = store.clone();
+        store_one.set(kept(1.0, Some("alsa:hw:A")));
+        let app = twin_opened_alone(store_one, "alsa:hw:A", &dir);
+        let rec = app
+            .session
+            .recorder
+            .as_ref()
+            .unwrap()
+            .dir()
+            .join(timegrapher_core::take::RECORD);
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(rec).unwrap()).unwrap();
+        assert!(json.get("device_twin").is_none(), "{json}");
+        let mut app = app;
+        app.stop();
         let mut by_name = clockstore::ClockStore::default();
         by_name.set(kept(20.0, None));
         let mut app = twin_opened(by_name.clone(), "alsa:hw:B", &dir);
