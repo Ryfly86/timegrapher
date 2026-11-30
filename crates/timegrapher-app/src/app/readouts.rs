@@ -18,8 +18,9 @@ struct CardCtx<'a> {
     whole: &'a Option<WholeTake>,
     whole_breaks: String,
     /// The whole take's own caveats in their paragraph, for the end of
-    /// each hover that gives the whole take ([`whole_caveats_text`]).
-    whole_caveats: String,
+    /// the Rate, Amplitude and Beat Error hovers that give the whole take
+    /// ([`whole_caveats_text`]).
+    whole_caveats: [String; 3],
     heard: bool,
     /// What every reading card says in its figure's place while the
     /// reading waits or hears no watch, and its hover (#2007).
@@ -976,7 +977,7 @@ impl TimegrapherApp {
             behind = format!("{n}\n\n{}", behind.trim_start());
         }
         if whole_rate.is_some() {
-            behind += &c.whole_caveats;
+            behind += &c.whole_caveats[0];
         }
         let (fig, spark, place) = sparkline::lay(rows.inner, rows.figure, rows.controls);
         let spark = trend_chip(ui, spark, "Rate", &rate_facts, c.short);
@@ -1198,7 +1199,7 @@ impl TimegrapherApp {
             behind += &format!("\n\n{t}");
         }
         if whole_amplitude.is_some() {
-            behind += &c.whole_caveats;
+            behind += &c.whole_caveats[1];
         }
         let amplitude = r.and_then(amplitude_figure);
         // Faint sides, or sides out of range, say why it is empty, in the
@@ -1284,7 +1285,7 @@ impl TimegrapherApp {
             from = format!("{words}\n\n{from}");
         }
         if whole_be.is_some() {
-            from += &c.whole_caveats;
+            from += &c.whole_caveats[2];
         }
         let be = r.and_then(beat_error_figure);
         let wait = self.beat_error_words(c.unheard.as_ref(), r);
@@ -2636,27 +2637,41 @@ fn empties(c: &Caveat) -> Option<Scope> {
 
 /// What the cards' hovers say of the whole take `w` beside its figures:
 /// its breaks and sides, in the whole line, and its own caveats
-/// ([`whole_caveats_text`]), those of the reading shown, `shown`, left
-/// out. Both empty where there is no whole take.
-fn whole_texts(w: Option<&WholeTake>, shown: &[Caveat], lift_deg: f64) -> (String, String) {
+/// for the Rate, Amplitude and Beat Error cards ([`whole_caveats_text`]),
+/// those of the reading shown, `shown`, left out. All empty where there
+/// is no whole take.
+fn whole_texts(w: Option<&WholeTake>, shown: &[Caveat], lift_deg: f64) -> (String, [String; 3]) {
     w.map_or_else(Default::default, |w| {
+        let own = |card| whole_caveats_text(&w.m.caveats, shown, card, lift_deg);
         (
             whole_breaks_text(w),
-            whole_caveats_text(&w.m.caveats, shown, lift_deg),
+            [Scope::Rate, Scope::Amplitude, Scope::BeatError].map(own),
         )
     })
 }
 
-/// The whole take's own caveats, `whole`, those said for the take rather
-/// than one reading, in core's sentences and list order, as a paragraph
-/// of its own ("\n\n" first) for the end of each card's hover that gives
-/// the whole take. Not its breaks or sides, which the whole line says;
-/// not one said elsewhere ([`caveat_facts`]); and not one the reading
-/// shown carries, `shown`, which the status bar's chip already says (Hugh 84 on #2541). Empty where none is left.
-pub(super) fn whole_caveats_text(whole: &[Caveat], shown: &[Caveat], lift_deg: f64) -> String {
+/// The whole take's own caveats, `whole`, for the hover of the card whose
+/// reading is `card`: those said for the take, and on the Amplitude and
+/// Beat Error hovers those said for both, in core's sentences and list
+/// order, as a paragraph of its own ("\n\n" first) for the end of the
+/// card's hover that gives the whole take. Not its breaks or sides, which
+/// the whole line says; not one said elsewhere ([`caveat_facts`]); and
+/// not one the reading shown carries, `shown`, which the status bar's
+/// chip already says (Hugh 84 on #2541). Empty where none is left.
+pub(super) fn whole_caveats_text(
+    whole: &[Caveat],
+    shown: &[Caveat],
+    card: Scope,
+    lift_deg: f64,
+) -> String {
+    let bears = |c: &Caveat| match c.scopes() {
+        [Scope::Take] => true,
+        [_] => false,
+        scopes => scopes.contains(&card),
+    };
     let own: Vec<Caveat> = whole
         .iter()
-        .filter(|c| c.reading_scope().is_none() && !c.is_about_breaks())
+        .filter(|c| bears(c) && !c.is_about_breaks())
         .filter(|c| !shown.contains(c))
         .copied()
         .collect();

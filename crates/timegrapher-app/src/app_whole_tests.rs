@@ -1076,7 +1076,8 @@ fn reopened_log(kept: bool) -> TimegrapherApp {
 
 /// The whole take's own caveats, those said for the take, end each of
 /// the three whole-take hovers in a paragraph of their own, in core's
-/// sentence, once (Hugh 84 on #2541).
+/// sentence, once; one said for the amplitude and the beat error ends
+/// those two only (Hugh 84 on #2541 and #2727).
 #[test]
 fn the_whole_takes_own_caveats_end_each_whole_take_hover() {
     let mut app = reopened_log(false);
@@ -1085,7 +1086,13 @@ fn the_whole_takes_own_caveats_end_each_whole_take_hover() {
     let plain = whole_hovers(&mut app);
     // The whole take as session reads a take whose beat shape was kept
     // from lock-on, the reading shown not.
-    w.m.caveats.push(Caveat::LockTemplateKept);
+    // Sides too faint to read in it too, said for the amplitude and the
+    // beat error: on those two hovers, before the lock as core lists them.
+    let faint = Caveat::FaintSidesWithheld {
+        sides: 19,
+        windows: 19,
+    };
+    w.m.caveats.extend([faint, Caveat::LockTemplateKept]);
     app.bench
         .results
         .whole_take
@@ -1096,10 +1103,17 @@ fn the_whole_takes_own_caveats_end_each_whole_take_hover() {
     let r = app.shown_on_cards().unwrap();
     assert!(!r.caveats.contains(&Caveat::LockTemplateKept), "{r:?}");
     let sentence = Caveat::LockTemplateKept.long(Some(52.0)).unwrap();
+    let faint = faint.long(Some(52.0)).unwrap();
     let hovers = whole_hovers(&mut app);
-    for (hover, before) in hovers.iter().zip(&plain) {
+    for (i, (hover, before)) in hovers.iter().zip(&plain).enumerate() {
         assert!(!before.is_empty(), "a whole-take hover");
-        assert_eq!(*hover, format!("{before}\n\n{sentence}"));
+        // Rate, then Amplitude and Beat Error.
+        let own = if i == 0 {
+            sentence.clone()
+        } else {
+            format!("{faint} {sentence}")
+        };
+        assert_eq!(*hover, format!("{before}\n\n{own}"));
         assert_eq!(hover.matches(&sentence).count(), 1, "{hover}");
     }
 }
@@ -1133,6 +1147,7 @@ fn a_caveat_the_chip_says_is_not_said_on_the_whole_take_hover() {
 /// #2541).
 #[test]
 fn the_whole_takes_paragraph_leaves_out_what_is_said_elsewhere() {
+    use timegrapher_core::measure::Scope;
     let lift = 52.0;
     let long = |c: Caveat| c.long(Some(lift)).unwrap();
     let lock = Caveat::LockTemplateKept;
@@ -1155,8 +1170,14 @@ fn the_whole_takes_paragraph_leaves_out_what_is_said_elsewhere() {
         Caveat::SidesByCount { count: 1 },
     ];
     // Cuts alone, or ones said elsewhere: nothing, so the hover is as it was.
-    assert_eq!(readouts::whole_caveats_text(&cuts, &[], lift), "");
-    assert_eq!(readouts::whole_caveats_text(&elsewhere, &[], lift), "");
+    assert_eq!(
+        readouts::whole_caveats_text(&cuts, &[], Scope::BeatError, lift),
+        ""
+    );
+    assert_eq!(
+        readouts::whole_caveats_text(&elsewhere, &[], Scope::Rate, lift),
+        ""
+    );
     let whole: Vec<Caveat> = elsewhere
         .iter()
         .chain(&cuts)
@@ -1164,17 +1185,60 @@ fn the_whole_takes_paragraph_leaves_out_what_is_said_elsewhere() {
         .copied()
         .collect();
     assert_eq!(
-        readouts::whole_caveats_text(&whole, &[], lift),
+        readouts::whole_caveats_text(&whole, &[], Scope::Rate, lift),
         format!("\n\n{} {}", long(short), long(lock))
     );
     // The reading shown carries the same fact: the chip says it.
     assert_eq!(
-        readouts::whole_caveats_text(&whole, &[short], lift),
+        readouts::whole_caveats_text(&whole, &[short], Scope::Rate, lift),
         format!("\n\n{}", long(lock))
     );
     // One with another figure is another fact, said in both places.
     assert_eq!(
-        readouts::whole_caveats_text(&whole, &[Caveat::ShortSpan { span_s: 12.0 }], lift),
+        readouts::whole_caveats_text(
+            &whole,
+            &[Caveat::ShortSpan { span_s: 12.0 }],
+            Scope::Rate,
+            lift,
+        ),
         format!("\n\n{} {}", long(short), long(lock))
     );
+}
+
+/// A caveat said for both the amplitude and the beat error, sides too
+/// faint to read, is on the whole-take paragraph of those two cards'
+/// hovers, in core's order, and never the Rate card's; where the reading
+/// shown carries the same one, the chip says it, so none does (Walter
+/// 101 and Hugh 84 on #2727).
+#[test]
+fn faint_sides_of_the_whole_take_are_said_on_amplitude_and_beat_error_only() {
+    use timegrapher_core::measure::Scope;
+    let lift = 52.0;
+    let long = |c: Caveat| c.long(Some(lift)).unwrap();
+    let faint = Caveat::FaintSidesWithheld {
+        sides: 19,
+        windows: 19,
+    };
+    let lock = Caveat::LockTemplateKept;
+    let whole = [faint, lock];
+    let shown = [Caveat::FaintSidesWithheld {
+        sides: 1,
+        windows: 1,
+    }];
+    let text = |shown: &[Caveat], card| readouts::whole_caveats_text(&whole, shown, card, lift);
+    assert_eq!(text(&shown, Scope::Rate), format!("\n\n{}", long(lock)));
+    for card in [Scope::Amplitude, Scope::BeatError] {
+        assert_eq!(
+            text(&shown, card),
+            format!("\n\n{} {}", long(faint), long(lock)),
+            "{card:?}"
+        );
+    }
+    for card in [Scope::Rate, Scope::Amplitude, Scope::BeatError] {
+        assert_eq!(
+            text(&[faint], card),
+            format!("\n\n{}", long(lock)),
+            "{card:?}"
+        );
+    }
 }
