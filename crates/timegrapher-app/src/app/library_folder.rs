@@ -982,7 +982,8 @@ mod tests {
     /// to (a table, a test's results, a report, a pane's picture) inside
     /// it, old place or new, is refused and said, and nothing is written;
     /// elsewhere the save goes ahead. A pane's picture picked before the
-    /// move began is refused when it comes to be written (#2728).
+    /// move began is refused when it comes to be written (#2728). A file
+    /// or folder picked there for anything else is handed on.
     #[test]
     fn a_save_picked_inside_the_watches_folder_waits_for_its_move() {
         use crate::pick::{answer, Pick};
@@ -1018,7 +1019,23 @@ mod tests {
         let table = elsewhere.join("table.csv");
         assert!(save_at(&table).is_some_and(|m| m.starts_with("Saved the table to")));
         assert_eq!(std::fs::read_to_string(&table).unwrap(), "a,b\n");
-        // A pane's picture picked before the move, drawn once it began.
+        // Only a place to save is refused: a file or folder picked inside
+        // it (to open, say) is handed on as before.
+        for pick in [Pick::File, Pick::Folder] {
+            app.lock().unwrap().pick(crate::pick::Picker::one(
+                rfd::FileDialog::new(),
+                pick,
+                |a, p| a.info_msg(format!("picked {}", p.display())),
+            ));
+            assert!(answer(&app, |_, _| vec![root.join("t")]));
+            let m = app.lock().unwrap().message.take().map(|(m, _)| m);
+            assert!(
+                m.is_some_and(|m| m.starts_with("picked ")),
+                "{pick:?} refused"
+            );
+        }
+        // A pane's picture picked before the move, drawn once it began: an
+        // SVG is written as it is drawn, a PNG once its screenshot is in.
         let mut app = app.into_inner().unwrap();
         let svg = root.join("charts.svg");
         app.start_export(Pane::Charts, svg.clone());
@@ -1030,6 +1047,23 @@ mod tests {
             Some(MOVING_NOW)
         );
         assert!(!svg.exists() && app.bench.panes_view.export.is_none());
+        let png = to.join("charts.png");
+        app.start_export(Pane::Charts, png.clone());
+        app.pane_drawn_for_export(&ctx, rect, Vec::new(), Color32::WHITE);
+        let shot = egui::RawInput {
+            events: vec![egui::Event::Screenshot {
+                viewport_id: egui::ViewportId::ROOT,
+                user_data: Default::default(),
+                image: Arc::new(egui::ColorImage::filled([20, 20], Color32::WHITE)),
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(shot, |ctx| app.export_tick(ctx));
+        assert_eq!(
+            app.message.take().map(|(m, _)| m).as_deref(),
+            Some(MOVING_NOW)
+        );
+        assert!(!png.exists() && app.bench.panes_view.export.is_none());
         // Once the move ends, the same save goes ahead.
         tx.send(Err("stopped".into())).unwrap();
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.poll_library_move(ctx));
