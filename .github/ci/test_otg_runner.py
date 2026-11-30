@@ -81,8 +81,11 @@ class Script(unittest.TestCase):
     def run_script(self, call, count=None, **env):
         if count is not None:
             self.conf.write_text(f"COUNT={count}\n")
-        script = (f'source "{SCRIPT}"\nHOME_DIR="{self.home}"\nUNITS="{self.units}"\n'
-                  f'CONF="{self.conf}"\n{call}\n')
+        # otg names whatever /etc holds: a machine with /etc/tg-runner.conf
+        # (the workstation's runners) would source as tg (Trevor 159).
+        script = (f'source "{SCRIPT}"\nP=otg CMD=otg-runner USER_NAME=otgrunner LABEL=otg-linux\n'
+                  f'HOME_DIR="{self.home}"\nUNITS="{self.units}"\nCONF="{self.conf}"\n'
+                  f'HOOK="{self.tmp}/hook/job-started.sh"\n{call}\n')
         full_env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "LOG": str(self.log),
                     "FAKE_UNITS": str(self.tmp / "unit-list"), **env}
         return subprocess.run(["bash", "-c", script], env=full_env, capture_output=True,
@@ -208,10 +211,8 @@ class Script(unittest.TestCase):
         self.fake("id", "echo 0\n")
         self.fake("userdel", 'echo "userdel $*" >> "$LOG"\n')
         self.fake("mountpoint", "exit 1\n")
-        hook = self.tmp / "hook" / "job-started.sh"
-        hook.parent.mkdir()
-        got = self.run_script(f'HOOK="{hook}"\nCMD=otg-runner-test-absent\n'
-                              "cmd_uninstall removal-token", count=3)
+        (self.tmp / "hook").mkdir()
+        got = self.run_script("CMD=otg-runner-test-absent\ncmd_uninstall removal-token", count=3)
         self.assertEqual(got.returncode, 0, got.stderr)
         self.assertEqual(self.calls("config.sh"),
                          [f"config.sh runner-{k} remove --token removal-token" for k in range(1, 6)])

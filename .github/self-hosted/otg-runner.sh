@@ -370,7 +370,7 @@ cmd_uninstall() {
     dir="$HOME_DIR/runner-$i"
     [ -d "$dir" ] || continue
     (cd "$dir" && ./svc.sh stop || true; ./svc.sh uninstall || true)
-    rm -rf "/etc/systemd/system/$(unit "$i").d"
+    rm -rf "$UNITS/$(unit "$i").d"
     (cd "$dir" && sudo -u "$USER_NAME" ./config.sh remove --token "$token" || true)
   done
   systemctl daemon-reload
