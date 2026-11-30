@@ -15,7 +15,7 @@ use crate::steady::series_colour;
 use crate::strength::{self, Grid, Strength};
 use crate::theme;
 use eframe::egui;
-use timegrapher_core::position_line::{test_lines, PositionLine};
+use timegrapher_core::position_line::{kept_axis, test_lines, PositionLine};
 use timegrapher_core::session::{PositionGroup, SourcedFigures};
 
 /// The height of each chart's title row, points.
@@ -118,6 +118,25 @@ pub fn rows_hovered<K>(
     }
 }
 
+/// `lines` on the axes their charts drew last frame, each kept while it
+/// still frames the line's values (core's [`kept_axis`], #2346), so a
+/// figure read again a tenth off never moves its chart's axis.
+fn kept(ui: &egui::Ui, lines: &[PositionLine]) -> Vec<PositionLine> {
+    lines
+        .iter()
+        .map(|line| {
+            let id = egui::Id::new(("positions axis", line.title));
+            let held: Option<[f64; 3]> = ui.data(|d| d.get_temp(id)).flatten();
+            let mut line = line.clone();
+            if let Some(extent) = line.extent {
+                line.axis = kept_axis(line.series, held, &extent);
+            }
+            ui.data_mut(|d| d.insert_temp(id, line.axis));
+            line
+        })
+        .collect()
+}
+
 /// The pane's `body` (its tables and notes) in the scroll `area`, with
 /// the charts of `lines` beside it, or above it where the pane is too
 /// narrow for both (#1729); the position hovered in either marked in
@@ -128,6 +147,7 @@ pub fn beside<R>(
     lines: &[PositionLine],
     body: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
+    let lines = kept(ui, lines);
     let refs: Vec<&PositionLine> = lines.iter().collect();
     let hover: Option<&'static str> = ui.data(|d| d.get_temp(hover_id())).flatten();
     ui.data_mut(|d| d.insert_temp(table_hover_id(), None::<&'static str>));
@@ -622,6 +642,34 @@ mod tests {
                 "{lanes:?}"
             );
         }
+    }
+
+    /// The pane keeps each chart's axis from frame to frame while it
+    /// frames the figures: an amplitude read 199.0° then 199.1°, where a
+    /// fresh axis re-centres, draws on one axis (#2346); a figure that
+    /// would leave it moves it.
+    #[test]
+    fn a_chart_keeps_its_axis_as_its_figure_moves_a_tenth() {
+        let amp = |a: f64| {
+            let figures = [(Position::CH, Some(2.0), Some(a), Some(0.1), None)];
+            let s = timegrapher_core::session::sourced_indices_over(None, &figures, &Position::TEN);
+            timegrapher_core::position_line::position_line(&s, None, SeriesKind::Amplitude)
+        };
+        let reads = [199.0, 199.1, 199.0, 199.1, 199.0];
+        assert_ne!(amp(199.0).axis, amp(199.1).axis, "a fresh axis flips");
+        let ctx = egui::Context::default();
+        let mut drawn = Vec::new();
+        for a in reads.into_iter().chain([230.0]) {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    drawn.push(kept(ui, &[amp(a)])[0].axis.expect("an axis"));
+                });
+            });
+        }
+        let far = drawn.pop().expect("the far read");
+        assert!(drawn.iter().all(|a| *a == drawn[0]), "{drawn:?}");
+        assert_eq!(Some(drawn[0]), amp(199.0).axis, "the first frame's own");
+        assert!(far[0] < 230.0 && 230.0 < far[1], "{far:?}");
     }
 
     /// The lanes go Horizontal then Vertical, with a gap between the

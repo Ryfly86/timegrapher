@@ -104,7 +104,8 @@ pub struct PositionLine {
     /// The value axis every surface draws: the extent padded
     /// ([`chart_scale::data_range`]), a beat error's from no lower than 0,
     /// and snapped to round ends ([`chart_scale::round_ends`]), as
-    /// `[lo, hi, step]`.
+    /// `[lo, hi, step]`. A chart read again keeps the axis it drew while
+    /// that still frames the values ([`kept_axis`]).
     pub axis: Option<[f64; 3]>,
 }
 
@@ -156,6 +157,33 @@ pub fn value_axis(kind: SeriesKind, values: &[f64]) -> Option<[f64; 3]> {
     };
     Some([lo, hi, step])
 }
+
+/// The value axis a chart that is read again and again keeps (#2346):
+/// the one it last drew, `held`, while that still frames `values` with
+/// their padding ([`chart_scale::data_range`]) and is no more than
+/// [`KEPT_SPAN_RATIO`] times as wide as a fresh [`value_axis`]; else the
+/// fresh one. So a figure that moves by a tenth never moves the axis: it
+/// moves only when a value would leave it, or the values have drawn in
+/// to well under its width. None for no values.
+pub fn kept_axis(kind: SeriesKind, held: Option<[f64; 3]>, values: &[f64]) -> Option<[f64; 3]> {
+    let fresh = value_axis(kind, values)?;
+    let (lo, hi) = chart_scale::data_range(values)?;
+    match held {
+        Some(h @ [h_lo, h_hi, _])
+            if h_lo <= lo
+                && hi <= h_hi
+                && h_hi - h_lo <= KEPT_SPAN_RATIO * (fresh[1] - fresh[0]) =>
+        {
+            Some(h)
+        }
+        _ => Some(fresh),
+    }
+}
+
+/// How many times as wide as a fresh axis a kept one may be
+/// ([`kept_axis`]): wider, and the values have drawn in so far that the
+/// chart draws them afresh.
+pub const KEPT_SPAN_RATIO: f64 = 2.0;
 
 /// The Average, Vertical and Horizontal lines of `state`'s `kind`, each
 /// where its group has a mean ([`has_mean`]).
@@ -583,6 +611,57 @@ mod tests {
         // A beat error near 0 moves its span up off 0, never cut narrower.
         let [lo, hi, _] = value_axis(SeriesKind::BeatError, &[0.05]).expect("an axis");
         assert!(lo >= 0.0 && hi - lo >= LEAST_SPAN_MS - 1e-9, "{lo} to {hi}");
+    }
+
+    /// A chart read again keeps its axis while its figure moves by
+    /// tenths across the place a fresh axis re-centres (#2346, the
+    /// second shakedown: 192 to 204° and 194 to 206° as 198.4° read
+    /// 198.5°, three flips in 30 s); it moves when a value would leave
+    /// it, and draws afresh once the values have drawn in well under it.
+    #[test]
+    fn a_kept_axis_holds_while_it_frames_the_values() {
+        let amp = SeriesKind::Amplitude;
+        // The flip a fresh axis makes, which the kept one must not: 192
+        // to 202° at 199.0°, 194 to 206° at 199.1°.
+        let first = value_axis(amp, &[199.0]).expect("an axis");
+        assert_ne!(first, value_axis(amp, &[199.1]).expect("an axis"));
+        for (kind, v, nudge) in [
+            (amp, 199.0, 0.1),
+            (SeriesKind::Rate, 17.0, 0.1),
+            (SeriesKind::BeatError, 0.3, 0.01),
+        ] {
+            let fresh = |x: f64| value_axis(kind, &[x]).expect("an axis");
+            assert_ne!(fresh(v - nudge), fresh(v + nudge), "{kind:?}");
+            let mut held = None;
+            let mut axes = Vec::new();
+            // Read again and again a tenth to either side, many times
+            // over: one axis throughout.
+            for k in 0..60 {
+                let x = v + nudge * f64::from(k % 3) - nudge;
+                held = kept_axis(kind, held, &[x]);
+                axes.push(held.expect("an axis"));
+            }
+            axes.dedup();
+            assert_eq!(axes.len(), 1, "{kind:?}: {axes:?}");
+        }
+        // A value that would leave the axis moves it, to frame it.
+        let [_, hi, _] = first;
+        let out = kept_axis(amp, Some(first), &[hi + 1.0]).expect("an axis");
+        assert_ne!(out, first);
+        assert!(out[0] < hi + 1.0 && hi + 1.0 < out[1], "{out:?}");
+        let [lo, _, _] = first;
+        let out = kept_axis(amp, Some(first), &[lo - 1.0]).expect("an axis");
+        assert!(out[0] < lo - 1.0 && lo - 1.0 < out[1], "{out:?}");
+        // A spread kept while it holds; once its values draw in to one
+        // figure, a fresh axis, not one five times as wide.
+        let wide = value_axis(amp, &[180.0, 240.0]).expect("an axis");
+        assert_eq!(kept_axis(amp, Some(wide), &[185.0, 238.0]), Some(wide));
+        assert_eq!(
+            kept_axis(amp, Some(wide), &[210.0]),
+            value_axis(amp, &[210.0])
+        );
+        // Nothing to draw, no axis.
+        assert_eq!(kept_axis(amp, Some(first), &[]), None);
     }
 
     /// One position draws no Average, Vertical or Horizontal line: a mean
