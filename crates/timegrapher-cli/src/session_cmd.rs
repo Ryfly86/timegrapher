@@ -768,9 +768,12 @@ fn read_one_inner(
     let (cfg, cal) = stream_config(c)?;
     if c.quiet {
     } else if c.tty {
-        eprint!("\r{:<70}", format!("analysing {} ({})", e.file, position));
+        eprint!(
+            "\r{:<70}",
+            format!("analysing {}: {}", e.file, position.label())
+        );
     } else {
-        eprintln!("analysing {} ({})", e.file, position);
+        eprintln!("analysing {}: {}", e.file, position.label());
     }
     // The take opened as every surface opens it.
     let settings = take::EntrySettings {
