@@ -837,7 +837,7 @@ impl TimegrapherApp {
         if let Some(done) = st.rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             st.rx = None;
             if let Err(e) = &done {
-                let e = format!("Couldn't read the tests the trial rests on: {e}");
+                let e = balance_core::tests_unread(e);
                 st.read = Some(done);
                 self.error(e);
             } else {

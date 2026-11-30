@@ -840,3 +840,70 @@ fn a_watch_starts_from_its_own_balance_else_its_calibres() {
     w.balance_kept = None;
     assert_eq!(of_watch(&w, &user).1, StartsFrom::Nothing);
 }
+
+#[test]
+fn an_unread_test_or_watches_folder_is_said_in_one_set_of_words() {
+    assert_eq!(
+        super::tests_unread("t1: no session.toml"),
+        "Couldn't read the tests the trial rests on: t1: no session.toml"
+    );
+    assert_eq!(
+        super::watches_unread("W: no library.toml"),
+        "Couldn't read the Watches folder: W: no library.toml"
+    );
+}
+
+/// A reading in `position` at `wind_h` with a rate and its ±, as a
+/// session gives one.
+fn wind_reading(
+    position: crate::session::Position,
+    wind_h: Option<f64>,
+) -> crate::session::Reading {
+    let s = crate::scenarios::steady_red(330.0, 0.0, 7);
+    let log = crate::scenarios::beat_log(&s, 7);
+    let mut m = crate::session::measure(&log, None, 0.0, log.duration_s);
+    m.rate_s_per_day = Some(1.0);
+    m.amplitude_deg = Some(280.0);
+    let c = m.confidence.as_mut().unwrap();
+    c.rate.se = Some(0.5);
+    c.amplitude.se = Some(1.0);
+    crate::session::Reading {
+        label: String::new(),
+        position,
+        wind_h,
+        date: None,
+        notes: None,
+        duration_s: log.duration_s,
+        bph: 28_800,
+        bph_set: None,
+        bph_set_from: None,
+        measurement: m,
+        cycles: Vec::new(),
+        shape: None,
+        reference: None,
+    }
+}
+
+/// Only the upright positions a heavy spot is fitted over count: a dial
+/// reading at another wind leaves a test at one wind one test, and an
+/// upright one at another wind makes it two (Trevor 179 on #2760).
+#[test]
+fn only_upright_positions_decide_whether_a_test_spans_two_winds() {
+    use crate::poise_correction::Test;
+    use crate::session::Position as P;
+    let upright = [P::H12, P::H3, P::H6, P::H9, P::H1h30];
+    let mut rs: Vec<_> = upright
+        .iter()
+        .map(|&p| wind_reading(p, Some(0.0)))
+        .collect();
+    rs.push(wind_reading(P::CH, Some(24.0)));
+    assert_eq!(super::winds_mixed(&rs, Test::After), None);
+    rs.push(wind_reading(P::H4h30, Some(24.0)));
+    assert_eq!(
+        super::winds_mixed(&rs, Test::Before).as_deref(),
+        Some(
+            "Can't say how much to correct: the test before the trial holds upright positions at \
+             more than one state of wind, so it is not one test."
+        )
+    );
+}
