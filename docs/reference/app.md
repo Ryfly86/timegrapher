@@ -918,7 +918,7 @@ the Watches view, sets it up at 9H and turns the Current Position card to
 10, where it stays until switched back; Start Test on the Listen card
 starts it. Cancel Test, or the test's take thrown away, puts the card
 back to the position and the 6 or 10 it had before New Test. The toolbar has **View** first (**Plot**, **Dial** and **Balance**, each
-lit or not, those lit side by side where there is room, kept between runs), then Settle and Each Position, the Positions Test's own,
+lit or not, those lit side by side where there is room, kept between runs), then New Test, then, with a watch picked in Watches, **Wind** and **Compare With** (below), then Settle and Each Position, the Positions Test's own,
 then **Copy** and Export…, with **Info** at the right. The banner works as
 the Positions Test's, naming each stop by the hour at the top ("Done:
 Crown Down (1 of 8)", "Turn the watch 45°, to 7:30 Up (7H30) at the top",
@@ -961,8 +961,42 @@ the one `timegrapher session` writes for a Dynamic Poise take: the watch
 and how it was read, the table in the pane's order, the fit in full and
 the notes. For a take opened again it is the report of the upright
 stops the pane shows, with no Settle or Each Position, as for the
-Positions Test. A Dynamic Poise test is not set against a full-wind
-test and keeps no results for 24 hours after.
+Positions Test. A Dynamic Poise test keeps no results for 24 hours after.
+
+**Wind and Compare With** (#2672). With a watch picked in Watches, the
+toolbar has **Wind** (**Full Wind** or **Let Down**) and **Compare With**,
+both fixed while a test runs. At Full Wind, Start Test sets the watch's
+wind to now, as the Positions Test's full-wind step does; at Let Down the
+Listen card's wind is left as it is. Compare With lists **None**, then the
+watch's Dynamic Poise takes at the other wind, newest first, any age, each
+read in the background as its own table reads it and labelled by core's
+`poise_picture::test_labels` ("2026-11-29 10.02 · 8 positions · 258–268°",
+stepping down to the name, then the time, where the toolbar is narrow);
+a take kept before Wind was kept is listed at either. Under a separator,
+**From a File…** picks any Dynamic Poise take's folder. The take keeps its
+Wind and the test it was set against in `poise-test.json` (below), so it
+opens again with the comparison. With a test set against, core's
+`poise_compare::compare_pair` sets the two side by side, the fuller as the
+full wind side whichever was picked, and the pane draws both: the table
+has a column group for each, headed by its amplitude range, low on the
+left, with Rate and Amplitude and one Mean row (From Mean and Beat Error
+stay in Info and Copy); over the picture one line per wave, its key (a
+filled point and solid line for the lower amplitude, a hollow point and
+dashed line for the higher) and core's `PoiseFit::wave_line`; over the
+pictures, not on them (two waves leave no corner clear), a facts box
+with core's two rows, `Comparison::heavy_rows`: **Heavy spot**
+("12H at the top, 6 ± 2°", or "Not stated") and **Two Amplitudes** ("one
+heavy spot fits both waves", "one heavy spot does not fit both waves", or
+"can't compare: " and why); the plot and
+the dial draw both at one scale (`poise_picture::scale_of`), each wave
+with its own dotted mean, and without the Fastest names, which the lines
+give; with two tests, each mean's name keeps off both waves' lines and
+fastest lines too. Info's third paragraph is core's whole
+`Comparison::text`, after this test's fit and the 219.5° note. Core
+names each test by its hours since full wind where given, else the
+Wind its mark gives, "full wind" or "let down", else "wind not given"
+(`State::marked`).
+Compare With leaves out a test read with no position measured.
 
 **The balance seen from the back** (#2672). The Balance view draws the
 balance at rest in core's case outline mirrored (`poise_case::case_from_back`),
@@ -1029,8 +1063,7 @@ a take in Unsorted, or outside the Watches folder, has none, and Record Trial…
 is greyed; nor can it be pressed while the Watches folder is read-only (another
 copy of the app, Move Watches). The Balance view's on or off is kept in the
 settings as `poise_balance_view`, beside `poise_views` (Plot and Dial), so an
-older build reads them. The Wind field and Compare With come in a later
-change.
+older build reads them.
 
 **Complication.** The Complication pane (#1576), a hidden tab beside the
 Positions Test to begin with, runs the same guided test in one position,
@@ -2472,7 +2505,7 @@ when. It holds:
 | `clock.csv` | System time against frames captured, every 10 s, and on both sides of each break; frames run on across a break, with no line made up for the gap |
 | `session.json` | Watch, calibre (left out when none), `escapement` (only when the take's own session file set one, as `session.toml`'s), position, lift angle, beat rate, device, start and end, position changes, the readings at the end, `bph_from_watch` (true once the take, with its sound, was moved into a watch that sets its beat rate, so that rate stands though the take was recorded on Auto), and (only once the take has a break, such as the computer sleeping while it listened) `breaks`: one entry per break with `frame` (frames in the take before it), `audio_s`, `segment` (the file the sound after it starts in), `utc` (host time of its first frame), `gap_s` (host time missing, from the clock log either side; at a glitch, from when the sound arrived in the second either side) and `device` (the input after it) |
 | `session.toml` | The session file `timegrapher session` reads: watch, calibre (with the wheels of a custom one), lift angle, beat rate, and one `[[recording]]` per stretch in one position with its `start_s` and `end_s` (for a take saved during a Positions Test, the test's own measured stretches, after each settling and for its measuring time, so `timegrapher session` reads the seconds its table did, with `wind_h` in the 24 hour half) |
-| `poise-test.json` | Only for a Dynamic Poise Test's take: marks it as one, so the Watches list names the test (format `timegrapher.poise-test/1`, and the test's name; no figures, which are the take's own stops) |
+| `poise-test.json` | Only for a Dynamic Poise Test's take: marks it as one, so the Watches list names the test (format `timegrapher.poise-test/1`, and the test's name; no figures, which are the take's own stops). Optional, for a test run with a watch picked (#2672): `wind` (`full_wind` or `let_down`) and `compare_with` (the take folder of the test it was set against: its name where it is beside this take, else its whole path). A mark without them reads as before, and builds before this one ignore them |
 | `poise-trial.json` | Only for a Dynamic Poise Test's take after which a trial correction was recorded (#2672): format `timegrapher.poise-trial/1`, `place_deg` (where, as a heavy spot is named: degrees clockwise from 12H seen from the dial, the hour at the top when it hangs lowest), `act` (`removed`, `turned_in`, `turned_out`, `washer_added`, `washer_removed`, `moved_in`, `moved_out`, `slot_turned_out`, `slot_turned_in`; never a timing screw's place) and `balance` (the watch's `[balance]` as it was then). Recording again replaces it. Optional: a take without it opens as before, builds without it ignore it, and one that can't be read is passed over |
 | `positions-test.json` | Only for a finished Positions Test: run just after winding, its results, to load for the test 24 hours later; run 24 hours after, its results with the full-wind ones it was set against (the format is under Full wind against 24 hours) |
 | `test-marks.json` | Only for a guided test's take (Positions, Dynamic Poise or Complication): what the test marked each stretch, so the strip shows it again when the take is opened (format below, under A test's saved take). Optional: a take without it opens as before, and builds without it ignore it |

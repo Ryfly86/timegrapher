@@ -737,7 +737,7 @@ impl TimegrapherApp {
 
     /// Where the test on show is kept: the take opened, or the take the
     /// test was kept in.
-    fn poise_take(&self) -> Option<PathBuf> {
+    pub(super) fn poise_take(&self) -> Option<PathBuf> {
         self.take_on_show().or_else(|| self.take_held())
     }
 
@@ -861,7 +861,7 @@ impl TimegrapherApp {
 
     /// The test on show's hours since full wind, as its take keeps them,
     /// or as a take of it now would be kept.
-    fn poise_wind_h(&self, take: Option<&Path>) -> Option<f64> {
+    pub(super) fn poise_wind_h(&self, take: Option<&Path>) -> Option<f64> {
         match take {
             Some(t) => self
                 .poise_watch()?
@@ -916,8 +916,14 @@ impl TimegrapherApp {
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx = ctx.clone();
+        let dirs = jobs.iter().map(|j| j.0.clone()).collect();
+        let opened = self.bench.test.poise_compare.open.open(dirs);
         std::thread::spawn(move || {
-            let _ = tx.send(read_states(jobs));
+            let states = read_states(jobs);
+            // Let go before the answer goes back: once it is in, the
+            // takes are free (a panic lets go as it unwinds).
+            drop(opened);
+            let _ = tx.send(states);
             ctx.request_repaint();
         });
         self.bench.test.poise_trial.rx = Some(rx);

@@ -686,10 +686,28 @@ pub static DYNAMIC_POISE: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
             timegrapher_core::figure_text::fixed_text(poise::NULL_AMPLITUDE_DEG, 1)
         ),
         "## Controls".into(),
-        "- View: draws the same as a plot or round a watch face.".into(),
+        "- View: draws the same as a plot or round a watch face, and the balance seen from \
+     the back."
+            .into(),
+        "- Wind, with a watch picked: Full Wind sets the watch's wind to now; Let Down leaves \
+     it."
+        .into(),
+        "- Compare With: one of the watch's tests at the other wind, drawn with this one.".into(),
         "- Info: gives the fit in full, with the wave's twice-round terms, why the heavy spot \
      isn't stated and its caveats, the amplitudes that show it, and the table's notes."
             .into(),
+        "## Two Amplitudes".into(),
+        "- The quick way: let the watch down and test it, then wind it fully and test again, \
+     about 25 minutes."
+            .into(),
+        "- Each wave has a line over the picture: filled points and a solid wave for the \
+     lower amplitude, hollow and dashed for the higher."
+            .into(),
+        "- The heavy spot's box, over the pictures, says whether one heavy spot fits both \
+     waves; Info says why, and the possible causes where it doesn't."
+            .into(),
+        "## The Balance".into(),
+        "- Place each screw with the balance at rest and in beat, as it sits in the watch.".into(),
         "## Saving".into(),
         "- Copy writes the watch, its calibre, the table and the fit in words, with tabs \
      between the columns for a spreadsheet."

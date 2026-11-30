@@ -637,6 +637,13 @@ impl TimegrapherApp {
                     .into(),
             );
         }
+        if self.poise_reading_under(take) {
+            return Some(
+                "This take is being read for the Dynamic Poise test. Wait for it to finish, then \
+                 try again."
+                    .into(),
+            );
+        }
         if !keep
             && self.bench.recording.batch.is_some()
             && inside(Path::new(&self.bench.keeping.opened_path))
