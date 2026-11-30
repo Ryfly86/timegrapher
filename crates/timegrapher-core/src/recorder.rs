@@ -239,6 +239,10 @@ pub struct Recorder {
     converting: Vec<(String, Converting)>,
     /// Whether closed hours are kept as FLAC; only a test keeps them WAVs.
     keep_flac: bool,
+    /// A test holds the next closed hour's FLAC back until it sends or
+    /// drops the other end (`released_tests::hold_flac`).
+    #[cfg(test)]
+    hold_flac: Option<std::sync::mpsc::Receiver<()>>,
     /// Whether the sound is written at all ([`Recorder::without_sound`]).
     sound: bool,
     seg_frames: u64,
@@ -361,6 +365,8 @@ impl Recorder {
             segments: Vec::new(),
             converting: Vec::new(),
             keep_flac: true,
+            #[cfg(test)]
+            hold_flac: None,
             sound: true,
             seg_frames: 0,
             frames: 0,
@@ -483,7 +489,15 @@ impl Recorder {
         w.finalize().map_err(io_err)?;
         if let Some(name) = self.segments.last().filter(|_| self.keep_flac).cloned() {
             let wav = self.dir.join(&name);
-            let job = std::thread::spawn(move || crate::flac::keep_as_flac(&wav));
+            #[cfg(test)]
+            let hold = self.hold_flac.take();
+            let job = std::thread::spawn(move || {
+                #[cfg(test)]
+                if let Some(hold) = hold {
+                    let _ = hold.recv();
+                }
+                crate::flac::keep_as_flac(&wav)
+            });
             self.converting.push((name, job));
         }
         Ok(())
