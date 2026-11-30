@@ -10,9 +10,10 @@
 //! - Fixture 6, writers at once (#2407, #2408, #2416): two or more of the
 //!   same command into one place at the same moment. A run that says it
 //!   succeeded has what it wrote kept, whole; a run that can't says so and
-//!   leaves no part of its work. `long --out` and `session --out` into
-//!   one named folder are left out until #2745 makes their outcome more
-//!   than a matter of timing.
+//!   leaves no part of its work: a `record --watch` refused because
+//!   another holds the library's lock makes no folder (#2750). `long
+//!   --out` and `session --out` of two takes into one named folder leave
+//!   one take's files whole, never a mix (#2744).
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -301,6 +302,57 @@ fn reports_at_once(config: &Path, dir: &Path) {
     assert_eq!(zips, 3, "{runs:?}");
 }
 
+/// Each file in the folder `dir` by name, with what it holds.
+fn files_in(dir: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    (std::fs::read_dir(dir).unwrap())
+        .map(|e| {
+            let e = e.unwrap();
+            let name = e.file_name().to_string_lossy().into_owned();
+            (name, std::fs::read(e.path()).unwrap())
+        })
+        .collect()
+}
+
+/// `COMMAND TAKE --out` (`long` or `session`) of the takes at +5 and +25
+/// s/d, two of each, at once into one folder: each run succeeds and the
+/// folder holds one take's files whole, each as that take alone writes it
+/// there, never one take's summary beside the other's tables (#2744).
+fn out_folders_at_once(config: &Path, dir: &Path, command: &str) {
+    let out = dir.join(format!("{command}-out"));
+    let run = |take: &str| -> Vec<std::ffi::OsString> {
+        vec![
+            command.into(),
+            dir.join(take).into(),
+            "--out".into(),
+            out.clone().into(),
+        ]
+    };
+    let alone: Vec<_> = (["take-5", "take-25"].iter())
+        .map(|t| {
+            let _ = std::fs::remove_dir_all(&out);
+            let a = run(t);
+            let a: Vec<&std::ffi::OsStr> = a.iter().map(AsRef::as_ref).collect();
+            tg(config, &a);
+            files_in(&out)
+        })
+        .collect();
+    assert_ne!(alone[0], alone[1], "{command}: the two takes write alike");
+    std::fs::remove_dir_all(&out).unwrap();
+    let runs = at_once(
+        config,
+        &[run("take-5"), run("take-25"), run("take-5"), run("take-25")],
+    );
+    for r in &runs {
+        assert!(r.status.success(), "{command} --out refused: {r:?}");
+    }
+    let left = files_in(&out);
+    assert!(
+        alone.contains(&left),
+        "{command} --out at once left a mix: {:?}",
+        left.keys().collect::<Vec<_>>()
+    );
+}
+
 /// `clock set` of six inputs at once: all six kept (#2408).
 fn clock_sets_at_once(config: &Path) {
     let names: Vec<String> = (0..6).map(|k| format!("Input {k}")).collect();
@@ -369,6 +421,113 @@ fn writers_at_once_keep_what_they_say_they_wrote() {
     excerpts_at_once(&config, &dir.0, &wav);
     take(&config, &dir.0.join("take-5"), 5.0);
     reports_at_once(&config, &dir.0);
+    take(&config, &dir.0.join("take-25"), 25.0);
+    out_folders_at_once(&config, &dir.0, "long");
+    out_folders_at_once(&config, &dir.0, "session");
     clock_sets_at_once(&config);
     watches_new_at_once(&config, &dir.0);
+}
+
+/// The entries of `dir`, sorted; none if it isn't there.
+fn entries(dir: &Path) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|d| d.map(|e| e.unwrap().path()).collect())
+        .unwrap_or_default();
+    all.sort();
+    all
+}
+
+/// A second `record --watch` while a first holds the library's lock is
+/// refused, says so, and leaves no folder behind; the first is kept
+/// (#2750, Norm 104 on #2751). The first is played back in real time,
+/// so it holds the lock for its 20 s of sound unless its stop file ends
+/// it sooner; the second is refused within its first second. The first
+/// is checked to be still running once the second ends, so a runner too
+/// slow for that fails saying so.
+#[test]
+fn a_record_refused_by_the_librarys_lock_leaves_no_folder() {
+    let dir = scratch("refused-record");
+    let (config, lib) = (dir.0.join("config"), dir.0.join("library"));
+    let lib_s = lib.to_string_lossy().into_owned();
+    tg(
+        &config,
+        &["watches", "new", "A", "--library", &lib_s].map(std::ffi::OsStr::new),
+    );
+    let (wav, stop) = (dir.0.join("w.wav"), dir.0.join("stop"));
+    synth(&config, &wav, 5.0, 20);
+    let record = |extra: &[std::ffi::OsString]| -> Vec<std::ffi::OsString> {
+        let mut a: Vec<std::ffi::OsString> = [
+            "record",
+            "--watch",
+            "A",
+            "--position",
+            "DU",
+            "--seconds",
+            "20",
+            "--library",
+        ]
+        .map(std::ffi::OsString::from)
+        .to_vec();
+        a.push(lib.clone().into());
+        a.push(format!("--file={}", wav.display()).into());
+        a.extend_from_slice(extra);
+        a
+    };
+    let takes = lib.join("A").join(timegrapher_core::library::TAKES);
+    let first = record(&[
+        format!("--live={}", dir.0.join("live.json").display()).into(),
+        format!("--stop-file={}", stop.display()).into(),
+    ]);
+    let first: Vec<&std::ffi::OsStr> = first.iter().map(AsRef::as_ref).collect();
+    let first = start(&config, &first);
+    // Its take folder is made once it holds the lock.
+    let t0 = std::time::Instant::now();
+    while entries(&takes).is_empty() {
+        assert!(t0.elapsed().as_secs() < 30, "the first record made no take");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let (lib_before, takes_before) = (entries(&lib), entries(&takes));
+    assert_eq!(takes_before.len(), 1, "{takes_before:?}");
+
+    let second = record(&[]);
+    let second: Vec<&std::ffi::OsStr> = second.iter().map(AsRef::as_ref).collect();
+    let second = start(&config, &second).wait_with_output().unwrap();
+    let mut first = first;
+    assert!(
+        first.try_wait().unwrap().is_none(),
+        "the first record ended before the second was refused: too slow a runner"
+    );
+    let err = String::from_utf8_lossy(&second.stderr);
+    assert!(
+        !second.status.success(),
+        "the second record ran: {second:?}"
+    );
+    assert!(
+        err.contains("Another copy of Timegrapher has these watches open"),
+        "{err}"
+    );
+    assert_eq!(
+        entries(&takes),
+        takes_before,
+        "the refused record left a take"
+    );
+    assert_eq!(
+        entries(&lib),
+        lib_before,
+        "the refused record left a folder"
+    );
+
+    std::fs::write(&stop, "").unwrap();
+    let first = first.wait_with_output().unwrap();
+    // 3: recorded, but the quick check heard no steady watch.
+    assert!(
+        matches!(first.status.code(), Some(0 | 3)),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let kept: Vec<PathBuf> = (takes_of(&config, &lib, "A").into_iter())
+        .map(|(p, _)| p)
+        .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(entries(&takes), takes_before);
 }

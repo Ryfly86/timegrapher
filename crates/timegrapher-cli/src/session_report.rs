@@ -6,7 +6,7 @@
 use crate::session_cmd::{opt, signed, wind, Session};
 use std::fmt::Write;
 use timegrapher_core::chart_scale;
-use timegrapher_core::library::{fixed_text, signed_text};
+use timegrapher_core::library::{fixed_text, length_text, signed_text};
 use timegrapher_core::position_line::{Lane, PositionLine, StateLines};
 use timegrapher_core::session::{Position, PositionGroup, Reading, ReferenceClock, StateIndices};
 use timegrapher_core::steadiness::SeriesKind;
@@ -421,7 +421,7 @@ fn readings_table(sn: &Session) -> String {
                 r.position.display_label(),
                 wind(r.wind_h),
                 esc(&timegrapher_core::session::no_regular_beat_in(m, r.bph_set)),
-                duration(m.measured_s()),
+                length_text(m.measured_s()),
                 esc(&r.label),
             );
             continue;
@@ -444,21 +444,12 @@ fn readings_table(sn: &Session) -> String {
             m.unlock_coverage
                 .map_or("-".into(), |c| format!("{}%", fixed_text(100.0 * c, 0))),
             fixed_text(100.0 * m.clipped_fraction, 1),
-            duration(m.measured_s()),
+            length_text(m.measured_s()),
             esc(&r.label),
         );
     }
     s.push_str("</tbody></table>");
     s
-}
-
-fn duration(s: f64) -> String {
-    let s = s.round() as u64;
-    if s >= 3600 {
-        format!("{}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60)
-    } else {
-        format!("{}:{:02}", s / 60, s % 60)
-    }
 }
 
 fn reference_table(sn: &Session) -> String {

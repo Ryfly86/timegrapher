@@ -1198,8 +1198,9 @@ type ReadAll = (Vec<Reading>, Vec<LeftOut>, Option<power_reserve::Results>);
 /// summary printed (or its JSON with `--json`).
 fn write_out(s: &Session, o: &Options, base: &Path) -> Result<(), String> {
     let out = o.out.clone().unwrap_or_else(|| base.join(take::REPORT_DIR));
-    fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let json = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
+    // Held to the last file, so two runs into one folder never mix (#2744).
+    let held = timegrapher_core::temp_lock::out_folder(&out)?;
     let w = |name: &str, text: &str| {
         let p = out.join(name);
         fs::write(&p, text).map_err(|e| format!("{}: {e}", p.display()))
@@ -1211,6 +1212,7 @@ fn write_out(s: &Session, o: &Options, base: &Path) -> Result<(), String> {
         w(r.file, &r.text)?;
     }
     remove_stale_text_reports(&out, &s.text_reports)?;
+    drop(held);
     if o.json {
         println!("{json}");
     } else {
