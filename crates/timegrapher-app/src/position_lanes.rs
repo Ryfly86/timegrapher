@@ -705,7 +705,12 @@ mod tests {
             let lines = read(k);
             let _ = ctx.run(egui::RawInput::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    beside(ui, egui::ScrollArea::vertical(), &lines, |_| ());
+                    beside(
+                        ui,
+                        theme::scroll(egui::ScrollArea::vertical()),
+                        &lines,
+                        |_| (),
+                    );
                 });
             });
             for line in &first {
