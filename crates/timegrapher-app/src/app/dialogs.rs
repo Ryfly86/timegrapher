@@ -312,7 +312,7 @@ impl TimegrapherApp {
             ui.add_space(4.0);
             sheet_step(ui, 1, "Choose the microphone the watch sits on");
             sheet_indent(ui, |ui| {
-                self.device_menu(ui, ui.available_width(), false);
+                self.input_menu(ui, ui.available_width(), false);
                 let hint =
                     "List every device the system offers in the microphone menu, with its id";
                 theme::switch_row(

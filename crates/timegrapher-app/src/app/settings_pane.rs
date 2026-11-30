@@ -515,7 +515,7 @@ impl TimegrapherApp {
                 None => theme::Caption::Text("The input the watch sits on."),
             };
             g.row_under("Microphone", caption, hint, |ui| {
-                self.device_menu(ui, ui.available_width(), true);
+                self.input_menu(ui, ui.available_width(), true);
             });
             let hint = "List every device the system offers in the microphone menu, with its id";
             g.row(

@@ -2139,7 +2139,6 @@ impl TimegrapherApp {
         let choices = self.input_choices();
         let listed = self.bench.recording.devices_listed;
         let sel = self.picked_label();
-        let before = self.bench.recording.device.clone();
         let mut opened = false;
         let row = egui::vec2(w, ui.spacing().interact_size.y);
         ui.allocate_ui_with_layout(
@@ -2203,9 +2202,6 @@ impl TimegrapherApp {
         if opened && !listed {
             self.ensure_devices();
             ui.ctx().request_repaint();
-        }
-        if self.bench.recording.device != before {
-            self.open_the_pick();
         }
     }
 

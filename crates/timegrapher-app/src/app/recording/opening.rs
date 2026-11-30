@@ -73,6 +73,16 @@ impl TimegrapherApp {
         }
     }
 
+    /// The microphone menu, `w` wide (its name cut in the `middle` where
+    /// it can't show whole), opening a pick made while an input opens.
+    pub(in crate::app) fn input_menu(&mut self, ui: &mut egui::Ui, w: f32, middle: bool) {
+        let before = self.bench.recording.device.clone();
+        self.device_menu(ui, w, middle);
+        if self.bench.recording.device != before {
+            self.open_the_pick();
+        }
+    }
+
     /// Another input picked in the microphone menu while one opens: let
     /// that opening go and open the pick instead, for what the first was
     /// opening for, with what waited on it (#2733). Otherwise the first
