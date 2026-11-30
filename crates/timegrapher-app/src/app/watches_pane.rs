@@ -589,6 +589,13 @@ impl TimegrapherApp {
         }
     }
 
+    /// Whether the recording being played lies in `dir` (a take, or the
+    /// Watches folder): its sound is open, so on Windows `dir` can't be
+    /// renamed (#2576, #2644).
+    pub(super) fn playing_in(&self, dir: &Path) -> bool {
+        self.running() && Path::new(&self.bench.keeping.opened_path).starts_with(dir)
+    }
+
     /// Why `take` can't be moved or deleted now (or, with `keep`, kept
     /// as its analysis), if it can't: it is being recorded or read, or
     /// its analysis is being kept. A stopped session saved into it is let
@@ -598,7 +605,7 @@ impl TimegrapherApp {
         if self.running() && self.session.saved_to().is_some_and(inside) {
             return Some("This take is still being recorded. Press Stop first.".into());
         }
-        if self.running() && inside(Path::new(&self.bench.keeping.opened_path)) {
+        if self.playing_in(take) {
             return Some("This take is being played. Press Stop first.".into());
         }
         if self
@@ -1035,16 +1042,23 @@ impl TimegrapherApp {
             self.clear_trends();
         }
         if let Some(take) = shown {
-            let masked = self.bench.take.masked.clone();
-            self.bench.take.carried_positions = Some((
-                self.positions_now(),
-                self.bench.take.opened_positions.clone(),
-            ));
-            self.bench.take.reread_with = Some(self.watch_setup());
-            self.analyse_whole(&take, None);
-            self.bench.take.reread_with = None;
-            self.put_masked(masked);
+            self.read_on_show_again(&take);
         }
+    }
+
+    /// The take on show, `take`, read again with the settings on show
+    /// now, its positions and masks kept: for a new beat rate, or a new
+    /// escapement (#2600).
+    pub(super) fn read_on_show_again(&mut self, take: &Path) {
+        let masked = self.bench.take.masked.clone();
+        self.bench.take.carried_positions = Some((
+            self.positions_now(),
+            self.bench.take.opened_positions.clone(),
+        ));
+        self.bench.take.reread_with = Some(self.watch_setup());
+        self.analyse_whole(take, None);
+        self.bench.take.reread_with = None;
+        self.put_masked(masked);
     }
 
     /// Set the beat rate, and the live analysis's; true when the beats heard

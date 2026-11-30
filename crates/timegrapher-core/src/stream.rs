@@ -12,7 +12,9 @@ use crate::analysis::AnalysisConfig;
 use crate::audio::{self, AudioError};
 use crate::beats::{self, Beat};
 use crate::dsp::envelope;
+use crate::escapement::Escapement;
 use crate::profile;
+use crate::templates::Template;
 use serde::Serialize;
 use std::path::Path;
 
@@ -175,10 +177,10 @@ impl BeatLog {
 struct State {
     fs: f64,
     cfg: StreamConfig,
-    template: Option<Vec<f32>>,
+    template: Option<Template>,
     /// The template a short window gave, to read the chunk the watch is
     /// first heard in with in place of that chunk's own ([`State::chunk`]).
-    lock_try: Option<Vec<f32>>,
+    lock_try: Option<Template>,
     /// Whether the chunk the watch was first heard in is read with the
     /// template a short window gave ([`BeatLog::lock_template_kept`]).
     lock_template_kept: bool,
@@ -246,7 +248,12 @@ impl State {
         // template a short window gives, as live locks on with, which is
         // kept when the chunk's own reads both sides in fewer amplitude
         // windows by more than 2 SE, as live keeps its lock's (#1503).
-        let Some(lock) = lock_template(&c.env, self.fs, self.bph) else {
+        let Some(lock) = lock_template(
+            &c.env,
+            self.fs,
+            self.bph,
+            self.cfg.analysis.amplitude.escapement,
+        ) else {
             return job;
         };
         let mut alt = before;
@@ -281,7 +288,7 @@ impl State {
         let (local, heard_first) = match &self.template {
             Some(t) => {
                 let at = x0 as f64 / fs;
-                let (b, level) = beats::detect_after_at(env, fs, self.bph, t, self.level, at);
+                let (b, level) = t.detect_after_at(env, fs, self.bph, self.level, at);
                 self.level = level;
                 self.listen_for_lock(x, x0, core_b);
                 (b, false)
@@ -384,7 +391,7 @@ impl State {
         if let Some(t) = f.template {
             // A short window's template, tried in its place ([`State::chunk`]).
             if let Some(lock) = self.lock_try.take() {
-                let (b, level) = beats::detect_after(env, self.fs, f.bph, &lock, None);
+                let (b, level) = lock.detect_after_at(env, self.fs, f.bph, None, 0.0);
                 (found, self.template, self.level) = (b, Some(lock), level);
             } else {
                 self.template = Some(t);
@@ -1147,16 +1154,73 @@ fn watch_heard_in(
 /// a watch is first heard in at `bph`: the beats of its first
 /// [`crate::live::LiveConfig`] window from where its sound starts, when
 /// that holds enough of them ([`LOCK_BEATS`]). None where it doesn't.
-fn lock_template(env: &[f32], fs: f64, bph: u32) -> Option<Vec<f32>> {
+fn lock_template(env: &[f32], fs: f64, bph: u32, escapement: Escapement) -> Option<Template> {
     let from = beats::sound_onset(env, fs)?;
     let window = crate::live::LiveConfig::default().window_s;
     let to = (from + (window * fs).ceil() as usize).min(env.len());
-    let (b, t) = beats::detect(&env[from..to], fs, bph);
-    (b.len() >= LOCK_BEATS).then_some(t)
+    let d = crate::templates::detect_for(&env[from..to], fs, bph, escapement);
+    (d.beats.len() >= LOCK_BEATS).then_some(d.template)
 }
 
 /// The fewest beats a short window holds for live to lock on with them.
 pub(crate) const LOCK_BEATS: usize = 8;
+
+/// Live's passes over sound held from sample `from` (#2548, #2448): the
+/// one pass grid every reader that follows listening's lock through a
+/// file uses ([`LockWatch`], [`rate_locked_in`]).
+struct Passes {
+    /// A pass's window of sound, and the step between passes, samples
+    /// ([`crate::live::LiveConfig`] `window_s` and `update_s`).
+    win: usize,
+    step: usize,
+    min_snr: f32,
+}
+
+impl Passes {
+    fn live(fs: f64) -> Self {
+        let live = crate::live::LiveConfig::default();
+        Passes {
+            win: (live.window_s * fs).ceil() as usize,
+            step: (live.update_s * fs).round().max(1.0) as usize,
+            min_snr: live.min_snr,
+        }
+    }
+
+    /// The ends of the passes after sample `after`, up to `to`, each with
+    /// [`crate::live::PASS_SOUND_SHARE`] of a window of the sound held
+    /// from `from` behind it. Live's passes end a sample after each
+    /// `update_s`: its first pass comes with the first sample, and each
+    /// next one `update_s` after the last.
+    fn ends(&self, from: usize, after: usize, to: usize) -> Vec<usize> {
+        let first = 1 + after.div_ceil(self.step) * self.step;
+        (first..=to)
+            .step_by(self.step)
+            .filter(|&t| {
+                (t - self.start(from, t)) as f64 >= crate::live::PASS_SOUND_SHARE * self.win as f64
+            })
+            .collect()
+    }
+
+    /// Where the window of the pass ending at sample `t` starts, in the
+    /// sound held from `from`.
+    fn start(&self, from: usize, t: usize) -> usize {
+        t.saturating_sub(self.win).max(from)
+    }
+
+    /// The rate the pass ending at `t` locks on to in `sound`, held from
+    /// sample `from` ([`crate::live::lock_rate_in`]).
+    fn lock(
+        &self,
+        sound: &[f32],
+        from: usize,
+        t: usize,
+        fs: f64,
+        a: &AnalysisConfig,
+    ) -> Option<u32> {
+        let x = &sound[self.start(from, t) - from..t - from];
+        crate::live::lock_rate_in(x, fs, a, self.min_snr)
+    }
+}
 
 /// Listening's lock, followed through a file's sound on Auto as live
 /// would follow it (Norm on #2548): a pass every
@@ -1183,6 +1247,84 @@ pub(crate) fn lock_heard_in(samples: &[f32], fs: f64, bph: u32, a: &AnalysisConf
     w.heard(bph)
 }
 
+/// The beat rate listening on Auto locks on to most often over audio
+/// seconds `from_s` to `to_s` of the recording `files` (its segments, read
+/// one after another), as [`LockWatch`] follows live's lock: a pass every
+/// [`crate::live::LiveConfig`] `update_s` from the recording's first
+/// sample, each on the `window_s` of sound before it within the stretch,
+/// once it has [`crate::live::PASS_SOUND_SHARE`] of one ([`Passes`]), and
+/// none whose window reaches into a stretch `masked`. None where no pass
+/// locks. A take's position read at its
+/// test's rate names with it the rate its stretch was heard at instead
+/// (Norm on #2448).
+pub fn rate_locked_in(
+    files: &[impl AsRef<Path>],
+    (from_s, to_s): (f64, f64),
+    masked: &[(f64, f64)],
+    a: &AnalysisConfig,
+) -> Result<Option<u32>, AudioError> {
+    let Some(first) = files.first() else {
+        return Ok(None);
+    };
+    let fs = audio::info(first.as_ref())?.sample_rate as f64;
+    let at = |t: f64| (t.max(0.0) * fs).round() as usize;
+    let (from, to) = (at(from_s), at(to_s));
+    let mut sound = Vec::with_capacity(to.saturating_sub(from));
+    let mut pos = 0usize;
+    for f in files {
+        if pos >= to {
+            break;
+        }
+        audio::stream_while(f.as_ref(), 1 << 16, |b| {
+            let end = pos + b.len();
+            let (lo, hi) = (from.max(pos), to.min(end));
+            if lo < hi {
+                sound.extend_from_slice(&b[lo - pos..hi - pos]);
+            }
+            pos = end;
+            pos < to
+        })?;
+    }
+    let to = from + sound.len();
+    let passes = Passes::live(fs);
+    let ends: Vec<usize> = (passes.ends(from, from, to).into_iter())
+        .filter(|&t| {
+            let a = passes.start(from, t);
+            !masked.iter().any(|&(m0, m1)| at(m0) < t && a < at(m1))
+        })
+        .collect();
+    let found = crate::cores::on_every_core(&ends, |&t| passes.lock(&sound, from, t, fs, a));
+    let mut counts: Vec<(u32, usize)> = Vec::new();
+    for r in found.into_iter().flatten() {
+        match counts.iter_mut().find(|c| c.0 == r) {
+            Some(c) => c.1 += 1,
+            None => counts.push((r, 1)),
+        }
+    }
+    // The most, and the first found of those: `max_by_key` keeps the last.
+    let most = counts.iter().map(|c| c.1).max();
+    Ok(counts.iter().find(|c| Some(c.1) == most).map(|c| c.0))
+}
+
+/// The rate a take's entry was heard at instead of the take's `bph`
+/// (Norm on #2448): only for a test's position, one of the take's
+/// `entries` where it has several, read from its sound (`sound`), with
+/// no watch heard at the take's rate (`watch_heard` false); then the
+/// rate listening on Auto locks on to in its sound (`locked`, asked only
+/// then), where that isn't `bph`.
+pub(crate) fn rate_heard_instead(
+    entries: usize,
+    watch_heard: bool,
+    sound: bool,
+    bph: u32,
+    locked: impl FnOnce() -> Option<u32>,
+) -> Option<u32> {
+    if entries < 2 || watch_heard || !sound {
+        return None;
+    }
+    locked().filter(|&n| n != bph)
+}
+
 impl LockWatch {
     /// Whether a window locked on at `bph`.
     fn heard(&self, bph: u32) -> bool {
@@ -1195,9 +1337,7 @@ impl LockWatch {
         if self.heard(bph) {
             return;
         }
-        let live = crate::live::LiveConfig::default();
-        let win = (live.window_s * fs).ceil() as usize;
-        let step = (live.update_s * fs).round().max(1.0) as usize;
+        let passes = Passes::live(fs);
         // The sound from the tail's start, where it runs on into this
         // chunk, to the end of the chunk's own stretch.
         let x_end = x0 + x.len();
@@ -1218,29 +1358,14 @@ impl LockWatch {
             sound.extend_from_slice(&x[have - x0..end - x0]);
         }
         let to = from + sound.len();
-        // Each pass once, ending after the last listened to, with most of
-        // a window of sound behind it.
-        // Live's passes end a sample after each `update_s`: its first
-        // pass comes with the first sample, and each next one `update_s`
-        // after the last.
-        let after = done.max(from);
-        let first = 1 + after.div_ceil(step) * step;
-        let ends: Vec<usize> = (first..=to)
-            .step_by(step)
-            .filter(|&t| {
-                (t - t.saturating_sub(win).max(from)) as f64
-                    >= crate::live::PASS_SOUND_SHARE * win as f64
-            })
-            .collect();
+        // Each pass once, ending after the last listened to.
+        let ends = passes.ends(from, done.max(from), to);
         // A few at a time over the cores, in order, so a watch heard at
         // once costs a few windows and noise heard nowhere is read at the
         // cores' pace.
         let batch = 2 * std::thread::available_parallelism().map_or(1, |n| n.get());
         'passes: for ends in ends.chunks(batch) {
-            let found = crate::cores::on_every_core(ends, |&t| {
-                let x = &sound[t.saturating_sub(win).max(from) - from..t - from];
-                crate::live::lock_rate_in(x, fs, a, live.min_snr)
-            });
+            let found = crate::cores::on_every_core(ends, |&t| passes.lock(&sound, from, t, fs, a));
             for r in found.into_iter().flatten() {
                 self.rates.push(r);
                 if r == bph {
@@ -1248,7 +1373,7 @@ impl LockWatch {
                 }
             }
         }
-        let keep = sound.len().min(win);
+        let keep = sound.len().min(passes.win);
         self.tail = sound[sound.len() - keep..].to_vec();
         self.tail_end = to;
     }
@@ -1261,8 +1386,8 @@ pub struct FirstBeats {
     pub bph: u32,
     /// The beats found, times from the start of `env`.
     pub beats: Vec<Beat>,
-    /// The beat template, kept only when the beats are a watch's.
-    pub template: Option<Vec<f32>>,
+    /// The beat templates, kept only when the beats are a watch's.
+    pub template: Option<Template>,
     /// The level to carry on to the sound after ([`beats::detect_after`]).
     pub level: Option<f32>,
 }
@@ -1289,7 +1414,8 @@ pub fn first_beats_in(
 ) -> Option<FirstBeats> {
     let from = beats::sound_onset(env, fs)?;
     let bph = bph.unwrap_or_else(|| beats::guess_bph(env, fs));
-    let (b, t, level) = beats::detect_levelled(&env[from..], fs, bph);
+    let d = crate::templates::detect_for(&env[from..], fs, bph, a.amplitude.escapement);
+    let (b, t, level) = (d.beats, d.template, d.level);
     let shift = from as f64 / fs;
     let beats: Vec<Beat> = b
         .into_iter()
@@ -1319,6 +1445,27 @@ pub fn first_beats_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rule 2 of #2448 asks the sound only for a test's position with
+    /// no watch heard at the take's rate, from its sound, and names a
+    /// rate only where it is not the take's.
+    #[test]
+    fn an_entry_is_heard_at_another_rate_only_as_a_tests_position() {
+        let other = || Some(21_600);
+        assert_eq!(
+            rate_heard_instead(2, false, true, 28_800, other),
+            Some(21_600)
+        );
+        assert_eq!(
+            rate_heard_instead(2, false, true, 28_800, || Some(28_800)),
+            None
+        );
+        assert_eq!(rate_heard_instead(2, false, true, 28_800, || None), None);
+        assert_eq!(rate_heard_instead(1, false, true, 28_800, other), None);
+        assert_eq!(rate_heard_instead(2, true, true, 28_800, other), None);
+        assert_eq!(rate_heard_instead(2, false, false, 28_800, other), None);
+    }
+
     use crate::synth::{generate, SynthConfig};
 
     thread_local! {
@@ -1391,6 +1538,51 @@ mod tests {
         assert!(!m
             .caveats
             .contains(&crate::measure::Caveat::LockTemplateKept));
+    }
+
+    /// A co-axial's kept lock-on template carries its sides' own templates
+    /// too (#2616): read with it, a co-axial whose sides differ is timed as
+    /// with its first chunk's own, not with the shared template alone.
+    #[test]
+    fn a_kept_lock_on_template_reads_a_co_axial_on_its_own_sides() {
+        let mut synth = SynthConfig {
+            duration_s: 60.0,
+            bph: 21_600,
+            lift_deg: 36.0,
+            seed: 3,
+            impulse_at: 0.66,
+            odd_impulse_at: Some(0.3),
+            odd_gains: Some([0.3, 0.5, 1.0]),
+            gain_jitter: 0.15,
+            ..Default::default()
+        };
+        synth.sounds[1].gain = 0.95;
+        let audio = generate(&synth, |_| 300.0, |_| 0.0);
+        let mut cfg = StreamConfig::default();
+        cfg.analysis.bph = Some(21_600);
+        cfg.analysis.amplitude.lift_deg = 36.0;
+        cfg.analysis.amplitude.escapement = crate::escapement::Escapement::CoAxial;
+        let read = |spoil: bool| {
+            SPOIL_OWN.with(|s| s.set(spoil));
+            let log = analyze_samples(&audio.samples, synth.sample_rate, &cfg);
+            SPOIL_OWN.with(|s| s.set(false));
+            log
+        };
+        let (own, kept) = (read(false), read(true));
+        assert!(kept.lock_template_kept);
+        let off: Vec<f64> = (kept.beats.iter())
+            .map(|b| {
+                (own.beats.iter())
+                    .map(|x| (x.time - b.time).abs())
+                    .fold(f64::INFINITY, f64::min)
+            })
+            .collect();
+        let far = off.iter().filter(|&&d| d > 0.001).count();
+        assert!(
+            far * 100 <= kept.beats.len(),
+            "{far} of {}",
+            kept.beats.len()
+        );
     }
 
     /// The chunks' envelopes and clipping found on several threads give

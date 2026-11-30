@@ -1044,10 +1044,10 @@ fn save_again_after_move_watches_saves_where_the_take_went() {
         app.bench.keeping.library_moving.is_none(),
         "refused while recording"
     );
+    // Said under Move Watches…, not in the status bar (#2640).
     assert!(app
-        .message
-        .as_ref()
-        .is_some_and(|(m, _)| m.contains("can't move while a take is being recorded")));
+        .move_refusal()
+        .is_some_and(|m| m.contains("can't move while a take is being recorded")));
     drop(tx);
     app.bench.recording.capture = None;
     app.session

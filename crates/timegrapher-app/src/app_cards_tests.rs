@@ -1978,7 +1978,8 @@ fn a_listen_stopped_reads_auto(name: &str, mut block: impl FnMut(u64) -> Vec<f32
     app.poll_stop_read();
     assert!(
         app.stopped_take().is_some(),
-        "the take stopped is read whole"
+        "the take stopped is read whole: {:?}",
+        app.message
     );
     auto(&mut app, "stopped");
     drop(tx);
@@ -2035,4 +2036,79 @@ fn a_watchs_calibre_line_on_auto_says_auto() {
         (Some("Auto"), String::new())
     );
     assert_eq!(app.bph_shown(app.auto_rate()), "Auto");
+}
+
+/// A card that says "No Beats Heard" draws no sparkline, as the cards of a
+/// reading with no watch in it draw none: a watch heard for a minute,
+/// then 20 s of silence, then the watch again, with the strip moved back
+/// into the silence, leaves the heard seconds in the sparklines' minute,
+/// but the cards draw none of them (#2627).
+#[test]
+fn a_card_that_says_no_beats_heard_draws_no_sparkline() {
+    let ctx = themed();
+    let mut app = synthetic(60.0, 20.0);
+    let again = generate(
+        &SynthConfig {
+            duration_s: 20.0,
+            rate_s_per_day: 20.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let live = app.bench.recording.live.as_mut().expect("live");
+    for _ in 0..20 * 50 {
+        live.push(&[0.0_f32; 960]);
+    }
+    for b in again.samples.chunks(960) {
+        live.push(b);
+    }
+    app.poll();
+    app.refresh_trend();
+    // The strip's newest edge in the silence, as the cards then read it.
+    app.bench.panes_view.strip_end = Some(75.0);
+    assert!(!app.running());
+    let r = app.card_reading().expect("a reading");
+    assert!(r.no_beat(), "{r:?}");
+    // The sparklines' own seconds still hold the heard minute's rates.
+    let rates = app
+        .spark_trend(&ctx, &r)
+        .iter()
+        .filter(|p| p.heard && p.rate_s_per_day.is_some())
+        .count();
+    assert!(rates >= 2, "{rates}");
+    let (text, traced) = trace_colours_painted(&app, &ctx);
+    assert_eq!(
+        super::readouts_tests::painted(&text, "No Beats"),
+        3,
+        "{text}"
+    );
+    assert_eq!(super::readouts_tests::painted(&text, "Heard"), 3, "{text}");
+    assert_eq!(traced, [false; 3], "trace shapes: {text}");
+    // At the newest edge, the watch heard again: each card draws its own.
+    app.bench.panes_view.strip_end = None;
+    assert!(!app.card_reading().expect("a reading").no_beat());
+    let (text, traced) = trace_colours_painted(&app, &ctx);
+    assert_eq!(traced, [true; 3], "trace shapes: {text}");
+}
+
+/// The reading cards painted once: their text, and whether a line or dot
+/// in each trace colour (Rate, Amplitude, Beat Error) was drawn.
+fn trace_colours_painted(app: &TimegrapherApp, ctx: &egui::Context) -> (String, [bool; 3]) {
+    let mut drawn = Vec::new();
+    let out = ctx.run(screen(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let pal = theme::pal(ui);
+            drawn = vec![pal.trace_rate, pal.trace_amplitude, pal.trace_beat_error];
+            let _ = app.readouts(ui);
+        });
+    });
+    let traced = std::array::from_fn(|i| {
+        out.shapes.iter().any(|c| match &c.shape {
+            egui::Shape::Path(p) => p.stroke.color == egui::epaint::ColorMode::Solid(drawn[i]),
+            egui::Shape::Circle(c) => c.fill == drawn[i],
+            _ => false,
+        })
+    });
+    (painted_text(&out), traced)
 }

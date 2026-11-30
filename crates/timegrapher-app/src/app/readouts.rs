@@ -23,7 +23,7 @@ struct CardCtx<'a> {
     unheard: Option<(String, String)>,
     compact: bool,
     /// The cards' figures each second over the last minute, for their
-    /// sparklines.
+    /// sparklines; none while the cards say no beat is heard.
     spark: Vec<TrendPoint>,
     /// "at hh:mm:ss, set by the Paper Strip", for the figures' hovers,
     /// when the strip is moved back: the strip's own label says it.
@@ -569,6 +569,12 @@ fn big_stretch(average_s: f64, floored: bool) -> String {
         .unwrap_or_else(|| "the stretch of Average Over".into())
 }
 
+/// The hover of the status bar's fact while the Watches list's takes are
+/// read from their sound (#2637).
+const TAKES_READING_HINT: &str = "Each take's Rate, Amplitude and Beat Error, and its USB \
+     microphone's clock if it has one, are read from its sound, one take at a time. Move \
+     Watches… waits until the status bar no longer says so.";
+
 impl TimegrapherApp {
     /// Under 10 s of sound since Listen started or the latest break, no
     /// figures yet: a word saying what they wait for, and its hover
@@ -820,7 +826,12 @@ impl TimegrapherApp {
             heard,
             unheard,
             compact,
-            spark: r.map_or_else(Vec::new, |r| self.spark_trend(ui.ctx(), r)),
+            // A reading with no beat in it says "No Beats Heard" (or "No
+            // Beats" while listening) on every card, so the cards draw no
+            // sparkline beside it, as with no watch heard (#2627).
+            spark: r
+                .filter(|r| !no_beat(r))
+                .map_or_else(Vec::new, |r| self.spark_trend(ui.ctx(), r)),
             moment: self.moment_hover(),
             short: cards_short(
                 ui,
@@ -1891,6 +1902,18 @@ impl TimegrapherApp {
                 .request_repaint_after(std::time::Duration::from_millis(250));
             ui.label(RichText::new(k.words()).small().color(pal.text_secondary))
                 .on_hover_text(library_folder::WAV_KEEP_HINT);
+        }
+        // The Watches list's takes being read from their sound, which
+        // Move Watches… waits for: the fact goes when they are all read,
+        // the reading thread drawing the window again as each is (#2637).
+        let left = self.watches_view.take_readings.left();
+        if left > 0 {
+            ui.label(
+                RichText::new(format!("Reading takes for the Watches list: {left} left"))
+                    .small()
+                    .color(pal.text_secondary),
+            )
+            .on_hover_text(TAKES_READING_HINT);
         }
         // A take opened, its painting or masks changed: Save keeps them.
         if self.session.recorder.is_none() && self.marks_unsaved() {

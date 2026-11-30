@@ -623,9 +623,10 @@ lists them all; with no room for its words beside the caption, the
 caption's hover gives them): "12 s of beats" when the beats span under 10 s, "540 of 600
 beats" when under 95% of the beats expected were found, "3% clipped"
 when over 1% of beats clip (amplitude and beat error), a beat rate set that differs from the one heard, and breaks
-in listening in the stretch (such as the computer sleeping). Chips are in Title Case ("3% Clipped"). When no calibre or lift angle is set, "Default"
-beside Lift on the Amplitude card says the amplitude comes from the
-default 52° (on a compact card, the field's hover says it). The cards give their units short:
+in listening in the stretch (such as the computer sleeping). Chips are in Title Case ("3% Clipped"). No chip says the lift angle is assumed:
+when no calibre or lift angle is set, the hover of **Lift** on the
+Calibre card, at every card size, says every amplitude is worked out
+from the default 52°. The cards give their units short:
 s/d and ms. On the beat error, a reading of an opened file whose Tick
 and Tock were named by the beat count across a break says so ("sides
 named by count", with the number of breaks in the hover). A masked
@@ -1958,7 +1959,11 @@ Settings' **Watches Folder** category shows where it is and how many watches and
 takes it holds and their size (a "—" while a take is recorded into it,
 its hover saying why, #2039), with **Show in Finder** (Explorer on
 Windows, File Manager on Linux), **Move Watches…** (into a folder picked,
-asking first; onto another disk it is copied, each file with its
+asking first; refused while a take in it is recorded, saved, copied in,
+played, or read or waiting to be read for the Watches list, or while
+saved takes are kept as FLAC, with why shown under the button until the
+cause has passed, #2640, #2644, #2645; while it moves, the Watches list
+reads no more takes; onto another disk it is copied, each file with its
 modification time, checked and only then removed, and a link or a
 special file such as a named pipe in it stops the copy, leaving the
 folder as it was; while it moves, closing the window or File > Quit is
@@ -2364,7 +2369,8 @@ fit at the card's size); "Waiting for Start" while a test is set up;
 listened to and no recording is open, as after New Session while
 stopped; and "No Beats Heard", a fact rather than a wait, for a stopped
 take or an opened recording with no beat in the stretch read (not "No
-Regular Beat", which is about beats that are there). The settle's
+Regular Beat", which is about beats that are there). A card that
+says "No Beats" or "No Beats Heard" draws no sparkline. The settle's
 seconds are core's `measure::settle_seconds`, rounded up, so the
 cards and the Positions pane's "Letting the watch settle, N s" count
 alike; with no beat at all, the strip's place says the cards' wait in

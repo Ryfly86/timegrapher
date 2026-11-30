@@ -886,6 +886,11 @@ pub enum Caveat {
     },
     /// A set beat rate (`--bph`, `--calibre`) differs from the one heard.
     SetRateDisagrees { heard: u32 },
+    /// The beats of a stretch were heard at `heard`, another beat rate
+    /// than the one its take is read at (Norm on #2448): a test reads one
+    /// watch at one rate, so the stretch gives no readings
+    /// ([`crate::session::Measurement::heard_at_another_rate`]).
+    OtherRateHeard { heard: u32 },
     /// On Auto, the rate read against the standard rate guessed is
     /// further than [`crate::beats::STANDARD_REACH_S_PER_DAY`] from it:
     /// no rate in s/d is given, and this gives the beat rate heard and
@@ -1109,6 +1114,7 @@ impl Caveat {
             },
             Caveat::NoWatch { .. }
             | Caveat::SetRateDisagrees { .. }
+            | Caveat::OtherRateHeard { .. }
             | Caveat::BeatsMissing { .. }
             | Caveat::ShortSpan { .. }
             | Caveat::Breaks { .. }
@@ -1171,6 +1177,7 @@ impl Caveat {
             }
             Caveat::AmplitudeOutOfRange(_) => out_of_range_short(lift_deg),
             Caveat::SetRateDisagrees { heard } => format!("{heard} bph heard"),
+            Caveat::OtherRateHeard { heard } => format!("{heard} bph heard"),
             Caveat::OffStandardRate(_) => "not a standard rate".to_string(),
             Caveat::ShortSpan { span_s } => format!("{span_s:.0} s of beats"),
             Caveat::Clipped { fraction } => format!("{:.0}% clipped", fraction * 100.0),
@@ -1231,6 +1238,7 @@ impl Caveat {
             Caveat::FaintSidesWithheld { sides, windows } => faint_sides_text(*sides, *windows),
             Caveat::AmplitudeOutOfRange(c) => out_of_range_text(*c, lift_deg),
             Caveat::SetRateDisagrees { heard } => format!("The beat rate set differs from the {heard} bph heard."),
+            Caveat::OtherRateHeard { heard } => format!("The beats here were heard at {heard} bph, not at the beat rate the take is read at, so no readings are given."),
             Caveat::OffStandardRate(o) => off_standard_text(o),
             Caveat::ShortSpan { span_s } => format!(
                 "The beats span {span_s:.0} s, under the {SHORT_SPAN_S:.0} s needed to judge \
@@ -1346,6 +1354,7 @@ impl Caveat {
         match self {
             Caveat::NoWatch { .. } => 0,
             Caveat::SetRateDisagrees { .. } => 1,
+            Caveat::OtherRateHeard { .. } => 1,
             Caveat::OffStandardRate(_) => 1,
             Caveat::ShortSpan { .. } => 2,
             Caveat::Clipped { .. } => 3,

@@ -29,8 +29,11 @@ const SILENT_PEAK: f64 = 1e-4;
 /// `agc_suspected` condition.
 pub const GAP_RISE_DB: f64 = 3.0;
 
-/// Below this `signal_x` the `no_ticks` condition is named: pure noise
-/// reads about 2× (see `docs/research/validation.md`).
+/// Below this `signal_x` the `no_ticks` condition is named for ticks
+/// `analyze` hears: too faint over the noise. White noise reads about
+/// 1.6×, but a real empty stand reads up to about 3.5× (see
+/// `docs/research/validation.md`), so an empty stand is named by
+/// `analyze`'s verdict, no regular beat found, not by this figure (#2595).
 pub const NO_TICKS_SIGNAL_X: f64 = 3.0;
 
 /// Whether a signal figure shows the ticks too faint over the noise: under
@@ -86,8 +89,8 @@ pub enum IssueCode {
     /// it does when the input's automatic gain turns down on each tick
     /// and back up in the gaps.
     AgcSuspected,
-    /// No regular beat found, as `analyze` finds it, or `signal_x` under
-    /// [`NO_TICKS_SIGNAL_X`].
+    /// No regular beat found, as `analyze` finds it, or a beat it finds
+    /// with `signal_x` under [`NO_TICKS_SIGNAL_X`].
     NoTicks,
 }
 
@@ -128,7 +131,8 @@ pub struct SignalCheck {
     /// Median beat peak over the median of the envelope, as the desktop
     /// app's "signal Nx" ([`crate::live::signal_figure`]); None when no
     /// beat was found, or where the envelope's median is zero, as over
-    /// digital silence. Pure noise reads about 2×.
+    /// digital silence. White noise reads about 1.6×; a real empty stand
+    /// up to about 3.5×.
     pub signal_x: Option<f64>,
     /// Background late in the gap between ticks over early in it, dB.
     /// Near 0 for a fixed gain; several dB when automatic gain pumps.
