@@ -605,8 +605,8 @@ fn disagree_text(amplitude_wave: bool, slope: Option<Slope>, amplitude_se: bool)
         format!("{spring}, {pins}, or {wave}")
     };
     let mut s = format!(
-        "One heavy spot does not explain both tests: part of the position error doesn't follow \
-         the balance's amplitude. Possible causes: {causes}."
+        "One heavy spot does not explain both tests. Part of the position error doesn't follow \
+         the balance's amplitude. Possible causes are {causes}."
     );
     if let Some(slope) = slope {
         s.push(' ');
@@ -636,7 +636,7 @@ fn cant_tell_text(why: CantTell, full: &Side, low: &Side) -> String {
                 }
                 Lacks::Amplitude => format!("{lead}: in {test} a position has no amplitude."),
                 Lacks::RateSe => format!("{lead}: in {test} a position's rate has no ±."),
-                Lacks::Fit => format!("{lead}: {test}'s positions can't fix a wave."),
+                Lacks::Fit => format!("{lead}: in {test}, the positions can't fix a wave."),
             }
         }
         CantTell::NullBand {

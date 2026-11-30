@@ -283,7 +283,7 @@ fn t8_an_amplitude_wave_is_named_first() {
             assert!(amplitude_wave);
             assert!(
                 c.text.contains(
-                    "Possible causes: the amplitude changing round the dial, the hairspring"
+                    "Possible causes are the amplitude changing round the dial, the hairspring"
                 ),
                 "{}",
                 c.text
@@ -333,6 +333,14 @@ fn the_words_name_both_tests_and_never_a_cause() {
         }
         o => panic!("{o:?}"),
     }
+    assert_eq!(
+        c.text,
+        "Full wind at 280° against 24 h after winding at 171°. One heavy spot on the balance \
+         explains both tests. Heavy spot hangs lowest with 4H30 at the top (137 ± 6°). Any part \
+         that does not follow the balance's amplitude is under 2.3 s/d. This is consistent with \
+         the balance; it is not proof. Compares two tests of the same watch, with nothing \
+         adjusted between them."
+    );
     assert!(c.text.ends_with(line), "{}", c.text);
     let v = Case {
         v: 4.0,
@@ -342,10 +350,14 @@ fn the_words_name_both_tests_and_never_a_cause() {
     let (full, low) = states(&mut rng, &v);
     let c = compare(&full, &low, None);
     assert!(matches!(c.outcome, Outcome::Disagree { .. }), "{}", c.text);
-    assert!(c.text.contains(
-        "Possible causes: the hairspring (off centre, or not breathing true), the regulator \
-         pins (play, or the spring bearing on one pin), or the amplitude changing round the dial."
-    ));
+    assert_eq!(
+        c.text,
+        "Full wind at 280° against 24 h after winding at 170°. One heavy spot does not explain \
+         both tests. Part of the position error doesn't follow the balance's amplitude. Possible \
+         causes are the hairspring (off centre, or not breathing true), the regulator pins (play, \
+         or the spring bearing on one pin), or the amplitude changing round the dial. Compares \
+         two tests of the same watch, with nothing adjusted between them."
+    );
     for never in ["likely", "is out", "probably"] {
         assert!(!c.text.contains(never), "{}", c.text);
     }
@@ -818,6 +830,11 @@ fn a_zero_pm_or_a_nan_rate_is_no_fit() {
     let mut l = low.clone();
     l.points[1].rate_s_per_day = f64::NAN;
     assert_eq!(lacks(&l), Some(Lacks::Fit));
+    assert_eq!(
+        compare(&full, &l, None).text,
+        "Full wind at 281° against 24 h after winding at 170°. Can't compare the tests: in the \
+         test 24 h after winding, the positions can't fix a wave."
+    );
     assert!(lacks(&full).is_none());
 }
 
