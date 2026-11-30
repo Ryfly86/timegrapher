@@ -330,18 +330,42 @@ impl TimegrapherApp {
 
     /// What a distribution with too few readings says in its plot's
     /// place: the reading cards' wait while they withhold, in their words
-    /// ([`Self::cards_unheard`]); else, while listening, that more are
-    /// to come; once the sound is over (stopped, or an opened take), that
-    /// there are too few, as no more will come (#2123).
+    /// ([`Self::cards_unheard`]); else, while listening or while the
+    /// readings are still being read ([`Self::dist_readings_current`]),
+    /// that more are to come; once the sound is over (stopped, or an
+    /// opened take) and they are read, that there are too few, as no more
+    /// will come (#2123).
     pub(super) fn too_few_words(&self) -> String {
         if let Some((wait, _)) = self.cards_unheard() {
             return wait;
         }
-        if self.running() {
+        if self.running() || !self.dist_readings_current() {
             TOO_FEW_YET.to_string()
         } else {
             TOO_FEW.to_string()
         }
+    }
+
+    /// What the pane's readings are read for: the take's revision, the
+    /// position on show and Average Over.
+    fn dist_key(&self) -> DistKey {
+        DistKey {
+            rev: self.bench.take.rev,
+            position: self.bench.take.position,
+            average: self.bench.take.average_s.to_bits(),
+        }
+    }
+
+    /// Whether the pane's readings are read for the take as it now is:
+    /// the trend current, no job reading them again, and the readings
+    /// kept for this [`DistKey`]. Until then more may come (Trevor 189 on
+    /// #2782).
+    fn dist_readings_current(&self) -> bool {
+        let key = self.dist_key();
+        let results = &self.bench.results;
+        self.trend_current()
+            && results.dist_job.is_none()
+            && results.dist_readings.as_ref().is_some_and(|d| d.key == key)
     }
 
     /// `reading`'s plot, worked out again only when what it rests on
@@ -413,11 +437,7 @@ impl TimegrapherApp {
     /// come. What is heard rests on the readings at the Average Over, so
     /// none is read on readings not yet read again (#2480).
     pub(super) fn update_dist_readings(&mut self, ctx: Option<&egui::Context>) {
-        let key = DistKey {
-            rev: self.bench.take.rev,
-            position: self.bench.take.position,
-            average: self.bench.take.average_s.to_bits(),
-        };
+        let key = self.dist_key();
         if self
             .bench
             .results
@@ -1478,9 +1498,12 @@ mod wait_tests {
         }
         assert!(drawn.contains("No Beats Heard"), "{drawn}");
         assert!(!drawn.contains("yet"), "{drawn}");
-        // A watch heard, the cards with figures, stopped: too few, no "yet".
+        // A watch heard, the cards with figures, stopped, its readings
+        // read and current: too few, no "yet".
         let mut app = synthetic(12.0, 0.0);
+        app.update_dist_readings(None);
         assert_eq!(app.cards_unheard(), None);
+        assert!(app.dist_readings_current());
         assert_eq!(app.too_few_words(), "Not enough readings");
         // Listening: more are to come.
         let base = std::env::temp_dir().join(format!("tg-dist-yet-{}", std::process::id()));
@@ -1489,6 +1512,40 @@ mod wait_tests {
         assert!(app.running());
         assert_eq!(app.too_few_words(), "Not enough readings yet");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Stopped, figures on the cards, while the readings are read again
+    /// after Average Over changes: more are to come, so never the final
+    /// "Not enough readings"; once read, the plots (Trevor 189 on #2782).
+    #[test]
+    fn distributions_say_yet_while_their_readings_are_read_again() {
+        let mut app = synthetic(122.0, 5.0);
+        app.update_dist_readings(None);
+        assert!(app.dist_readings_current());
+        let draw = |app: &mut TimegrapherApp| {
+            let ctx = themed();
+            let mut drawn = String::new();
+            for _ in 0..3 {
+                let out = ctx.run(screen(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.distributions_pane(ui));
+                });
+                drawn = painted_text(&out);
+            }
+            drawn
+        };
+        app.bench.take.average_s = 20.0;
+        assert!(!app.trend_current() && !app.running());
+        assert_eq!(app.cards_unheard(), None, "figures on the cards");
+        assert_eq!(app.too_few_words(), "Not enough readings yet");
+        let drawn = draw(&mut app);
+        assert!(drawn.contains("Not enough readings yet"), "{drawn}");
+        let finals = drawn.matches("Not enough readings").count();
+        assert_eq!(drawn.matches("Not enough readings yet").count(), finals);
+        // Read again: the plots, no words in their place.
+        app.refresh_trend();
+        app.update_dist_readings(None);
+        assert!(app.dist_readings_current());
+        assert!(!draw(&mut app).contains("Not enough readings"));
     }
 
     /// A Profile side with no facts says "yet" only while listening at the
