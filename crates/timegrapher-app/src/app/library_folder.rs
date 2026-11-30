@@ -450,18 +450,23 @@ impl TimegrapherApp {
             .then_some(READING_INSIDE)
     }
 
-    /// Whether `path` is in the Watches folder while it is being moved.
-    /// Nothing is written there then: a write landing after the copy was
-    /// checked would be removed with the old folder, and one that keeps
-    /// its byte count would pass the check and be lost (#2718).
+    /// Whether `path` is in the Watches folder while it is being moved,
+    /// old place or new. Nothing is written there then: a write landing
+    /// in the old folder after the copy was checked would be removed with
+    /// it, and one that keeps its byte count would pass the check and be
+    /// lost (#2718); one landing in the new folder mid-copy would be
+    /// counted against the copy, or left among its files (#2728).
     pub(super) fn moving_holds(&self, path: &Path) -> bool {
-        self.bench.keeping.library_moving.is_some()
-            && self.library_root().is_some_and(|r| path.starts_with(r))
+        let Some((to, _)) = &self.bench.keeping.library_moving else {
+            return false;
+        };
+        path.starts_with(to) || self.library_root().is_some_and(|r| path.starts_with(r))
     }
 
     /// [`Self::moving_holds`], said: what was asked for is not done, and
-    /// can be asked for again once the move ends.
-    pub(super) fn moving_refuses(&mut self, path: &Path) -> bool {
+    /// can be asked for again once the move ends. A place picked to save
+    /// to asks this too (#2728).
+    pub(crate) fn moving_refuses(&mut self, path: &Path) -> bool {
         let held = self.moving_holds(path);
         if held {
             self.info_msg(MOVING_NOW.into());
@@ -969,6 +974,69 @@ mod tests {
         app.save_marks();
         assert!(!app.marks_unsaved());
         assert_ne!(std::fs::read(&file).unwrap(), before, "saved now");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// While the Watches folder is moved, a place the user picks to save
+    /// to (a table, a test's results, a report, a pane's picture) inside
+    /// it, old place or new, is refused and said, and nothing is written;
+    /// elsewhere the save goes ahead. A pane's picture picked before the
+    /// move began is refused when it comes to be written (#2728).
+    #[test]
+    fn a_save_picked_inside_the_watches_folder_waits_for_its_move() {
+        use crate::pick::{answer, Pick};
+        let base = std::env::temp_dir().join(format!("tg-app-move-pick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Timegrapher Data");
+        drop(library::Library::create(&root).unwrap());
+        let to = base.join("Other Disk").join("Timegrapher Data");
+        let elsewhere = base.join("Elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root.clone()));
+        let (tx, rx) = mpsc::channel();
+        if let Ok(Some(l)) = &mut app.library {
+            l.unlock();
+        }
+        app.bench.keeping.library_moving = Some((to.clone(), rx));
+        let app = Mutex::new(app);
+        let save_at = |path: &Path| {
+            app.lock()
+                .unwrap()
+                .save_text_as(rfd::FileDialog::new(), "the table", "a,b\n".into());
+            assert!(answer(&app, |_, pick| {
+                assert_eq!(pick, Pick::Save);
+                vec![path.to_path_buf()]
+            }));
+            app.lock().unwrap().message.take().map(|(m, _)| m)
+        };
+        for picked in [root.join("table.csv"), to.join("table.csv")] {
+            assert_eq!(save_at(&picked).as_deref(), Some(MOVING_NOW));
+            assert!(!picked.exists(), "nothing written at {}", picked.display());
+        }
+        let table = elsewhere.join("table.csv");
+        assert!(save_at(&table).is_some_and(|m| m.starts_with("Saved the table to")));
+        assert_eq!(std::fs::read_to_string(&table).unwrap(), "a,b\n");
+        // A pane's picture picked before the move, drawn once it began.
+        let mut app = app.into_inner().unwrap();
+        let svg = root.join("charts.svg");
+        app.start_export(Pane::Charts, svg.clone());
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(10.0, 10.0));
+        app.pane_drawn_for_export(&ctx, rect, Vec::new(), Color32::WHITE);
+        assert_eq!(
+            app.message.take().map(|(m, _)| m).as_deref(),
+            Some(MOVING_NOW)
+        );
+        assert!(!svg.exists() && app.bench.panes_view.export.is_none());
+        // Once the move ends, the same save goes ahead.
+        tx.send(Err("stopped".into())).unwrap();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.poll_library_move(ctx));
+        assert!(app.bench.keeping.library_moving.is_none());
+        app.start_export(Pane::Charts, svg.clone());
+        app.pane_drawn_for_export(&ctx, rect, Vec::new(), Color32::WHITE);
+        assert!(svg.is_file(), "saved once the move ended");
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
     }
