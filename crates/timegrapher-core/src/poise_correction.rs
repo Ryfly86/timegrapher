@@ -196,12 +196,14 @@ pub struct Correction {
 }
 
 /// The place `bearing_deg` as drawn on the balance seen from the back,
-/// clockwise from 12H seen from there: the back mirrors the dial side, so
-/// a turn clockwise seen from the dial is anticlockwise seen from the
-/// back. The one place a dial-side bearing is turned into the rim as
-/// worked on.
+/// clockwise from 12H seen from there. `bearing_deg` names a place as a
+/// heavy spot is named, the hour at the top when it hangs lowest, so the
+/// place itself lies towards the dial's hour `bearing_deg` + 180°; and
+/// the back mirrors the dial side, so a turn clockwise seen from the dial
+/// is anticlockwise seen from the back: (180° − bearing) mod 360° (Norm 79
+/// on #2676). The one place a bearing is turned into the rim as worked on.
 pub fn back_view_deg(bearing_deg: f64) -> f64 {
-    (-bearing_deg).rem_euclid(360.0)
+    (180.0 - bearing_deg).rem_euclid(360.0)
 }
 
 /// `share` trials at `place_deg`, put onto the two screws of `screws_deg`

@@ -475,14 +475,18 @@ fn a14_the_share_is_split_onto_two_screws_by_the_sine_rule() {
     assert!(screw_split(1.0, 30.0, &[0.0, 200.0]).is_none());
 }
 
-/// A3's trap: the back mirrors the dial side, so a turn clockwise seen
-/// from the dial is anticlockwise seen from the back.
+/// A3's trap: a place named by the hour at the top when it hangs lowest
+/// lies half a turn from that hour, and the back mirrors the dial side, so
+/// a turn clockwise seen from the dial is anticlockwise seen from the back.
 #[test]
 fn the_back_view_mirrors_the_dial_side() {
-    assert_eq!(back_view_deg(0.0), 0.0);
-    assert_eq!(back_view_deg(90.0), 270.0);
-    assert_eq!(back_view_deg(270.0), 90.0);
-    assert_eq!(back_view_deg(-30.0), 30.0);
+    // With 12H up the place hangs at the bottom, at 180° seen from the
+    // back with 12H still up.
+    assert_eq!(back_view_deg(0.0), 180.0);
+    assert_eq!(back_view_deg(90.0), 90.0);
+    assert_eq!(back_view_deg(180.0), 0.0);
+    assert_eq!(back_view_deg(270.0), 270.0);
+    assert_eq!(back_view_deg(-30.0), 210.0);
     // 175° less 67.5° from the dial is 67.5° clockwise from the back.
     assert_eq!(wrap(back_view_deg(107.5) - back_view_deg(175.0)), 67.5);
 }
