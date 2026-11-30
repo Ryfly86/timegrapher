@@ -54,8 +54,8 @@ const COPYING_INSIDE: &str = "The Watches folder can't move while a take is stil
      again.";
 
 /// Saving into the Watches folder while it is moved (#2718).
-pub(super) const MOVING_NOW: &str = "Your watches are being moved: save this again once \
-     the move is done.";
+pub(super) const MOVING_NOW: &str =
+    "Not saved while your watches are being moved. Try again once the move ends.";
 
 /// Move Watches… while a take's sound is open to be read for the Watches
 /// list: on Windows its folder can't be renamed, so a move on the same
