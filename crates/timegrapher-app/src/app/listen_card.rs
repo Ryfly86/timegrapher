@@ -638,7 +638,9 @@ impl TimegrapherApp {
             let armed = tap.1;
             if ui_b
                 .add_enabled_ui(
-                    !self.running() && self.bench.recording.batch.is_none(),
+                    !self.running()
+                        && self.bench.recording.batch.is_none()
+                        && !self.opening_input(),
                     |ui| {
                         theme::icon_button(
                             ui,
@@ -1492,6 +1494,7 @@ impl TimegrapherApp {
         if self.behind_save(move |a| a.new_take(kind, asked))
             || self.saving_busy()
             || (self.running() && over)
+            || self.opening_input()
         {
             return;
         }

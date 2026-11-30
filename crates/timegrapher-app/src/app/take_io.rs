@@ -1,6 +1,7 @@
 //! Listening and saving: the microphone, the session and its unsaved state, saving takes and analysis, opening and replaying recordings, the whole-take analysis, and the poll that feeds the live view.
 
 use super::kept_analysis::{kept_header, kept_label};
+use super::recording::opening::OpenFor;
 use super::*;
 pub(super) use timegrapher_core::recording_order::order_warning;
 use timegrapher_core::take_context::{EntryWindow, FilePart};
@@ -156,7 +157,7 @@ impl TimegrapherApp {
     /// one, else start a new one.
     pub(super) fn start_microphone(&mut self) {
         let let_go = std::mem::take(&mut self.bench.take.masks_let_go);
-        if self.refuse_faulted_recording() || self.analysis_save_busy() {
+        if self.opening_input() || self.refuse_faulted_recording() || self.analysis_save_busy() {
             return;
         }
         // A save being written carries on through a resume, but not a new
@@ -186,62 +187,7 @@ impl TimegrapherApp {
         if let Some(s) = self.bench.take.mic_setup.take() {
             self.set_watch_setup(s);
         }
-        match recording::inputs::open_input(self.bench.recording.device.as_deref(), None) {
-            Ok(c) => {
-                let label = self.device_label(&c);
-                applog::info(&format!(
-                    "microphone opened: {label}, {} Hz, {}-bit",
-                    c.sample_rate, c.bits
-                ));
-                // A new take: nothing of it masked yet.
-                self.put_masked(Vec::new());
-                self.bench.take.opened_masks = None;
-                self.bench.take.opened_positions = None;
-                self.put_take_clock(None, None);
-                self.put_take_breaks(None, None);
-                self.bench.take.masking = false;
-                self.bench.take.brush = None;
-                self.reset_session(
-                    c.sample_rate,
-                    format!("{label} at {} Hz, {}-bit", c.sample_rate, c.bits),
-                );
-                self.bench.recording.opened_at = Instant::now();
-                self.bench.recording.audio_at = None;
-                self.bench.recording.gaps = None;
-                self.session.listen();
-                self.put_input_clock(clocks.get(&c.label).cloned());
-                self.bench.recording.clock_track = Some(ClockTrack {
-                    device: c.label.clone(),
-                    shown: label.clone(),
-                    tracker: timegrapher_core::clock::ClockTracker::new(c.sample_rate),
-                    next_s: CLOCK_MEASURE_S,
-                    fit: None,
-                });
-                // Every session is kept as it goes, so it can be saved at any
-                // point; it is thrown away with a new session unless saved.
-                let info = self.info(&c.label, c.sample_rate, c.bits);
-                match Recorder::start(&scratch_dir(), info) {
-                    Ok(mut r) => {
-                        r.keep_saved_hours_in_copy(); // #2040
-                        self.session.recorder = Some(r);
-                    }
-                    Err(e) => self.error(format!(
-                        "Can't keep the sound for saving later: {e}. The readings still work."
-                    )),
-                }
-                self.bench.recording.input_fault = None;
-                self.bench.recording.capture = Some(c);
-                self.apply_agc();
-            }
-            Err(e) => self.input_failed(&e),
-        }
-    }
-
-    fn device_label(&self, c: &Capture) -> String {
-        capture::choices(&self.bench.recording.devices)
-            .into_iter()
-            .find(|ch| Some(&ch.id) == self.bench.recording.device.as_ref())
-            .map_or_else(|| c.label.clone(), |ch| ch.label)
+        self.open_input_for(None, OpenFor::Start(clocks));
     }
 
     /// A microphone session that is paused and can carry on.
@@ -427,38 +373,11 @@ impl TimegrapherApp {
 
     /// Carry on listening after a pause, in the same session.
     pub(super) fn resume_microphone(&mut self) {
-        if self.refuse_faulted_recording() || self.analysis_save_busy() {
+        if self.opening_input() || self.refuse_faulted_recording() || self.analysis_save_busy() {
             return;
         }
         let rate = self.bench.recording.live.as_ref().map(|l| l.sample_rate());
-        match recording::inputs::open_input(self.bench.recording.device.as_deref(), rate) {
-            Ok(c) => {
-                let shown = self.device_label(&c);
-                if let Some(why) = self.resume_refusal(&c.label, &shown, c.sample_rate) {
-                    return self.error(why);
-                }
-                let paused = match self.session.resume(&c.label) {
-                    Ok(p) => p,
-                    Err(e) => return self.error(e.to_string()),
-                };
-                if let Some(l) = self.bench.recording.live.as_mut() {
-                    l.skip(paused);
-                    self.session.resumed_at(l.duration_s());
-                }
-                // A settling begun at Resume is left out, too.
-                self.mask_engine();
-                self.bench.recording.opened_at = Instant::now();
-                self.bench.recording.audio_at = None;
-                self.bench.recording.gaps = None;
-                self.bench.panes_view.strip_end = None;
-                self.message = None;
-                applog::info(&format!("microphone resumed at {} Hz", c.sample_rate));
-                self.bench.recording.input_fault = None;
-                self.bench.recording.capture = Some(c);
-                self.apply_agc();
-            }
-            Err(e) => self.input_failed(&e),
-        }
+        self.open_input_for(rate, OpenFor::Resume);
     }
 
     /// Why the paused session can't carry on with the input `label` (shown
@@ -496,7 +415,8 @@ impl TimegrapherApp {
         if self.analysis_save_busy() || self.saving_busy() {
             return;
         }
-        let listening = self.running() && self.session.mic();
+        // An input still opening counts: its session is the one cleared.
+        let listening = (self.running() && self.session.mic()) || self.opening_input();
         self.message = None;
         self.stop();
         // A failed close leaves files behind: say so, and don't start
@@ -2001,6 +1921,7 @@ impl TimegrapherApp {
                 .map_or(0.0, |l| l.duration_s());
             let _ = self.session.stop(now);
         }
+        self.drop_opening();
         self.release_capture();
         self.bench.recording.batch = None;
     }
@@ -2063,6 +1984,7 @@ impl TimegrapherApp {
 
     /// Take in whatever audio has arrived.
     pub(super) fn poll(&mut self) {
+        self.take_opened();
         self.poll_for(FRAME_BUDGET);
         self.follow_live_usb();
         self.poll_wav_keep();
