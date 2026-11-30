@@ -1307,3 +1307,73 @@ fn a_range_that_holds_zero_offers_no_removal() {
         "The range reaches 0, so no removal is offered. Re-test with more positions."
     );
 }
+
+/// Check 5 over the whole window (Trevor 149's mutant on #2676): a trial
+/// seen at the best k but not at another k in the window is not seen,
+/// and `trial_chi2` is the least over the window. The first such test of
+/// a weak trial from seed 9710.
+#[test]
+fn a_trial_unseen_at_any_k_in_the_window_is_not_seen() {
+    let mut rng = Rng::new(9710);
+    let c = Case { h: 4.0, ..BASE };
+    let t = agree_chi2();
+    let found = (0..4_000).find_map(|_| {
+        let before = c.state(&mut rng, 0, polar(c.u0, c.psi_deg), 3.0);
+        let after = c.state(&mut rng, 1, c.u1(), -5.0);
+        let prepared: Vec<Prepared> = [&before, &after]
+            .iter()
+            .map(|s| prepare(s, None).unwrap())
+            .collect();
+        let fits: Vec<AtK> = poise_compare::lift_scales()
+            .filter_map(|k| at_k(&prepared, k, None))
+            .collect();
+        let best = fits.iter().min_by(|x, y| x.chi2.total_cmp(&y.chi2))?;
+        let least = fits
+            .iter()
+            .filter(|f| f.chi2 - best.chi2 <= CLEAR_SE * CLEAR_SE)
+            .map(AtK::seen)
+            .fold(f64::INFINITY, f64::min);
+        (best.seen() > t && least <= t).then(|| (before, after, least))
+    });
+    let (before, after, least) = found.expect("no such test in 4,000");
+    let r = correct(&before, &after, None, &c.trial(), None, None);
+    assert_eq!(r.outcome, Outcome::NotSeen);
+    assert_eq!(r.trial_chi2, Some(least));
+}
+
+/// ĉ and Done come from the latest test (Trevor 149's mutants on #2676):
+/// with a later test, the point follows its truth, 0.8, not the re-test's
+/// 1.0; and Done follows the later test's own heavy spot, not the
+/// re-test's.
+#[test]
+fn the_share_and_done_follow_the_latest_test() {
+    let mut rng = Rng::new(9711);
+    let c = Case {
+        se: 0.1,
+        later: Some(0.4),
+        ..BASE
+    };
+    let r = c.run(&mut rng);
+    let Outcome::Share(s) = &r.outcome else {
+        panic!("{:?}", r.outcome);
+    };
+    assert!((s.point - 0.8).abs() < 0.08, "{s:?}");
+    // The later test's heavy spot gone, with no noise in the rates: Done,
+    // though the re-test's is still named.
+    let gone = Case {
+        scatter: 0.0,
+        later: Some(0.0),
+        ..BASE
+    };
+    let r = gone.run(&mut rng);
+    assert_eq!(r.outcome, Outcome::Done);
+    // The re-test's gone and the later test's named: not Done.
+    let back = Case {
+        scatter: 0.0,
+        h: 20.0,
+        later: Some(0.4),
+        ..BASE
+    };
+    let r = back.run(&mut rng);
+    assert!(!matches!(r.outcome, Outcome::Done), "{:?}", r.outcome);
+}
