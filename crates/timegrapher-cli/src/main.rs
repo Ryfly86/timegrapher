@@ -2271,11 +2271,10 @@ fn write_windows(p: &Path, a: &Analysis) -> std::io::Result<()> {
             .drop_beat_error(v.filter(|_| be))
             .map_or(String::new(), |v| format!("{v:.3}"))
     };
-    let be_ms = |v: Option<f64>, f: &dyn Fn(f64) -> String| {
-        v.filter(|_| be).map_or(String::new(), f)
-    };
+    let be_ms =
+        |v: Option<f64>, f: &dyn Fn(f64) -> String| v.filter(|_| be).map_or(String::new(), f);
     for r in a.rate_windows.iter().filter(|_| rate || be) {
-        let rate_s_per_day = Some(r.fit.rate_s_per_day).filter(|_| rate);
+        let rate_s_per_day = rate.then_some(r.fit.rate_s_per_day);
         writeln!(
             w,
             "rate,{:.2},{:.2},{},{},,,,,,,",

@@ -370,7 +370,10 @@ fn an_off_standard_watch_gives_no_rate_in_any_tool() {
         let mut r = c.call(tool, args.clone());
         assert!(r.get("isError").is_none(), "{tool}: {r}");
         let doc = &r["structuredContent"];
-        assert!(off_standard_said(doc), "{tool}: no off_standard_rate caveat");
+        assert!(
+            off_standard_said(doc),
+            "{tool}: no off_standard_rate caveat"
+        );
         // The caveat gives both readings, and so the text that carries
         // the document; every other field gives neither.
         r["content"] = Value::Null;

@@ -1309,7 +1309,9 @@ mod tests {
         );
         assert!(set.summary.gives_rate(), "{:?}", set.summary.caveats);
         assert!(set.summary.rate_s_per_day.is_some());
-        assert!([Rate, Amplitude, BeatError].iter().all(|&k| !set.withholds(k)));
+        assert!([Rate, Amplitude, BeatError]
+            .iter()
+            .all(|&k| !set.withholds(k)));
 
         let noise = generate(
             &SynthConfig {

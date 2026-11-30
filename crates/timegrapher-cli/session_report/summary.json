@@ -4,7 +4,7 @@
     "arch": "x86_64",
     "build_date": "2026-11-30",
     "git_dirty": true,
-    "git_hash": "71bef1a",
+    "git_hash": "3d825c4",
     "name": "timegrapher",
     "os": "linux",
     "version": "1.1.0"
@@ -12,7 +12,7 @@
   "input": {
     "files": [
       {
-        "path": "/tmp/tg-long-off-5433/session/watch_DU.wav"
+        "path": "/tmp/tg-csv-off-12792/session/watch_DU.wav"
       }
     ],
     "settings": {
@@ -34,7 +34,7 @@
   "lift_deg": 52.0,
   "readings": [
     {
-      "label": "/tmp/tg-long-off-5433/session/watch_DU.wav",
+      "label": "/tmp/tg-csv-off-12792/session/watch_DU.wav",
       "position": "CH",
       "wind_h": null,
       "date": null,
@@ -335,7 +335,7 @@
   "text_reports": [
     {
       "file": "positions-report.txt",
-      "text": "Positions Test\n\nBeat Rate  17,570 bph\nSoftware   Timegrapher 1.1.0, engine 16d08fe9\n\nPosition            Rate  From Average  Amplitude  Beat Error\n                     s/d           s/d          °          ms\n-------------------------------------------------------------\nDial Up (DU)        +5.0           0.0        270        0.40\n-------------------------------------------------------------\nAverage             +5.0                      270        0.40\nLargest Difference     -                        -           -\n\nVertical less horizontal rate       -\nVertical less horizontal amplitude  -\n\nNotes\n- Beat Error from the Unlock: mean of 1 of 1 positions.\n"
+      "text": "Positions Test\n\nBeat Rate  17,570 bph\nSoftware   Timegrapher 1.1.0, engine 8a206d61\n\nPosition            Rate  From Average  Amplitude  Beat Error\n                     s/d           s/d          °          ms\n-------------------------------------------------------------\nDial Up (DU)        +5.0           0.0        270        0.40\n-------------------------------------------------------------\nAverage             +5.0                      270        0.40\nLargest Difference     -                        -           -\n\nVertical less horizontal rate       -\nVertical less horizontal amplitude  -\n\nNotes\n- Beat Error from the Unlock: mean of 1 of 1 positions.\n"
     }
   ]
 }

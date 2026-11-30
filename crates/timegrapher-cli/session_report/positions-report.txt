@@ -1,7 +1,7 @@
 Positions Test
 
 Beat Rate  17,570 bph
-Software   Timegrapher 1.1.0, engine 16d08fe9
+Software   Timegrapher 1.1.0, engine 8a206d61
 
 Position            Rate  From Average  Amplitude  Beat Error
                      s/d           s/d          °          ms
