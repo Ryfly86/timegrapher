@@ -156,7 +156,68 @@ fn the_list_holds_the_other_wind_only_newest_first() {
     let rows: Vec<PathBuf> = st.rows().into_iter().map(|r| r.0).collect();
     assert_eq!(rows, [full1]);
     // Each listed was read for its label: these have no sound, so each
-    // says why, and none is picked by itself.
+    // can't be read, but none is picked, so none says so (Trevor 165).
+    assert!(app.bench.test.poise_compare.picked.is_none());
+    assert!(app.message.is_none(), "{:?}", app.message);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The tests listed are read one at a time, each a whole take's read
+/// (Trevor 165 on #2721); one that can't be read says so only once it is
+/// picked; and a test picked on one watch is let go when another is.
+#[test]
+fn the_list_is_read_one_at_a_time_and_kept_to_its_watch() {
+    let (mut app, base, takes) = with_watch("queue", true);
+    let manifest = toml::to_string(&timegrapher_core::session::Manifest::default()).unwrap();
+    let dirs: Vec<PathBuf> = (1..=3)
+        .map(|d| {
+            let name = format!("2026-11-0{d} 10.00");
+            let utc = format!("2026-11-0{d}T10:00:00Z");
+            let t = take(&takes, &name, &utc, Some(Some(Wind::LetDown)));
+            std::fs::write(t.join(timegrapher_core::take::MANIFEST), &manifest).unwrap();
+            t
+        })
+        .collect();
+    if let Ok(Some(lib)) = &mut app.library {
+        lib.scan();
+    }
+    let ctx = egui::Context::default();
+    app.poise_list(&ctx);
+    let t0 = std::time::Instant::now();
+    loop {
+        let st = &app.bench.test.poise_compare;
+        assert!(st.reading.len() <= 1, "one at a time: {:?}", st.reading);
+        if st.read.len() == dirs.len() {
+            break;
+        }
+        assert!(t0.elapsed().as_secs() < 60, "each read in turn");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.poise_poll();
+        app.poise_list(&ctx);
+    }
+    // None of them has sound, so none can be read: said only for the
+    // one picked, once.
+    assert!(app.message.is_none(), "{:?}", app.message);
+    app.bench.test.poise_compare.picked = Some(dirs[0].clone());
+    app.bench.test.test_ready = Some(NewTake::Poise);
+    assert!(app.poise_other(&ctx).is_none());
+    let said = app.message.take().expect("the picked test's error");
+    assert!(
+        said.0.contains("Couldn't read the test to compare with"),
+        "{said:?}"
+    );
+    assert!(app.poise_other(&ctx).is_none());
+    assert!(app.message.is_none(), "said once");
+    // Another watch picked: the test of the first is let go.
+    let id = match &mut app.library {
+        Ok(Some(lib)) => {
+            lib.add(&library::Watch::new("V")).unwrap();
+            lib.find("V").unwrap().watch.id.clone()
+        }
+        _ => unreachable!(),
+    };
+    app.pick_watch(&id);
+    app.poise_list(&ctx);
     assert!(app.bench.test.poise_compare.picked.is_none());
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -168,10 +229,16 @@ fn the_list_holds_the_other_wind_only_newest_first() {
 fn the_mark_keeps_the_wind_and_the_test_set_against() {
     let (mut app, base, takes) = with_watch("mark", true);
     let older = takes.join("2026-11-01 10.00");
+    let unwound = app.open_watch().unwrap().watch.full_wind.clone();
     let st = &mut app.bench.test.poise_compare;
     st.let_down = true;
     st.picked = Some(older.clone());
     app.poise_started(true);
+    assert_eq!(
+        app.open_watch().unwrap().watch.full_wind,
+        unwound,
+        "Let Down leaves the watch's wind"
+    );
     let m = app.poise_mark();
     assert_eq!(m.wind, Some(Wind::LetDown));
     assert_eq!(m.compare_with.as_deref(), Some("2026-11-01 10.00"));
@@ -357,7 +424,13 @@ fn a_kept_test_reopens_with_its_comparison_drawn() {
             !words.iter().any(|t| t.starts_with("Fastest")),
             "{w}: {words:?}"
         );
+        // Info, open at the widest, has core's whole comparison.
+        if w > 2000.0 {
+            let info = &c.comparison.text;
+            assert!(words.iter().any(|t| t.contains(info.as_str())), "{info}");
+        }
     }
+    this_fuller_is_drawn_hollow_on_one_scale(&low, &full);
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -402,4 +475,105 @@ fn a_take_being_read_for_the_list_waits_to_be_moved() {
     assert_eq!(app.take_busy(&kept, false), None);
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Every circle drawn in the plot, the fuller test's (hollow, on the
+/// card's colour) apart from the other's: the plot by its hour axis, the
+/// two "12H" names lowest down, and its "s/d" unit, the lowest.
+fn plot_circles(shapes: &[egui::epaint::ClippedShape]) -> (Vec<f32>, Vec<f32>, (f32, f32)) {
+    let text_at = |want: &str| -> Vec<egui::Rect> {
+        shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == want => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let twelve = text_at("12H");
+    let axis_y = twelve.iter().map(|r| r.top()).fold(f32::MIN, f32::max);
+    let ends: Vec<f32> = twelve
+        .iter()
+        .filter(|r| (r.top() - axis_y).abs() < 1.0)
+        .map(|r| r.center().x)
+        .collect();
+    let (left, right) = (ends[0].min(ends[1]) - 1.0, ends[0].max(ends[1]) + 1.0);
+    let top = text_at("s/d")
+        .iter()
+        .map(|r| r.top())
+        .fold(f32::MIN, f32::max);
+    let card = theme::palette(false).card;
+    let (mut hollow, mut filled) = (Vec::new(), Vec::new());
+    for s in shapes {
+        if let egui::Shape::Circle(c) = &s.shape {
+            if (left..=right).contains(&c.center.x) && c.center.y > top {
+                if c.fill == card || c.fill == theme::palette(true).card {
+                    hollow.push(c.center.y);
+                } else {
+                    filled.push(c.center.y);
+                }
+            }
+        }
+    }
+    (hollow, filled, (top, axis_y))
+}
+
+/// The test on show the fuller of the two (Trevor 165 on #2721): its
+/// line second, its points hollow, the table's low group the other's;
+/// and one rate scale that holds both waves, the fuller's far faster.
+fn this_fuller_is_drawn_hollow_on_one_scale(low: &[Reading], full: &[Reading]) {
+    let faster: Vec<Reading> = full
+        .iter()
+        .map(|r| {
+            let mut r = r.clone();
+            r.measurement.rate_s_per_day = r.measurement.rate_s_per_day.map(|v| v + 40.0);
+            r
+        })
+        .collect();
+    let other = Other {
+        readings: low.to_vec(),
+        wind_h: None,
+        let_down: true,
+    };
+    let c = compared(&faster, (Some(0.0), false), Some(other)).unwrap();
+    assert!(c.this_full);
+    let [l, h] = c.low_high(&faster);
+    assert_eq!(
+        (l.as_ptr(), h.as_ptr()),
+        (c.other.readings.as_ptr(), faster.as_ptr())
+    );
+    let (shapes, _) = body(2560.0, &faster, &c);
+    let words: Vec<String> = shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+            _ => None,
+        })
+        .collect();
+    let lines: Vec<&String> = words.iter().filter(|t| t.starts_with("At ")).collect();
+    assert!(
+        lines[0].starts_with("At 169–171°: "),
+        "low first: {lines:?}"
+    );
+    assert!(lines[1].starts_with("At 279–281°: "), "{lines:?}");
+    let (hollow, filled, (top, bottom)) = plot_circles(&shapes);
+    // Eight points, 12H at both ends, each wave.
+    assert_eq!(
+        (hollow.len(), filled.len()),
+        (9, 9),
+        "{hollow:?} {filled:?}"
+    );
+    let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+    assert!(
+        mean(&hollow) + 50.0 < mean(&filled),
+        "the fuller, faster test hollow: {hollow:?} over {filled:?}"
+    );
+    for y in hollow.iter().chain(&filled) {
+        assert!(
+            (top..=bottom).contains(y),
+            "inside the plot: {y} in {top}..{bottom}"
+        );
+    }
 }

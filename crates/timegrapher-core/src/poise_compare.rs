@@ -223,9 +223,17 @@ pub fn compare_states(
         let (a, b) = (bad.min(other), bad.max(other));
         return Some(compare(&states[a], &states[b], slope));
     }
-    let mean = |s: &&State| side(s).amplitude_deg.unwrap_or(f64::NAN);
-    let full = usable.iter().max_by(|x, y| mean(x).total_cmp(&mean(y)))?;
-    let low = usable.iter().min_by(|x, y| mean(x).total_cmp(&mean(y)))?;
+    // The fullest and the lowest by [`is_fuller`], the app's one rule:
+    // of equal amplitudes, the earlier is the fuller (Trevor 165 on
+    // #2721).
+    let full = usable
+        .iter()
+        .copied()
+        .reduce(|a, b| if is_fuller(a, b) { a } else { b })?;
+    let low = usable
+        .iter()
+        .copied()
+        .reduce(|a, b| if is_fuller(a, b) { b } else { a })?;
     Some(compare(full, low, slope))
 }
 

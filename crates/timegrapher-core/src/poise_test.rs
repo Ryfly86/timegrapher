@@ -133,6 +133,18 @@ mod tests {
         assert_eq!(m.compare_dir(&take), Some(far.clone()));
         assert_eq!(Wind::FullWind.other(), Wind::LetDown);
         assert_eq!(Wind::LetDown.other(), Wind::FullWind);
+        // A take deeper under the takes folder is kept by its whole
+        // path, and a kept path of more than a name is used as kept,
+        // never joined to the takes folder (Trevor 165 on #2721).
+        let deeper = takes.join("old").join("2026-01-02 08.00");
+        let m = Mark::new(None, Some(&deeper), &takes);
+        assert_eq!(m.compare_with.as_deref(), Some(&*deeper.to_string_lossy()));
+        assert_eq!(m.compare_dir(&take), Some(deeper));
+        let m = Mark::new(None, Some(Path::new("old/2026-01-02 08.00")), Path::new(""));
+        assert_eq!(
+            m.compare_dir(&take),
+            Some(PathBuf::from("old/2026-01-02 08.00"))
+        );
         std::fs::write(take.join(POISE_TEST_FILE), "{").unwrap();
         assert!(Mark::read(&take).is_err());
         std::fs::remove_dir_all(&dir).unwrap();

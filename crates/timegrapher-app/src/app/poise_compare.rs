@@ -102,6 +102,11 @@ pub(crate) struct CompareState {
     /// The takes being read, and the channel their answers come back on
     /// as each is read.
     reading: Vec<PathBuf>,
+    /// The takes listed still to be read, one at a time, in turn.
+    queue: Vec<PathBuf>,
+    /// The takes whose read's error was said: only the one picked or
+    /// named in the mark, once (Trevor 165 on #2721).
+    told: std::collections::HashSet<PathBuf>,
     channel: Option<Reads>,
     /// The folders being read now, for this and for a trial.
     pub(crate) open: OpenReads,
@@ -289,7 +294,7 @@ impl TimegrapherApp {
         );
         let st = &self.bench.test.poise_compare;
         if st.listed.as_ref().is_some_and(|l| l.0 == key) {
-            return;
+            return self.poise_next(ctx);
         }
         let other = if let_down {
             Wind::FullWind
@@ -306,8 +311,26 @@ impl TimegrapherApp {
                 _ => false,
             })
             .collect();
-        self.bench.test.poise_compare.listed = Some((key, dirs.clone()));
-        for d in dirs {
+        let st = &mut self.bench.test.poise_compare;
+        // A test of another watch is never set against this one's
+        // (Trevor 165 on #2721).
+        if st.listed.as_ref().is_some_and(|l| l.0 .0 != key.0) {
+            st.picked = None;
+        }
+        st.queue = dirs.clone();
+        st.listed = Some((key, dirs));
+        self.poise_next(ctx);
+    }
+
+    /// Read the next take listed, one at a time (Trevor 165 on #2721):
+    /// each read is the whole take's.
+    fn poise_next(&mut self, ctx: &egui::Context) {
+        loop {
+            let st = &mut self.bench.test.poise_compare;
+            if !st.reading.is_empty() || st.queue.is_empty() {
+                return;
+            }
+            let d = st.queue.remove(0);
             self.poise_read(ctx, d);
         }
     }
@@ -326,9 +349,16 @@ impl TimegrapherApp {
             let take = self.take_on_show()?;
             Mark::read(&take).ok().flatten()?.compare_dir(&take)
         }?;
-        match self.bench.test.poise_compare.read.get(&dir) {
+        let st = &mut self.bench.test.poise_compare;
+        match st.read.get(&dir) {
             Some(Ok(o)) => Some(o.clone()),
-            Some(Err(_)) => None,
+            Some(Err(e)) => {
+                if st.told.insert(dir) {
+                    let e = format!("Couldn't read the test to compare with: {e}");
+                    self.error(e);
+                }
+                None
+            }
             None => {
                 self.poise_read(ctx, dir);
                 None
@@ -373,14 +403,22 @@ impl TimegrapherApp {
         let opened = st.open.open(vec![dir.clone()]);
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let _opened = opened;
-            let read = compare_take::table_of_take(&dir, &m, settings)
+            // Its answer always comes back, so the next take listed is
+            // read after it, even where the read panics.
+            let table = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                compare_take::table_of_take(&dir, &m, settings)
+            }))
+            .unwrap_or_else(|_| Err("the read stopped".into()));
+            let read = table
                 .map(|t| Other {
                     readings: t.upright.0,
                     wind_h,
                     let_down,
                 })
                 .map_err(|e| format!("{}: {e}", dir.display()));
+            // Let go before the answer goes back: once it is in, the take
+            // is free.
+            drop(opened);
             let _ = tx.send((dir, read));
             ctx.request_repaint();
         });
@@ -397,16 +435,9 @@ impl TimegrapherApp {
         let Some((_, rx)) = &st.channel else {
             return;
         };
-        let mut errors = Vec::new();
         while let Ok((dir, read)) = rx.try_recv() {
             st.reading.retain(|d| d != &dir);
-            if let Err(e) = &read {
-                errors.push(format!("Couldn't read the test to compare with: {e}"));
-            }
             st.read.insert(dir, read);
-        }
-        for e in errors {
-            self.error(e);
         }
     }
 

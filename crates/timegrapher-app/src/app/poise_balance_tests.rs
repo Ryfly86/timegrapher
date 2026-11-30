@@ -756,7 +756,15 @@ fn a_kept_trial_sets_the_next_kept_test_against_it() {
         .expect("the opened test's stops")
         .upright
         .0;
+    // The kept tests are read off the window's thread, each take's whole
+    // sound, so it is still held when looked at at once: it can't be
+    // moved or deleted till the read ends (Felix 132, Trevor 165 on
+    // #2721).
+    let first = app.poise_balance_in(&ctx, &readings, Some(180.0));
+    assert!(first.correction.is_none(), "read in the background");
+    assert!(app.poise_reading_under(&base), "the trial's takes held");
     let got = answered(&mut app, &ctx, &readings);
+    assert!(!app.poise_reading_under(&base), "let go once read");
     // Both tests are the same take: the older reads as the newer does.
     let state = State::of(&readings, None);
     let want = poise_correction::correct(&state, &state, None, &trial.trial(), None, None);

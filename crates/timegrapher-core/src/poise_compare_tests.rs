@@ -1190,3 +1190,42 @@ fn a_test_run_let_down_is_named_let_down() {
         .text
         .contains(" against wind not given at "));
 }
+
+/// Two tests at equal mean amplitude: the session's comparison and the
+/// app's pair take the same one as the fuller, the earlier (Trevor 165
+/// on #2721).
+#[test]
+fn equal_amplitudes_make_the_earlier_test_the_fuller_everywhere() {
+    use crate::session::Position as P;
+    let order = [
+        P::H12,
+        P::H1h30,
+        P::H3,
+        P::H4h30,
+        P::H6,
+        P::H7h30,
+        P::H9,
+        P::H10h30,
+    ];
+    let (full, _) = states(&mut Rng::new(20), &BASE);
+    let mut later = full.clone();
+    later.wind_h = Some(24.0);
+    for p in &mut later.points {
+        p.rate_s_per_day -= 8.0;
+    }
+    assert_eq!(side(&full).amplitude_deg, side(&later).amplitude_deg);
+    let mut readings = Vec::new();
+    for s in [&full, &later] {
+        for (pos, p) in order.iter().zip(&s.points) {
+            readings.push(reading(*pos, s.wind_h, p));
+        }
+    }
+    let c = compare_states(&readings, None).unwrap();
+    assert_eq!((c.full.wind_h, c.low.wind_h), (Some(0.0), Some(24.0)));
+    let (pair, a_full) = compare_pair(&full, &later, None);
+    assert!(a_full && is_fuller(&full, &later) && is_fuller(&later, &full));
+    assert_eq!(pair, c);
+    let (swapped, a_full) = compare_pair(&later, &full, None);
+    assert!(a_full, "the first given is the fuller");
+    assert_eq!(swapped.full.wind_h, Some(24.0));
+}

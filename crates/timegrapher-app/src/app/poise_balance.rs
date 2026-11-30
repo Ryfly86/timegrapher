@@ -820,8 +820,11 @@ impl TimegrapherApp {
         let dirs = jobs.iter().map(|j| j.0.clone()).collect();
         let opened = self.bench.test.poise_compare.open.open(dirs);
         std::thread::spawn(move || {
-            let _opened = opened;
-            let _ = tx.send(read_states(jobs));
+            let states = read_states(jobs);
+            // Let go before the answer goes back: once it is in, the
+            // takes are free (a panic lets go as it unwinds).
+            drop(opened);
+            let _ = tx.send(states);
             ctx.request_repaint();
         });
         self.bench.test.poise_trial.rx = Some(rx);
