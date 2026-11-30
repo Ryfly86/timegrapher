@@ -714,9 +714,7 @@ impl TimegrapherApp {
         match power_reserve::write(&take, r) {
             Ok(()) => {
                 t.saved = Some(take);
-                if let Ok(Some(l)) = &mut self.library {
-                    l.scan();
-                }
+                self.scan_library();
             }
             Err(e) => {
                 applog::error(&format!(
@@ -759,6 +757,10 @@ impl TimegrapherApp {
         let Some((takes, started)) = self.reserve_take_start() else {
             return;
         };
+        // Nothing claimed or written in the Watches folder while it moves.
+        if self.moving_refuses(&takes) {
+            return;
+        }
         // Read as it came: kept as its analysis alone.
         if self.kept_running() {
             return self.save_kept(library::power_reserve_take_dir(&takes, &started));
@@ -813,9 +815,7 @@ impl TimegrapherApp {
         if let Some(t) = self.bench.test.reserve.as_mut() {
             t.saved = Some(saved.clone());
         }
-        if let Ok(Some(l)) = &mut self.library {
-            l.scan();
-        }
+        self.scan_library();
         if !keep_sound {
             self.start_take_keep(saved);
         }

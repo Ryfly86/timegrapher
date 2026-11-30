@@ -291,9 +291,7 @@ impl TimegrapherApp {
                     size_text(folder_size(&dir))
                 ));
                 self.kept_in_place(u, dir);
-                if let Ok(Some(l)) = &mut self.library {
-                    l.scan();
-                }
+                self.scan_library();
             }
             (Err(e), Some(u)) => {
                 self.error(format!(
@@ -358,6 +356,14 @@ impl TimegrapherApp {
         if let Some((_, at)) = self.bench.recording.kept_live.unwritten.as_mut() {
             *at -= STREAM_RETRY;
         }
+    }
+
+    /// Whether a take kept as its analysis alone is being written, or
+    /// waits to be written again into `root`: Move Watches… waits for it
+    /// (#2718).
+    pub(super) fn kept_saving_under(&self, root: &Path) -> bool {
+        let k = &self.bench.recording.kept_live;
+        k.writing.is_some() || (k.unwritten.as_ref()).is_some_and(|(u, _)| u.dest.starts_with(root))
     }
 
     /// Whether a take kept as its analysis alone is being written, for
@@ -538,6 +544,9 @@ impl TimegrapherApp {
     /// Read the session's sound again for its analysis, in the background,
     /// then write it as a take with no sound inside `parent`.
     pub(super) fn start_analysis_save(&mut self, parent: &Path) {
+        if self.moving_refuses(parent) {
+            return;
+        }
         let mut manifest = self.take_manifest();
         manifest.audio = Some(false);
         let prepared = (|| -> Result<_, String> {
