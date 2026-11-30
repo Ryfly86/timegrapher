@@ -276,13 +276,16 @@ pub fn from_back_view_deg(back_deg: f64) -> f64 {
 
 /// The hour at the top when the crown hangs lowest: the crown is at the
 /// dial's 3H, so 9H.
-pub const CROWN_DOWN_BEARING_DEG: f64 = 270.0;
+#[cfg(test)]
+pub(crate) const CROWN_DOWN_BEARING_DEG: f64 = 270.0;
 
 /// Where the crown is drawn round a case seen from the back, degrees
 /// clockwise from 12H seen from there: 9H, where the dial's 3H is (Hugh's
 /// amendment on #2672). From [`back_view_deg`], so the crown and every
-/// heavy spot are mirrored by the one sum.
-pub fn crown_back_deg() -> f64 {
+/// heavy spot are mirrored by the one sum. The tests hold the case's
+/// crown and the app's drawing to it.
+#[cfg(test)]
+pub(crate) fn crown_back_deg() -> f64 {
     back_view_deg(CROWN_DOWN_BEARING_DEG)
 }
 
