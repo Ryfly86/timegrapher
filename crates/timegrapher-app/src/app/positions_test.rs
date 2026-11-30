@@ -813,8 +813,7 @@ impl TimegrapherApp {
         );
         let Some(action) = action else { return };
         if action == guided::Action::ClearEarlier {
-            self.bench.test.guided_earlier = None;
-            self.bench.test.guided_earlier_file = false;
+            self.set_compare_with(None, false);
             self.bench.test.guided_after = false;
             return;
         }
