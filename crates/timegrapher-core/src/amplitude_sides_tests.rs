@@ -238,3 +238,94 @@ fn culled_sides_count_towards_the_majority_that_names_the_reason() {
         crate::measure::DropWhy::UnlockNotFound
     );
 }
+
+/// A template at 48 kHz, 20 ms long with its drop's peak at 20 ms less
+/// 4 ms: floor 0.01, an unlock 6 ms before the drop, and the drop's rise,
+/// a straight line from the floor 0.6 ms before its peak, with `lump`
+/// adding a bump to the rise (#2641).
+fn template(lump: impl Fn(f64) -> f64) -> (Vec<f32>, usize) {
+    let fs = 48_000.0;
+    let origin = (0.016 * fs) as usize;
+    let t: Vec<f32> = (0..(0.02 * fs) as usize)
+        .map(|i| {
+            let ms = (i as f64 - origin as f64) / fs * 1000.0;
+            let unlock = 0.3 * (-((ms + 6.0) / 0.15).powi(2)).exp();
+            let rise = if (-0.6..=0.0).contains(&ms) {
+                1.0 + ms / 0.6
+            } else if ms > 0.0 {
+                (-ms / 0.4).exp()
+            } else {
+                0.0
+            };
+            (0.01 + unlock + rise + lump(ms)) as f32
+        })
+        .collect();
+    (t, origin)
+}
+
+/// Norm 89's acceptance 1c on #2641: a lever-shaped drop with a lower lump
+/// 0.3 ms before its peak and a shallow valley between, above half, reads
+/// bit for bit as today's walk, which walks back from the peak to half
+/// height through any valley above it:
+/// the walk crosses a lump no higher than the drop's peak. No new reason.
+#[test]
+fn a_lower_lump_on_a_drops_rise_is_crossed_as_before() {
+    let fs = 48_000.0;
+    // At -0.3 ms the rise stands at 0.51; the lump lifts it to 0.81 and
+    // leaves a valley at about -0.2 ms a few percent under it.
+    let bump = |ms: f64| 0.4 * (-((ms + 0.3) / 0.04).powi(2)).exp();
+    let (lumpy, origin) = template(bump);
+    let t = moving_average(&lumpy, ((0.0002 * fs) as usize).max(1));
+    let peak = crate::dsp::argmax(&t, origin - 24, origin + 25).unwrap().0;
+    let floor = 0.01;
+    let (a, b) = ((origin as f64 - 0.32e-3 * fs) as usize, (origin as f64 - 0.1e-3 * fs) as usize);
+    let valley = (a..b).map(|i| t[i]).fold(f32::INFINITY, f32::min);
+    let lump = (a - 10..a + 10).map(|i| t[i]).fold(0.0, f32::max);
+    assert!(valley < lump && valley - floor > 0.5 * (t[peak] - floor), "{valley} {lump}");
+    assert!(lump < t[peak], "the lump is lower than the drop's peak");
+    // Today's walk: back from the peak while above half, valleys and all.
+    let half = floor + 0.5 * (t[peak] - floor);
+    let mut i = peak;
+    while t[i - 1] > half {
+        i -= 1;
+    }
+    let today = (i - 1) as f64 + ((half - t[i - 1]) / (t[i] - t[i - 1])) as f64;
+    let e = edges(&lumpy, fs, origin, 0.02).expect("edges");
+    assert!(!e.not_apart);
+    assert_eq!(e.peak, peak);
+    assert_eq!(e.drop.to_bits(), today.to_bits(), "{e:?} {today}");
+    assert!(i < a, "the walk crossed the lump");
+}
+
+/// A window side whose drop was not apart gives no amplitude and is not
+/// culled; its edges are kept for the unlock beat error, it stays so at
+/// any lift, and a lever window with that side is not "unheard" (#2641).
+#[test]
+fn a_side_not_apart_keeps_its_edges_but_no_amplitude() {
+    let side = |not_apart: bool| SideEdges {
+        sound_1: 0.3,
+        edges: Some((-0.0062, -0.0002)),
+        not_apart,
+    };
+    let beats: Vec<Beat> = Vec::new();
+    let cfg = AmplitudeConfig::default();
+    let osc = 0.25;
+    let w = window_of(&beats, (0.0, 2.0), &[Some(side(true)), Some(side(false))], osc, &cfg);
+    assert_eq!(w.even_deg, None);
+    assert!(w.odd_deg.is_some());
+    assert_eq!(w.culled(), [None, None]);
+    assert_eq!(w.not_apart()[0], Some([-6.2, -0.2]));
+    assert!(w.heard(0));
+    assert_eq!(edges_found(&w)[0], Some([-6.2, -0.2]));
+    for lift in [40.0, 52.0, 70.0] {
+        let mut x = w.clone();
+        at_lift(&mut x, osc, 52.0, lift, Escapement::SwissLever);
+        assert_eq!(x.even_deg, None, "{lift}");
+        assert_eq!(x.not_apart(), w.not_apart(), "{lift}");
+    }
+    let mut x = w.clone();
+    x.swap_sides();
+    assert_eq!(x.not_apart(), [None, Some([-6.2, -0.2])]);
+    x.withhold_side(1);
+    assert_eq!(x.not_apart(), [None, None]);
+}
