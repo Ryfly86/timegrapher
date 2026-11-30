@@ -902,6 +902,11 @@ mod tests {
         assert_eq!(app.move_wait(&root), Some(RECORDING_INSIDE));
         app.bench.recording.kept_live = Default::default();
         assert_eq!(app.move_wait(&root), None);
+        app.kept_unwritten_to(&takes.join("kept"));
+        assert_eq!(app.move_wait(&root), Some(RECORDING_INSIDE));
+        app.kept_unwritten_to(&base.join("Elsewhere"));
+        assert_eq!(app.move_wait(&root), None);
+        app.bench.recording.kept_live = Default::default();
         let kept_under = super::super::kept_analysis::kept_under;
         assert!(kept_under(false, Some(&dir), &root));
         assert!(!kept_under(false, Some(&base.join("Elsewhere")), &root));

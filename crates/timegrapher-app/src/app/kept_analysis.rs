@@ -373,6 +373,40 @@ impl TimegrapherApp {
         kept_under(k.writing.is_some(), again, root)
     }
 
+    /// A take kept as its analysis alone whose write failed, to be
+    /// written again into `dest`, for a test: an empty analysis.
+    #[cfg(test)]
+    pub(super) fn kept_unwritten_to(&mut self, dest: &Path) {
+        let log = timegrapher_core::stream::BeatLog {
+            lock_template_kept: false,
+            rate_guessed: false,
+            sample_rate: 48_000,
+            duration_s: 0.0,
+            bph: 28_800,
+            lift_deg: 52.0,
+            escapement: Default::default(),
+            beats: vec![],
+            amplitude_windows: vec![],
+            clipped_beats: vec![],
+            clipped_samples: 0,
+            jumps: vec![],
+            sided: vec![],
+            by_count: vec![],
+            snippets: vec![],
+        };
+        let cfg = timegrapher_core::stream::StreamConfig::default();
+        let stored = analysis_take::from_log(log, &cfg, 2, serde_json::Value::Null);
+        let u = Unwritten {
+            recording: dest.join("recording"),
+            stored: Box::new(stored),
+            companions: Vec::new(),
+            dest: dest.to_path_buf(),
+            total_s: 0.0,
+            metadata: self.session.metadata_snapshot(self.save_metadata()),
+        };
+        self.bench.recording.kept_live.unwritten = Some((u, Instant::now()));
+    }
+
     /// A take kept as its analysis alone being written, for a test.
     #[cfg(test)]
     pub(super) fn kept_writing_of(&mut self, recording: &Path) {
