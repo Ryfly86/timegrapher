@@ -2068,7 +2068,8 @@ takes it holds and their size (a "—" while a take is recorded into it,
 its hover saying why, #2039), with **Show in Finder** (Explorer on
 Windows, File Manager on Linux), **Move Watches…** (into a folder picked,
 asking first; refused while a take in it is recorded, saved, copied in,
-played, or read or waiting to be read for the Watches list, or while
+played, or read or waiting to be read for the Watches list, while a
+report is saved into it or from a take in it (#2754), or while
 saved takes are kept as FLAC, with why shown under the button until the
 cause has passed, #2640, #2644, #2645; while it moves, the Watches list
 reads no more takes; onto another disk it is copied, each file with its
