@@ -332,7 +332,8 @@ fn hours_missing(about: Option<&serde_json::Value>, names: &[String]) -> bool {
 /// computer's time, as takes are named: "2026-10-21 14.32"; as written,
 /// marked UTC, when it can't be read.
 pub(super) fn started_of(about: Option<&serde_json::Value>) -> Option<String> {
-    let u = about?["started_utc"].as_str()?;
+    let u = library::started_utc_of(about?)?;
+    let u = u.as_str();
     Some(watches::local_minute(u).unwrap_or_else(|| {
         let at = u.get(..16).unwrap_or(u).replacen('T', " ", 1);
         format!("{} UTC", at.replace(':', "."))
