@@ -282,3 +282,320 @@ fn a_custom_co_axial_calibre_is_listened_to_as_one() {
     app.cal.user.custom[0].escapement = None;
     assert_eq!(app.escapement(), SwissLever);
 }
+
+/// A take opened as a lever's and read again for the co-axial calibre
+/// picked over it: the whole take beside the Beat Error card is read for
+/// the co-axial too, as its card is, never kept from the lever's read
+/// (#2600). The pick reads the take again at the calibre's beat rate, and
+/// the frames run as the window runs them: escapement, poll, then the
+/// panes.
+#[test]
+fn a_co_axial_picked_over_an_opened_take_reads_its_whole_take_again() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("tg-coax-whole-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let audio = generate(
+        &SynthConfig {
+            bph: 21_600,
+            duration_s: 40.0,
+            beat_error_ms: 0.6,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let path = base.join("coaxial_DU.wav");
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 48_000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut w = hound::WavWriter::create(&path, spec).unwrap();
+    for s in &audio.samples {
+        w.write_sample((s * 20_000.0) as i16).unwrap();
+    }
+    w.finalize().unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.open_recording(&path, false);
+    let ctx = super::tests::themed();
+    // The window's frames until the take is read and its whole take has
+    // come from the background, then 50 more, as a hover read a while
+    // after the pick sees it.
+    let settled = |app: &mut TimegrapherApp| {
+        let start = std::time::Instant::now();
+        let mut after = None::<usize>;
+        loop {
+            app.keep_escapement();
+            app.poll();
+            super::tests::frames(app, &ctx, 1);
+            let read = app.bench.recording.batch.is_none();
+            if let Some(w) = app.whole_take_shown(&ctx).filter(|_| read) {
+                let n = after.get_or_insert(0);
+                *n += 1;
+                if *n > 50 {
+                    return w;
+                }
+            }
+            assert!(start.elapsed().as_secs() < 300, "never read");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    let lever = settled(&mut app);
+    assert_eq!(app.escapement(), SwissLever);
+    let drop = lever.m.beat_error().expect("a lever's beat error");
+    assert!((drop - 0.6).abs() < 0.1, "{drop}");
+    app.pick_calibre("Omega 3861".into());
+    assert_eq!(app.escapement(), CoAxial);
+    // The take read again lands read for the co-axial: before any frame
+    // sets the engine's escapement, so no reading is made for the lever
+    // and thrown away (Vernon 137).
+    let start = std::time::Instant::now();
+    while app.bench.recording.batch.is_some() {
+        app.poll();
+        assert!(start.elapsed().as_secs() < 300, "never read");
+    }
+    let engine = app.bench.recording.live.as_ref().expect("the engine");
+    assert_eq!(engine.config().analysis.amplitude.escapement, CoAxial);
+    let shown = settled(&mut app);
+    // What reading the whole take afresh gives now, for the co-axial.
+    *app.bench.results.whole_take.borrow_mut() = None;
+    let afresh = app.whole_take().expect("the whole take");
+    assert_eq!(
+        afresh.m.beat_error_ms, None,
+        "a co-axial has no drop figure"
+    );
+    assert_eq!(
+        (shown.m.beat_error(), shown.m.beat_error_ms),
+        (afresh.m.beat_error(), afresh.m.beat_error_ms),
+        "the whole take shown is read for the co-axial"
+    );
+    // A lever's calibre at the same beat rate: no new rate reads the take
+    // again, the new escapement does, so its beats are found for the
+    // lever, as a take opened and set to it straight from Not Set reads
+    // (Walter 93).
+    app.pick_calibre("Miyota 8215".into());
+    assert_eq!(app.bench.take.bph, Some(21_600));
+    assert!(app.bench.recording.batch.is_none(), "no new beat rate");
+    app.keep_escapement();
+    assert!(app.bench.recording.batch.is_some(), "read again");
+    let lever_again = settled(&mut app);
+    let engine = app.bench.recording.live.as_ref().expect("the engine");
+    assert_eq!(engine.config().analysis.amplitude.escapement, SwissLever);
+    let mut straight = TimegrapherApp::with_devices(Vec::new(), None);
+    straight.open_recording(&path, false);
+    let _ = settled(&mut straight);
+    straight.pick_calibre("Miyota 8215".into());
+    let straight_whole = settled(&mut straight);
+    let beats = |a: &TimegrapherApp| a.bench.recording.live.as_ref().map(|l| l.beats().len());
+    assert_eq!(beats(&app), beats(&straight));
+    assert_eq!(
+        (lever_again.m.beat_error_ms, lever_again.m.rate_s_per_day),
+        (
+            straight_whole.m.beat_error_ms,
+            straight_whole.m.rate_s_per_day
+        ),
+        "read for the lever as a take set to it straight away"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Each take opened is read for its own escapement from the start, never
+/// the take on show before it: a co-axial calibre's take opened after a
+/// lever's, and a lever's after it (Vernon 137 and Norm 69 on #2670).
+#[test]
+fn a_take_opened_is_read_for_its_own_escapement() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("tg-coax-opens-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let audio = generate(
+        &SynthConfig {
+            bph: 21_600,
+            duration_s: 15.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 48_000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let take = |name: &str, calibre: &str| {
+        let dir = base.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut w = hound::WavWriter::create(dir.join("take_DU.wav"), spec).unwrap();
+        for s in &audio.samples {
+            w.write_sample((s * 20_000.0) as i16).unwrap();
+        }
+        w.finalize().unwrap();
+        let toml = format!(
+            "calibre = \"{calibre}\"\nbph = 21600\n\n[[recording]]\nfile = \"take_DU.wav\"\nposition = \"DU\"\n"
+        );
+        std::fs::write(dir.join("session.toml"), toml).unwrap();
+        dir
+    };
+    let lever = take("lever", "ETA 2824-2");
+    let coaxial = take("coaxial", "Omega 3861");
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    for (dir, escapement) in [
+        (&lever, SwissLever),
+        (&coaxial, CoAxial),
+        (&lever, SwissLever),
+    ] {
+        app.open_recording(dir, false);
+        let start = std::time::Instant::now();
+        while app.bench.recording.batch.is_some() {
+            app.poll();
+            assert!(start.elapsed().as_secs() < 300, "never read");
+        }
+        assert_eq!(app.escapement(), escapement, "{}", dir.display());
+        // As it lands, before any frame sets the engine's escapement.
+        let engine = app.bench.recording.live.as_ref().expect("the engine");
+        let read_for = engine.config().analysis.amplitude.escapement;
+        assert_eq!(read_for, escapement, "{}", dir.display());
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take read beside the one on show, as the Full Wind compare take is
+/// (`read_compare_take`), keeps the escapement its own file gives, either
+/// way round; only a take opened to go on show is read for the escapement
+/// on show (Norm 69 on #2670).
+#[test]
+fn a_take_read_beside_the_one_on_show_keeps_its_own_escapement() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let file = |calibre: &str| Manifest {
+        calibre: Some(calibre.into()),
+        ..Default::default()
+    };
+    let read_for =
+        |s: timegrapher_core::take::EntrySettings| s.stream.analysis.amplitude.escapement;
+    // Not Set on show: a 3861's file reads for a co-axial.
+    assert_eq!(app.escapement(), SwissLever);
+    assert_eq!(read_for(app.entry_settings(&file("Omega 3861"))), CoAxial);
+    assert_eq!(
+        read_for(app.shown_entry_settings(&file("Omega 3861"))),
+        SwissLever
+    );
+    // A 3861 on show: an ETA's file reads for a lever.
+    app.set_calibre("Omega 3861".into());
+    assert_eq!(
+        read_for(app.entry_settings(&file("ETA 2824-2"))),
+        SwissLever
+    );
+    assert_eq!(
+        read_for(app.shown_entry_settings(&file("ETA 2824-2"))),
+        CoAxial
+    );
+}
+
+/// A custom calibre's escapement changed in place while its take is on
+/// show: the engine reads for the new one and the whole take kept from
+/// the old is read again (`keep_escapement` moves the revision, #2600;
+/// Vernon 137).
+#[test]
+fn an_escapement_changed_in_place_reads_the_whole_take_again() {
+    let mut app = super::tests::synthetic(30.0, 5.0);
+    let mut c = crate::calibre_ui::custom("Bench CA", []);
+    c.bph = Some(28_800);
+    app.cal.user.custom.push(c);
+    app.set_calibre("Bench CA".into());
+    app.keep_escapement();
+    assert_eq!(app.escapement(), SwissLever);
+    let lever = app.whole_take().expect("the whole take");
+    assert!(lever.m.beat_error_ms.is_some(), "a lever's drop figure");
+    app.cal.user.custom[0].escapement =
+        timegrapher_core::calibres::Escapement::added_by_you("co-axial");
+    assert_eq!(app.escapement(), CoAxial);
+    app.keep_escapement();
+    let coaxial = app.whole_take().expect("the whole take");
+    assert_eq!(coaxial.m.beat_error_ms, None, "read again for the co-axial");
+}
+
+/// An escapement changed while the take on show is being read again:
+/// the reading under way holds no engine yet, so it is let land, and
+/// exactly one reading follows, landing on the escapement on show (Vernon
+/// 137 on #2670).
+#[test]
+fn a_reading_under_way_is_for_the_escapement_on_show() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("tg-coax-under-way-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let audio = generate(
+        &SynthConfig {
+            bph: 21_600,
+            duration_s: 20.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let path = base.join("under_way_DU.wav");
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 48_000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut w = hound::WavWriter::create(&path, spec).unwrap();
+    for s in &audio.samples {
+        w.write_sample((s * 20_000.0) as i16).unwrap();
+    }
+    w.finalize().unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.open_recording(&path, false);
+    let start = std::time::Instant::now();
+    while app.bench.recording.batch.is_some() {
+        app.poll();
+        assert!(start.elapsed().as_secs() < 300, "never read");
+    }
+    let cancel = |app: &TimegrapherApp| {
+        let b = app
+            .bench
+            .recording
+            .batch
+            .as_ref()
+            .expect("a reading under way");
+        b.cancel.clone()
+    };
+    // Auto to 21600: the take is read again, for the co-axial on show.
+    app.pick_calibre("Omega 3861".into());
+    let coaxial = cancel(&app);
+    for _ in 0..5 {
+        app.keep_escapement();
+        assert!(std::sync::Arc::ptr_eq(&coaxial, &cancel(&app)), "let be");
+    }
+    // A lever at the same rate while it is under way: it lands, then the
+    // take is read once more, for the lever.
+    app.pick_calibre("Miyota 8215".into());
+    assert!(app.bench.recording.live.is_none(), "no engine while read");
+    for _ in 0..5 {
+        app.keep_escapement();
+        assert!(std::sync::Arc::ptr_eq(&coaxial, &cancel(&app)), "let be");
+    }
+    let land = |app: &mut TimegrapherApp| {
+        let start = std::time::Instant::now();
+        while app.bench.recording.batch.is_some() {
+            app.poll();
+            assert!(start.elapsed().as_secs() < 300, "never read");
+        }
+    };
+    land(&mut app);
+    app.keep_escapement();
+    let lever = cancel(&app);
+    for _ in 0..5 {
+        app.keep_escapement();
+        assert!(std::sync::Arc::ptr_eq(&lever, &cancel(&app)), "let be");
+    }
+    land(&mut app);
+    let engine = app.bench.recording.live.as_ref().expect("the engine");
+    assert_eq!(engine.config().analysis.amplitude.escapement, SwissLever);
+    app.keep_escapement();
+    assert!(app.bench.recording.batch.is_none(), "no third reading");
+    let _ = std::fs::remove_dir_all(&base);
+}
