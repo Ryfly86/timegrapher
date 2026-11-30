@@ -792,6 +792,21 @@ impl TimegrapherApp {
         ui.add_space(theme::GAP - ui.spacing().item_spacing.y);
     }
 
+    /// Move To… on the unsaved `what` in `dir`, into the folder `parent`
+    /// picked; not into the Watches folder while it moves (#2718).
+    pub(super) fn move_kept_into(&mut self, dir: &Path, parent: &Path, what: &str) {
+        if self.moving_refuses(parent) {
+            return;
+        }
+        match move_kept(dir, parent) {
+            Ok(to) => {
+                self.bench.keeping.kept.retain(|k| k.dir != dir);
+                self.info_msg(format!("Moved the unsaved {what} to {}.", to.display()));
+            }
+            Err(e) => self.error(e),
+        }
+    }
+
     /// Sound kept from an earlier session that was never saved: Open,
     /// Move To… or Delete…, one kept recording at a time.
     pub(super) fn kept_notice(&mut self, ui: &mut egui::Ui) {
@@ -838,17 +853,7 @@ impl TimegrapherApp {
             let what = k.what();
             let dir = k.dir.clone();
             self.pick(Picker::one(d, Pick::Folder, move |a, parent| {
-                // Not into the Watches folder while it moves (#2718).
-                if a.moving_refuses(&parent) {
-                    return;
-                }
-                match move_kept(&dir, &parent) {
-                    Ok(to) => {
-                        a.bench.keeping.kept.retain(|k| k.dir != dir);
-                        a.info_msg(format!("Moved the unsaved {what} to {}.", to.display()));
-                    }
-                    Err(e) => a.error(e),
-                }
+                a.move_kept_into(&dir, &parent, what)
             }));
         } else if delete {
             self.bench.keeping.kept_delete_ask = Some(k.dir.clone());

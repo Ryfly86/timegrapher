@@ -63,6 +63,12 @@ struct Unwritten {
     metadata: crate::session::MetadataSnapshot,
 }
 
+/// [`TimegrapherApp::kept_saving_under`]: a write under way (wherever it
+/// goes), or one waiting to be tried again into `again`, under `root`.
+pub(super) fn kept_under(writing: bool, again: Option<&Path>, root: &Path) -> bool {
+    writing || again.is_some_and(|d| d.starts_with(root))
+}
+
 /// How a write went, with what it was written from.
 type Written = (Result<PathBuf, String>, Option<Unwritten>);
 
@@ -363,7 +369,15 @@ impl TimegrapherApp {
     /// (#2718).
     pub(super) fn kept_saving_under(&self, root: &Path) -> bool {
         let k = &self.bench.recording.kept_live;
-        k.writing.is_some() || (k.unwritten.as_ref()).is_some_and(|(u, _)| u.dest.starts_with(root))
+        let again = k.unwritten.as_ref().map(|(u, _)| u.dest.as_path());
+        kept_under(k.writing.is_some(), again, root)
+    }
+
+    /// A take kept as its analysis alone being written, for a test.
+    #[cfg(test)]
+    pub(super) fn kept_writing_of(&mut self, recording: &Path) {
+        let rx = std::sync::mpsc::channel().1;
+        self.bench.recording.kept_live.writing = Some((rx, recording.to_path_buf()));
     }
 
     /// Whether a take kept as its analysis alone is being written, for

@@ -757,10 +757,6 @@ impl TimegrapherApp {
         let Some((takes, started)) = self.reserve_take_start() else {
             return;
         };
-        // Nothing claimed or written in the Watches folder while it moves.
-        if self.moving_refuses(&takes) {
-            return;
-        }
         // Read as it came: kept as its analysis alone.
         if self.kept_running() {
             return self.save_kept(library::power_reserve_take_dir(&takes, &started));

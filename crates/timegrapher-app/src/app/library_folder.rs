@@ -268,7 +268,7 @@ impl TimegrapherApp {
             i.events
                 .iter()
                 .any(|e| matches!(e, egui::Event::WindowFocused(true)))
-        });
+        }) && self.bench.keeping.library_moving.is_none();
         if back {
             self.scan_library();
         }
@@ -896,6 +896,16 @@ mod tests {
         app.test_read_of(&base.join("Elsewhere"));
         assert_eq!(app.move_wait(&root), None);
         app.bench.results.bg.test_read = None;
+        // A test's take kept as its analysis alone being written, wherever
+        // it goes; or one waiting to be written again into the folder.
+        app.kept_writing_of(&base.join("Recording"));
+        assert_eq!(app.move_wait(&root), Some(RECORDING_INSIDE));
+        app.bench.recording.kept_live = Default::default();
+        assert_eq!(app.move_wait(&root), None);
+        let kept_under = super::super::kept_analysis::kept_under;
+        assert!(kept_under(false, Some(&dir), &root));
+        assert!(!kept_under(false, Some(&base.join("Elsewhere")), &root));
+        assert!(!kept_under(false, None, &root));
         // The take opened, a stretch masked, then the move starts.
         app.bench.keeping.opened_path = dir.display().to_string();
         app.bench.take.opened_masks = Some(Vec::new());
@@ -925,6 +935,12 @@ mod tests {
         said(&mut app);
         app.start_analysis_save(&takes);
         said(&mut app);
+        // Unsaved sound moved into it: refused, left where it is.
+        let unsaved = base.join("Unsaved").join("s");
+        std::fs::create_dir_all(&unsaved).unwrap();
+        app.move_kept_into(&unsaved, &takes, "recording");
+        said(&mut app);
+        assert!(unsaved.is_dir());
         app.scan_library();
         assert_eq!(std::fs::read(&file).unwrap(), before, "nothing written");
         assert_eq!(std::fs::read(&cache).unwrap(), listed, "nor scanned");
