@@ -532,7 +532,7 @@ mod tests {
             events: vec![egui::Event::PointerMoved(at), button(true), button(false)],
             ..crate::app::tests::screen()
         };
-        ctx.run(input, |ctx| draw(&mut app, ctx));
+        let _ = ctx.run(input, |ctx| draw(&mut app, ctx));
         assert_eq!(app.bench.recording.device, None, "the pick moved");
         assert!(tx.send(Err("a hangs".into())).is_err(), "\"a\" let go");
         assert!(!app.opening_input());
