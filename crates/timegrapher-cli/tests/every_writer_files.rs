@@ -385,9 +385,11 @@ fn entries(dir: &Path) -> Vec<PathBuf> {
 
 /// A second `record --watch` while a first holds the library's lock is
 /// refused, says so, and leaves no folder behind; the first is kept
-/// (#2750, Norm 104 on #2751). The first is played back in real time
-/// and ended by its stop file, so it holds the lock all the while the
-/// second tries: the outcome is not a matter of timing.
+/// (#2750, Norm 104 on #2751). The first is played back in real time,
+/// so it holds the lock for its 20 s of sound unless its stop file ends
+/// it sooner; the second is refused within its first second. The first
+/// is checked to be still running once the second ends, so a runner too
+/// slow for that fails saying so.
 #[test]
 fn a_record_refused_by_the_librarys_lock_leaves_no_folder() {
     let dir = scratch("refused-record");
@@ -436,6 +438,11 @@ fn a_record_refused_by_the_librarys_lock_leaves_no_folder() {
     let second = record(&[]);
     let second: Vec<&std::ffi::OsStr> = second.iter().map(AsRef::as_ref).collect();
     let second = start(&config, &second).wait_with_output().unwrap();
+    let mut first = first;
+    assert!(
+        first.try_wait().unwrap().is_none(),
+        "the first record ended before the second was refused: too slow a runner"
+    );
     let err = String::from_utf8_lossy(&second.stderr);
     assert!(
         !second.status.success(),
