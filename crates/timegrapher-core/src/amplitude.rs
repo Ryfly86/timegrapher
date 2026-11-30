@@ -105,7 +105,11 @@ fn edges_after(
     // the origin; a louder sound before the drop is never taken for it
     // (#2641, Norm's ruling).
     let snap = (crate::beats::DROP_SNAP_S * fs).round() as usize;
-    let (peak, peak_v) = crate::dsp::argmax(&t, origin.saturating_sub(snap), origin + snap + 1)?;
+    let (peak, _) = crate::dsp::argmax(&t, origin.saturating_sub(snap), origin + snap + 1)?;
+    // Where that point is the window's end with the template still
+    // rising past it, the drop's peak lies just beyond: climb to it.
+    let peak = climb(&t, peak);
+    let peak_v = t[peak];
     let quiet = (FLOOR_S * fs) as usize;
     let mut floor_v = t[..quiet.min(t.len())].to_vec();
     let floor = median_f32(&mut floor_v);
@@ -146,6 +150,17 @@ fn edges_after(
         floor,
         not_apart,
     })
+}
+
+/// The local maximum of `t` reached by climbing from `i`, either way.
+fn climb(t: &[f32], mut i: usize) -> usize {
+    while i > 0 && t[i - 1] > t[i] {
+        i -= 1;
+    }
+    while i + 1 < t.len() && t[i + 1] > t[i] {
+        i += 1;
+    }
+    i
 }
 
 /// The drop's edge on the smoothed template `t` whose drop peaks at

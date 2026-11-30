@@ -303,6 +303,22 @@ fn a_lower_lump_on_a_drops_rise_is_crossed_as_before() {
     assert!(i < a, "the walk crossed the lump");
 }
 
+/// Where the beat time sits more than `DROP_SNAP_S` after the drop's
+/// peak, the window's end lands on the drop's fall: the edge climbs to the
+/// peak and reads as from the beat time itself, not as a louder sound
+/// before the drop (#2641).
+#[test]
+fn a_peak_just_outside_the_snap_window_is_climbed_to() {
+    let fs = 48_000.0;
+    let (t, origin) = template(|_| 0.0);
+    let at = edges(&t, fs, origin, 0.02).expect("edges");
+    let late = origin + (0.0006 * fs) as usize;
+    let e = edges(&t, fs, late, 0.02).expect("edges");
+    assert!(!e.not_apart, "{e:?}");
+    assert_eq!(e.peak, at.peak);
+    assert_eq!(e.drop.to_bits(), at.drop.to_bits(), "{e:?} {at:?}");
+}
+
 /// A window side whose drop was not apart gives no amplitude and is not
 /// culled; its edges are kept for the unlock beat error, it stays so at
 /// any lift, and a lever window with that side is not "unheard" (#2641).
