@@ -1260,3 +1260,23 @@ fn equal_amplitudes_make_the_fuller_wound_test_the_fuller_everywhere() {
         }
     }
 }
+
+/// A test whose mean amplitude is not finite counts as having none, so
+/// Compare With gives one comparison in either order (Norm 102, #2747).
+#[test]
+fn a_non_finite_amplitude_is_no_amplitude_in_either_order() {
+    let (full, mut low) = states(&mut Rng::new(23), &BASE);
+    low.points[0].amplitude_deg = Some(f64::NAN);
+    assert!(side(&low).amplitude_deg.is_some_and(f64::is_nan));
+    assert!(is_fuller(&full, &low) && !is_fuller(&low, &full));
+    let (c, a_full) = compare_pair(&full, &low, None);
+    let (d, b_full) = compare_pair(&low, &full, None);
+    assert!(a_full && !b_full);
+    assert_eq!((c.full.wind_h, c.low.wind_h), (d.full.wind_h, d.low.wind_h));
+    assert_eq!((c.full.wind_h, c.low.wind_h), (full.wind_h, low.wind_h));
+    assert_eq!(c.text, d.text);
+    // Both not finite: a tie, broken by wind as with neither.
+    let mut other = full.clone();
+    other.points[0].amplitude_deg = Some(f64::INFINITY);
+    assert!(is_fuller(&other, &low) && !is_fuller(&low, &other));
+}
