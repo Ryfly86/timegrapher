@@ -565,6 +565,9 @@ impl TimegrapherApp {
     pub(super) fn can_save_analysis(&self) -> bool {
         self.session.allows(Action::Save)
             && !self.running()
+            // The session on show goes once the next one's input opens
+            // (#2726, Felix 136).
+            && !self.opening_input()
             && self.bench.keeping.analysis_save.is_none()
             && self.session.recorder.is_some()
     }

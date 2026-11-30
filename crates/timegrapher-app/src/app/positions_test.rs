@@ -64,6 +64,19 @@ impl TimegrapherApp {
                 }
             }
         }
+        // The test begins once the input has opened, off the frame (#2698).
+        self.when_opened(move |a| a.begin_guided_test(kind, half, fresh));
+    }
+
+    /// The guided test of `kind` (with `half`, as [`Self::start_guided_test`])
+    /// begins on the input listening; `fresh` when this Start began the
+    /// take. Nothing when the input didn't open.
+    fn begin_guided_test(
+        &mut self,
+        kind: guided::Kind,
+        half: Option<guided::FullWind>,
+        fresh: bool,
+    ) {
         if !self.running() {
             return;
         }

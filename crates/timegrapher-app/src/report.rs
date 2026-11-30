@@ -9,6 +9,7 @@
 //! offered. Nothing is sent anywhere: the app opens the GitHub form and the
 //! person attaches the zip.
 
+use crate::away::Away;
 use crate::theme::{DialogButton, Role};
 use crate::{applog, theme};
 use eframe::egui::{self, RichText, Sense, Vec2};
@@ -171,7 +172,7 @@ pub struct ReportDialog {
     /// The handles, seconds into the clip.
     trim: (f64, f64),
     dragging: Option<usize>,
-    player: Option<capture::Playback>,
+    player: Option<Player>,
     player_error: Option<String>,
     saving: Option<Receiver<Saved>>,
     result: Option<Saved>,
@@ -241,9 +242,7 @@ impl ReportDialog {
         if self.include && self.clip.is_none() && self.source.is_some() {
             self.load();
         }
-        if self.player.as_ref().is_some_and(|p| p.finished()) {
-            self.player = None;
-        }
+        self.take_player();
         if self.player.is_some() {
             ctx.request_repaint_after(Duration::from_millis(30));
         }
@@ -610,7 +609,7 @@ impl ReportDialog {
             let grip = egui::Rect::from_center_size(egui::pos2(x, mid), Vec2::new(8.0, 22.0));
             painter.rect_filled(grip, 3.0, pal.accent);
         }
-        if let Some(p) = &self.player {
+        if let Some(Player::Playing(p)) = &self.player {
             let x = x_of(self.trim.0 + p.position_s());
             painter.line_segment(
                 [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
@@ -698,12 +697,38 @@ impl ReportDialog {
     }
 }
 
+/// The part between the handles played: its output still opening, off
+/// the frame (#2698), or playing. Letting go of either stops it.
+enum Player {
+    Opening(Away<Result<capture::Playback, String>>),
+    Playing(capture::Playback),
+}
+
+impl ReportDialog {
+    /// The output opened, or why it didn't, once the sound system has
+    /// answered; nothing once the sound has played to its end.
+    fn take_player(&mut self) {
+        match &self.player {
+            Some(Player::Opening(away)) => match away.answer().map(|r| r.and_then(|r| r)) {
+                Some(Ok(p)) => self.player = Some(Player::Playing(p)),
+                Some(Err(e)) => {
+                    self.player = None;
+                    self.player_error = Some(e);
+                }
+                None => {}
+            },
+            Some(Player::Playing(p)) if p.finished() => self.player = None,
+            _ => {}
+        }
+    }
+}
+
 /// Play or Stop for the part between the handles, and what it keeps.
 fn play_row(
     ui: &mut egui::Ui,
     clip: &Clip,
     trim: (f64, f64),
-    player: &mut Option<capture::Playback>,
+    player: &mut Option<Player>,
     player_error: &mut Option<String>,
 ) {
     let pal = theme::pal(ui);
@@ -720,13 +745,13 @@ fn play_row(
                 let rate = clip.rate as f64;
                 let a = (trim.0 * rate) as usize;
                 let b = ((trim.1 * rate) as usize).min(clip.mono.len());
-                match capture::play(Arc::new(clip.mono[a..b].to_vec()), clip.rate) {
-                    Ok(p) => {
-                        *player = Some(p);
-                        *player_error = None;
-                    }
-                    Err(e) => *player_error = Some(e),
-                }
+                let (sound, rate) = (Arc::new(clip.mono[a..b].to_vec()), clip.rate);
+                // Off the frame: the sound system can take seconds to
+                // answer, or never answer (#2698).
+                *player = Some(Player::Opening(Away::run("open output", move || {
+                    capture::play(sound, rate)
+                })));
+                *player_error = None;
             }
         }
         let kept = trim.1 - trim.0;
