@@ -410,22 +410,23 @@ pub struct Timing {
 }
 
 /// What a press in the Quartz Correction section asks for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum QuartzAct {
     /// Keep the clock as timed for the input listening.
     Keep,
-    /// Forget the input's kept clock.
-    Forget(String),
+    /// Forget this kept clock.
+    Forget(DeviceClock),
 }
 
 /// The Quartz Correction section: the input listening timed against the
 /// computer's clock, with Keep once it is, then each input's kept clock
-/// error, with Forget beside it; `current` is the input listening,
-/// marked. `store` is the list as last read, or why it couldn't be.
+/// error, with Forget beside it; `current` is the input listening, by
+/// name, with the clock kept for it, marked. `store` is the list as last
+/// read, or why it couldn't be.
 pub fn quartz_section(
     ui: &mut egui::Ui,
     store: &Result<ClockStore, String>,
-    current: Option<&str>,
+    current: Option<(&str, Option<&DeviceClock>)>,
     timing: Option<&Timing>,
 ) -> Option<QuartzAct> {
     let pal = theme::pal(ui);
@@ -450,7 +451,8 @@ pub fn quartz_section(
                 return;
             }
         };
-        let none_now = current.filter(|d| store.get(d).is_none());
+        let none_now = current.filter(|c| c.1.is_none()).map(|c| c.0);
+        let kept_now = current.and_then(|c| c.1);
         let none_words = match (none_now, store.devices.is_empty()) {
             (Some(now), _) => Some(format!(
                 "None kept for \"{now}\", the input listening. Once it is timed above, Keep \
@@ -469,8 +471,9 @@ pub fn quartz_section(
             });
         }
         for c in &store.devices {
-            if kept_row(g, c, current) {
-                act = Some(QuartzAct::Forget(c.device.clone()));
+            let listening = kept_now.is_some_and(|k| k.input() == c.input());
+            if kept_row(g, c, &store.label(c), listening) {
+                act = Some(QuartzAct::Forget(c.clone()));
             }
         }
     });
@@ -526,14 +529,14 @@ fn timing_row(g: &mut theme::Group<'_>, t: &Timing) -> bool {
     keep
 }
 
-/// One input's kept clock `c`, marked where it is the one listening
-/// (`current`): true when Forget is pressed.
-fn kept_row(g: &mut theme::Group<'_>, c: &DeviceClock, current: Option<&str>) -> bool {
+/// One input's kept clock `c`, its input named as `label`, marked where
+/// it is the one `listening`: true when Forget is pressed.
+fn kept_row(g: &mut theme::Group<'_>, c: &DeviceClock, label: &str, listening: bool) -> bool {
     let mut forget = false;
-    let name = if Some(c.device.as_str()) == current {
-        format!("{}  (listening)", c.device)
+    let name = if listening {
+        format!("{label}  (listening)")
     } else {
-        c.device.clone()
+        label.to_string()
     };
     let over = if c.span_s > 0.0 {
         format!(" over {}", length_text(c.span_s))
@@ -560,10 +563,9 @@ fn kept_row(g: &mut theme::Group<'_>, c: &DeviceClock, current: Option<&str>) ->
         if ui
             .button("Forget")
             .on_hover_text(format!(
-                "Stop correcting rates from \"{}\": they are read on its own clock \
+                "Stop correcting rates from \"{label}\": they are read on its own clock \
                  again until it is timed and kept afresh. The command line and the \
-                 MCP server forget it too.",
-                c.device
+                 MCP server forget it too."
             ))
             .clicked()
         {
@@ -615,7 +617,12 @@ mod tests {
         let draw = |timing: &Timing| {
             let out = ctx.run(egui::RawInput::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    quartz_section(ui, &Ok(ClockStore::default()), Some("mic"), Some(timing));
+                    quartz_section(
+                        ui,
+                        &Ok(ClockStore::default()),
+                        Some(("mic", None)),
+                        Some(timing),
+                    );
                 });
             });
             out.shapes

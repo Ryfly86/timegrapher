@@ -439,21 +439,16 @@ impl TimegrapherApp {
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         self.microphone_page(ui);
-                        let listening = self
-                            .bench
-                            .recording
-                            .clock_track
-                            .as_ref()
-                            .map(|t| t.device.clone());
+                        let listening = self.listening_kept();
                         let timing = self.clock_timing();
                         match settings_window::quartz_section(
                             ui,
                             &self.kept_clocks,
-                            listening.as_deref(),
+                            listening.as_ref().map(|(n, k)| (n.as_str(), k.as_ref())),
                             timing.as_ref(),
                         ) {
-                            Some(settings_window::QuartzAct::Forget(device)) => {
-                                self.forget_ask = Some(device);
+                            Some(settings_window::QuartzAct::Forget(kept)) => {
+                                self.forget_ask = Some(kept);
                             }
                             Some(settings_window::QuartzAct::Keep) => {
                                 self.keep_clock();
@@ -568,14 +563,13 @@ impl TimegrapherApp {
     /// Forget asks first, saying what is lost: the kept clock took 20
     /// minutes or more of listening to measure.
     fn forget_dialog(&mut self, ctx: &egui::Context) {
-        let Some(device) = self.forget_ask.clone() else {
+        let Some(asked) = self.forget_ask.clone() else {
             return;
         };
-        let kept = self
-            .kept_clocks
-            .as_ref()
-            .ok()
-            .and_then(|s| s.get(&device))
+        let store = self.kept_clocks.as_ref().ok();
+        let device = store.map_or_else(|| asked.device.clone(), |s| s.label(&asked));
+        let kept = store
+            .and_then(|s| s.devices.iter().find(|d| d.input() == asked.input()))
             .cloned();
         let mut choice = None;
         let modal = theme::sheet(egui::Id::new("forget clock")).show(ctx, |ui| {
@@ -613,7 +607,7 @@ impl TimegrapherApp {
         if let Some(go) = dialogs::yes_no(choice, &modal) {
             self.forget_ask = None;
             if go {
-                self.forget_clock(&device);
+                self.forget_clock(&asked);
             }
         }
     }
@@ -719,11 +713,27 @@ impl TimegrapherApp {
         });
     }
 
-    /// Forget the kept clock of `device`: its rates are read on its own
+    /// The input listening, by name, with the clock kept for it in the
+    /// list as last read ([`clockstore::ClockStore::for_input`]).
+    pub(super) fn listening_kept(&self) -> Option<(String, Option<clockstore::DeviceClock>)> {
+        let input = self.bench.recording.clock_track.as_ref()?.input();
+        let kept = self
+            .kept_clocks
+            .as_ref()
+            .ok()
+            .and_then(|s| s.for_input(&input, self.has_twin(&input)).clock().cloned());
+        Some((input.name, kept))
+    }
+
+    /// Forget the kept clock `kept`: its input's rates are read on its own
     /// clock again, here and for the command line and the MCP server.
-    pub(super) fn forget_clock(&mut self, device: &str) {
+    pub(super) fn forget_clock(&mut self, kept: &clockstore::DeviceClock) {
+        let device = match &self.kept_clocks {
+            Ok(s) => s.label(kept),
+            Err(_) => kept.device.clone(),
+        };
         let forgot = clockstore::ClockStore::update(|s| {
-            s.remove(device);
+            s.remove_input(kept);
             Ok(())
         });
         match forgot {
@@ -735,7 +745,7 @@ impl TimegrapherApp {
                     .recording
                     .clock
                     .as_ref()
-                    .is_some_and(|c| c.device == device)
+                    .is_some_and(|c| c.input() == kept.input())
                 {
                     self.put_input_clock(None);
                 }

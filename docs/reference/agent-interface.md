@@ -253,13 +253,26 @@ Keeps each input's clock error in `clocks.json` (schema
 `timegrapher.clocks/2`) in the settings folder: `$TIMEGRAPHER_CONFIG_DIR`,
 else `~/.config/timegrapher` on Linux, `~/Library/Application
 Support/timegrapher` on macOS, `%APPDATA%\timegrapher` on Windows. Each
-entry is `device`, `ppm` (positive: the card runs fast, so uncorrected
+entry is `device`, `id` (the input's endpoint id as `devices` lists it,
+when it was measured on one; left out for an entry kept by name alone),
+`ppm` (positive: the card runs fast, so uncorrected
 rates read slow by `ppm` × 0.0864 s/d), `ppm_sd`, `span_s`, `measured_utc` and
 `source` (`measure`, `log` or `set`). `measure` listens (nothing need be on
 the microphone) and fits the audio that arrives against the system clock,
 which must be kept by NTP; 20 minutes gives about ±0.3 ppm. `from-log`
 takes the error from a recording's clock log. Neither stores anything
 without `--save`.
+
+An input is told apart by its endpoint id (#2406): two inputs of one name
+(two of the same USB adapter) each keep their own entry, and an entry kept
+for one endpoint is never used for another. An entry kept by name alone
+(`set`, `from-log`, or measured before #2406) is used for an input of
+that name, except by the app while another listed input shares the name. A recording whose
+`session.json` names no `device_id` (made before #2406) takes the one entry
+of its name, and none when entries are kept for several inputs of that
+name. `forget` takes the name, or the id where two entries share a name.
+On Linux, two cards of one name get their ids in the order they were
+plugged in.
 
 A store written before #657 (`timegrapher.clocks/1`, `ppm` positive when
 the card was slow) is read with each `ppm`'s sign changed, and saved back

@@ -900,7 +900,8 @@ enum ClockAction {
     },
     /// Remove an input's stored correction.
     Forget {
-        /// The input, as `devices` names it.
+        /// The input, as `devices` names it, or its id where two inputs
+        /// share a name.
         device: String,
     },
 }

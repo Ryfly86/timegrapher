@@ -126,6 +126,9 @@ pub struct Note {
 struct SessionFile<'a> {
     #[serde(flatten)]
     info: &'a SessionInfo,
+    /// The input's endpoint id, beside its name `device` (#2406).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device_id: Option<&'a str>,
     /// The position it started in; `position` is the latest (#2397).
     first_position: &'a str,
     started_utc: &'a str,
@@ -261,6 +264,8 @@ pub struct Recorder {
     glitch: glitch_gap::GlitchGap,
     /// The input listened to after the pause, when it was named.
     resumed_on: Option<String>,
+    /// The input's endpoint id ([`Recorder::on_endpoint`]).
+    device_id: Option<String>,
     breaks: Vec<Break>,
     notes: Vec<Note>,
     /// The folder name the first copy was saved under, so Save Again lands
@@ -378,6 +383,7 @@ impl Recorder {
             lost_s: None,
             glitch: Default::default(),
             resumed_on: None,
+            device_id: None,
             breaks: Vec::new(),
             notes: Vec::new(),
             saved_name: None,
@@ -396,6 +402,14 @@ impl Recorder {
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// Name the endpoint id of the input listened to, as `session.json`'s
+    /// `device_id`, so the take's input is told from another of the same
+    /// name (#2406). None (a file) leaves it out.
+    pub fn on_endpoint(&mut self, id: Option<String>) -> io::Result<()> {
+        self.device_id = id;
+        self.write_session(None, None)
     }
 
     /// Write none of the sound from the start: the recording keeps its
@@ -688,6 +702,7 @@ impl Recorder {
             .collect();
         let f = SessionFile {
             info: &self.info,
+            device_id: self.device_id.as_deref(),
             first_position: &self.first_position,
             started_utc: &self.started_utc,
             ended_utc: ended,

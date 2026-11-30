@@ -831,10 +831,11 @@ impl SettingFrom {
 
 /// The correction stored for the input `file` was recorded on
 /// ([`crate::clockstore::recorded_device`]), from the user's store; `None`
-/// when the recording names no input or none is stored for it.
+/// when the recording names no input or none is known to be its own.
 pub fn stored_correction(file: &Path) -> Result<Option<crate::clockstore::DeviceClock>, String> {
-    let store = crate::clockstore::ClockStore::load()?;
-    Ok(crate::clockstore::recorded_device(file).and_then(|d| store.get(&d).cloned()))
+    let s = crate::clockstore::ClockStore::load()?;
+    Ok(crate::clockstore::recorded_device(file)
+        .and_then(|d| s.for_input(&d, false).clock().cloned()))
 }
 
 /// The correction to apply to a recording: `card_ppm` when given, else

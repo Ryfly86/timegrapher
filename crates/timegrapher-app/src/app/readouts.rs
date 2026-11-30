@@ -1560,7 +1560,8 @@ impl TimegrapherApp {
             fit,
             timegrapher_core::recorder::utc(std::time::SystemTime::now()),
             "measure",
-        );
+        )
+        .with_id(t.id.clone());
         let saved = clockstore::ClockStore::update(|s| {
             s.set(d.clone());
             Ok(())

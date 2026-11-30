@@ -380,13 +380,14 @@ impl TimegrapherApp {
         self.open_input_for(rate, OpenFor::Resume);
     }
 
-    /// Why the paused session can't carry on with the input `label` (shown
-    /// in the microphone menu as `shown`) opened at `sample_rate`: another
-    /// sample rate, or another input, whose clock correction and clock
-    /// measurement aren't this session's.
+    /// Why the paused session can't carry on with `input` (shown in the
+    /// microphone menu as `shown`) opened at `sample_rate`: another sample
+    /// rate, or another input (by endpoint id where both are known, so a
+    /// twin of the same name is another too, #2406), whose clock
+    /// correction and clock measurement aren't this session's.
     pub(super) fn resume_refusal(
         &self,
-        label: &str,
+        input: &clockstore::InputId,
         shown: &str,
         sample_rate: u32,
     ) -> Option<String> {
@@ -400,7 +401,7 @@ impl TimegrapherApp {
         }
         let track = self.bench.recording.clock_track.as_ref()?;
         let first = &track.shown;
-        (track.device != label).then(|| {
+        (!track.input().same(input)).then(|| {
             format!(
                 "This session was listening to {first}, and its sound is timed by that input's \
                  clock, so it can't carry on with {shown}. Choose {first} to carry on, or press \

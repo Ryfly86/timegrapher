@@ -18,6 +18,7 @@ fn a_recording_takes_the_correction_stored_for_its_input() {
     let mut store = ClockStore::default();
     store.set(DeviceClock {
         device: "USB Mic".into(),
+        id: None,
         ppm: 12.5,
         ppm_sd: Some(0.1),
         span_s: 600.0,
