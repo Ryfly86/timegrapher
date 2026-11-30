@@ -1084,15 +1084,16 @@ mod tests {
         w.readings.iter().cloned().collect()
     }
 
-    /// Wait until `n` readings wait on the reading thread.
-    fn wait_queued(x: &TakeReadings, n: usize) {
+    /// Wait until the readings waiting on the reading thread are `want`,
+    /// in order: a count alone could pass on the way there (Trevor 151).
+    fn wait_queued(x: &TakeReadings, want: &[(PathBuf, ReadingsRevision)]) {
         for _ in 0..500 {
-            if queued(x).len() == n {
+            if queued(x) == want {
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        panic!("{} queued, not {n}", queued(x).len());
+        assert_eq!(queued(x), want);
     }
 
     /// A take asked again while it still waits to be read (the library is
@@ -1114,21 +1115,20 @@ mod tests {
         for d in [&a, &b, &c] {
             x.want(d, &one, &ctx);
         }
-        wait_queued(&x, 2);
+        wait_queued(&x, &[(b.clone(), one.clone()), (c.clone(), one.clone())]);
         // Settings opens: the library is read again, and every take asked
         // for again.
         for d in [&a, &b, &c] {
             x.want(d, &two, &ctx);
         }
         // a, being read, is read again after; b and c wait where they were.
-        wait_queued(&x, 3);
-        assert_eq!(
-            queued(&x),
-            [
+        wait_queued(
+            &x,
+            &[
                 (b.clone(), two.clone()),
                 (c.clone(), two.clone()),
-                (a.clone(), two.clone())
-            ]
+                (a.clone(), two.clone()),
+            ],
         );
         drop(guard);
         x.wait();
