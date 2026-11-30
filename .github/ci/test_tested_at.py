@@ -100,6 +100,32 @@ class Rule(unittest.TestCase):
                 self.assertEqual(out.read(), "macos_tested_at=\n", env)
 
 
+class OnlyOnAPush(unittest.TestCase):
+    def run_main(self, env):
+        import io, os, contextlib, tempfile
+        with tempfile.NamedTemporaryFile("r+") as out:
+            old = dict(os.environ)
+            real = tested_at.Api.get
+            # An API that would name the head: only the event can say no.
+            tested_at.Api.get = lambda self, path: FakeApi().get(path)
+            os.environ.clear()
+            os.environ.update(env, GITHUB_OUTPUT=out.name)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    tested_at.main()
+            finally:
+                tested_at.Api.get = real
+                os.environ.clear()
+                os.environ.update(old)
+            return out.read()
+
+    def test_the_event_decides_even_when_the_head_passed(self):
+        base = {"REPO": "x/y", "GH_TOKEN": "", "SHA": MAIN}
+        self.assertEqual(self.run_main(dict(base, EVENT="push")), f"macos_tested_at={HEAD}\n")
+        for event in ("pull_request", "workflow_dispatch", ""):
+            self.assertEqual(self.run_main(dict(base, EVENT=event)), "macos_tested_at=\n", event)
+
+
 class Wiring(unittest.TestCase):
     def jobs(self):
         import re
@@ -115,6 +141,19 @@ class Wiring(unittest.TestCase):
         for name in ("test", "test-linux", "test-linux-result", "mcp-renderer",
                      "quick", "regress"):
             self.assertNotIn(key, jobs[name], name)
+
+    def test_the_mode_job_gives_the_script_its_inputs_and_files(self):
+        mode = self.jobs()["mode"]
+        for line in ("            .github/ci/tested_at.py\n",
+                     "            .github/scripts/release_ci_gate.py\n",
+                     "        run: python3 .github/ci/tested_at.py\n",
+                     "          EVENT: ${{ github.event_name }}\n",
+                     "          SHA: ${{ github.sha }}\n",
+                     "          REPO: ${{ github.repository }}\n",
+                     "          GH_TOKEN: ${{ github.token }}\n",
+                     "      macos_tested_at: ${{ steps.tested.outputs.macos_tested_at }}\n"):
+            self.assertIn(line, mode)
+        self.assertIn("        id: tested\n", mode)
 
     def test_the_skip_says_where_it_was_tested(self):
         self.assertIn('echo "skipped: tested at $TESTED_AT"', self.jobs()["test-macos-result"])
