@@ -868,7 +868,7 @@ impl Share {
 }
 
 /// A test as the words name it.
-fn test_name(t: Test) -> &'static str {
+pub(crate) fn test_name(t: Test) -> &'static str {
     match t {
         Test::Before => "the test before the trial",
         Test::After => "the test after the trial",
@@ -937,6 +937,9 @@ fn turning_text(w: &ScrewSplit) -> String {
 /// A weight's share from which it is turned the full half turn: one
 /// trial, the edge between Medium and Large.
 const FULL_TURN: f64 = LEVEL_EDGES[2];
+
+/// How every reason no amount is given begins (Hugh 90 on #2760).
+pub(crate) const CANT_SAY_HOW: &str = "Can't say how much to correct";
 
 /// The short form where no amount can be given (Hugh 79 on #2690).
 const CANT_SAY: &str = "Still needed: can't say";
@@ -1098,7 +1101,7 @@ impl Correction {
     }
 
     fn no_share_text(&self, why: NoShare) -> String {
-        let lead = "Can't say how much to correct";
+        let lead = CANT_SAY_HOW;
         match why {
             NoShare::NoFit { test, lacks } => {
                 let name = test_name(test);
