@@ -47,10 +47,24 @@ class DraftRule(unittest.TestCase):
             if name in ("mode", "quick"):
                 continue
             rule = job_if(text)
+            if name == "test-macos-result":
+                # As below, and also on a push to main whose macOS halves
+                # skipped as already tested; the mode job gives no answer on
+                # a pull request (tested_at.py), so a draft still skips it.
+                self.assertEqual(rule, "${{ !cancelled() && (needs.test-macos.result != 'skipped'"
+                                       " || needs.mode.outputs.macos_tested_at != '') }}")
+                continue
             if name in summaries:
                 # Its halves ran off a draft, so it runs only when they did:
                 # run there, it would fail on their "skipped".
                 self.assertEqual(rule, f"${{{{ !cancelled() && needs.{summaries[name]}.result != 'skipped' }}}}")
+                continue
+            if name == "test-macos":
+                # The full-suite rule, and not on a push to main whose tree
+                # a pull request's full run already passed (tested_at.py).
+                self.assertEqual(rule, "${{ needs.mode.outputs.full == 'true'"
+                                       " && needs.mode.outputs.macos_tested_at == '' }}")
+                self.assertRegex(text, r"(?m)^    needs: mode$", name)
                 continue
             # A job with no `if`, or one that reads the event's draft
             # state, would run on a draft.
