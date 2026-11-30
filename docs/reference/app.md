@@ -981,10 +981,14 @@ the rim, and **Record Trial…**. Nuts (Rolex Microstella) and Turning Weights
 weights are drawn on the rim, numbered by core's `Balance::numbers`
 (clockwise from 12H seen from the back), and dragged to their places; those
 core's `heavy_screws` names are filled. On Screws and Screws with Washers a
-right-click on a screw opens its menu, whose **Timing Screw** marks it a
-timing (meantime) screw (#2704 item 3): it is drawn as a square, never
-filled, and core never uses it for a correction (`Balance::poising`); at
-least two poising screws are kept. Kind and screws are kept in the watch's
+right-click on a screw opens its menu, headed with the screw's number
+("Screw 6"), whose **Timing Screw** marks it a timing (meantime) screw
+(#2704 item 3): it is drawn as a square, never filled, its hover "Timing
+Screw: a correction never uses it.", and core never uses it for a
+correction (`Balance::poising`); at least two poising screws are kept. No
+trial is made at a place nearer a timing screw than every poising screw
+(core `Balance::timing_at`, when recorded and when read), and in Record
+Trial… a click there does nothing. Kind and screws are kept in the watch's
 `watch.toml` as `[balance]`: `kind` (`plain_rim`, `screws`,
 `screws_with_washers`, `nuts`, `turning_weights`), `screws_back_deg` (each
 screw's, nut's or weight's place, degrees clockwise from 12H seen from the

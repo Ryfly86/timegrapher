@@ -327,7 +327,7 @@ fn count_hint(kind: Kind) -> String {
 }
 
 /// What a timing screw's hover says.
-const TIMING_HINT: &str = "Timing Screw: a correction never uses it";
+const TIMING_HINT: &str = "Timing Screw: a correction never uses it.";
 
 /// Where a press on the drawing went.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -365,8 +365,11 @@ fn pointer(
         } else if let Some(d) = dragging.as_mut().filter(|_| response.dragged()) {
             d.1 = deg;
         }
-        if response.clicked() {
-            // A trial's place snaps to a poising screw only.
+        // A trial's place snaps to a poising screw only; a click nearer a
+        // timing screw than any poising screw does nothing, as core
+        // refuses a trial there (Walter 100, Hugh 79 on #2722).
+        let on_timing = b.timing_at(deg).is_some();
+        if response.clicked() && !on_timing {
             let at = b
                 .poising_near(deg, reach)
                 .map_or(deg, |i| b.screws_back_deg[i]);
@@ -409,6 +412,7 @@ fn timing_menu(
             ui.close();
             return;
         };
+        ui.label(format!("Screw {}", b.numbers()[i]));
         let mut on = b.is_timing(i);
         if ui
             .checkbox(&mut on, "Timing Screw")
@@ -475,6 +479,9 @@ fn draw_balance(
     );
     let lit = lit_screws(shown);
     let numbers = b.numbers();
+    // Each screw's number as drawn, so a correction's mark starts clear
+    // of it (Walter 100 on #2722).
+    let mut names = Vec::with_capacity(numbers.len());
     for (i, &kept) in b.screws_back_deg.iter().enumerate() {
         let deg = dragging.filter(|d| d.0 == i).map_or(kept, |d| d.1);
         let on = lit.iter().any(|l| l.0 == i);
@@ -497,13 +504,14 @@ fn draw_balance(
             painter.circle(at, SCREW_R, fill, egui::Stroke::new(1.0_f32, line));
         }
         // Clear of the pick ring round a screw, SCREW_R + 4 out.
-        painter.text(
+        let name = painter.text(
             wheel.at(deg, wheel.rim + SCREW_R + 4.0 + NAME_GAP),
             wheel.away(deg, true),
             numbers[i].to_string(),
             small.clone(),
             if on { pal.text } else { pal.text_secondary },
         );
+        names.push(name);
     }
     heavy_and_light(&painter, &wheel, shown.heavy_deg, pal);
     if let Some((share, act)) = shown.share {
@@ -512,7 +520,7 @@ fn draw_balance(
             &painter,
             &wheel,
             (share, act, shown.share_text),
-            (&b.screws_back_deg, &lit),
+            (&b.screws_back_deg, &lit, &names),
         );
     }
     if let Some(p) = shown.pick {
@@ -587,6 +595,9 @@ fn heavy_and_light(
     }
 }
 
+/// A screw picked out (as kept), with its level where it has one.
+type Lit = (usize, Option<poise_correction::Level>);
+
 /// Where the correction is still needed, outside the rim: on a plain rim
 /// a mark at the place, on screws each screw to work on with an arrow the
 /// trial's way; each with its level's name, whose hover gives core's
@@ -596,14 +607,14 @@ fn correction_marks(
     painter: &egui::Painter,
     wheel: &Wheel,
     (share, act, text): (&Share, Act, &str),
-    (places, lit): (&[f64], &[(usize, Option<poise_correction::Level>)]),
+    (places, lit, names): (&[f64], &[Lit], &[egui::Rect]),
 ) {
     let pal = theme::pal(ui);
     let small = egui::FontId::proportional(11.0);
     let stroke = egui::Stroke::new(2.0_f32, pal.text);
-    let level_at = |deg: f64, level: Option<poise_correction::Level>| {
+    let level_at = |deg: f64, level: Option<poise_correction::Level>, out: f32| {
         let Some(l) = level else { return };
-        let at = wheel.at(deg, wheel.rim + ARROW_TO + NAME_GAP);
+        let at = wheel.at(deg, wheel.rim + out + ARROW_TO + NAME_GAP);
         let r = painter.text(
             at,
             wheel.away(deg, true),
@@ -626,23 +637,38 @@ fn correction_marks(
             pal.text,
             egui::Stroke::NONE,
         ));
-        level_at(deg, Some(level));
+        level_at(deg, Some(level), 0.0);
         return;
     }
     for &(i, level) in lit {
         let Some(&deg) = places.get(i) else { continue };
+        // How much further out than usual the mark starts, so that it is
+        // clear of the screw's number, which on a diagonal reaches past
+        // ARROW_FROM.
+        let out = names.get(i).map_or(0.0, |r| {
+            let far = [
+                r.left_top(),
+                r.right_top(),
+                r.left_bottom(),
+                r.right_bottom(),
+            ]
+            .iter()
+            .map(|p| (*p - wheel.centre).length())
+            .fold(0.0, f32::max);
+            (far - wheel.rim + NAME_GAP - ARROW_FROM).max(0.0)
+        });
         // An arrow the way the weight moves: out where the trial added at
         // its place (a screw or nut out, a weight's mass out), else in.
         let (from, to) = if act.adds() {
-            (ARROW_FROM, ARROW_TO)
+            (ARROW_FROM + out, ARROW_TO + out)
         } else {
-            (ARROW_TO, ARROW_FROM)
+            (ARROW_TO + out, ARROW_FROM + out)
         };
         match act {
             Act::WasherAdded | Act::WasherRemoved => {
                 let sign = if act == Act::WasherAdded { "+" } else { "−" };
                 painter.text(
-                    wheel.at(deg, wheel.rim + (ARROW_FROM + ARROW_TO) / 2.0),
+                    wheel.at(deg, wheel.rim + out + (ARROW_FROM + ARROW_TO) / 2.0),
                     egui::Align2::CENTER_CENTER,
                     sign,
                     egui::FontId::proportional(14.0),
@@ -657,7 +683,7 @@ fn correction_marks(
                 );
             }
         }
-        level_at(deg, level);
+        level_at(deg, level, out);
     }
 }
 
@@ -944,10 +970,7 @@ impl TimegrapherApp {
         let (Some(take), Some(h)) = (self.poise_take(), heavy_deg) else {
             return;
         };
-        let heavy = back_view_deg(h);
-        let back_deg = balance
-            .poising_near(heavy, 180.0)
-            .map_or(heavy, |i| balance.screws_back_deg[i]);
+        let back_deg = first_place(&balance, h);
         let act = balance.kind.acts()[0];
         self.bench.test.poise_trial.dialog = Some(TrialDialog {
             take,
@@ -1043,6 +1066,16 @@ fn trial_watch<'a>(
         Some(t) => lib?.watch_of(t),
         None => open,
     }
+}
+
+/// Where Record Trial… opens: the poising screw nearest the heavy spot
+/// named `heavy_deg`, never a timing screw; on a plain rim the heavy
+/// spot's place.
+fn first_place(balance: &Balance, heavy_deg: f64) -> f64 {
+    let heavy = back_view_deg(heavy_deg);
+    balance
+        .poising_near(heavy, 180.0)
+        .map_or(heavy, |i| balance.screws_back_deg[i])
 }
 
 /// Where the trial dialog's place is, in words: Heavy, a screw (or nut,

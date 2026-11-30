@@ -659,6 +659,9 @@ fn timing_screws_are_marked_on_screws_only_and_leave_two_to_poise_on() {
     assert_eq!(b.poising(), vec![0, 2]);
     assert!(b.set_timing(0, true).is_err());
     assert!(b.set_timing(9, true).is_err());
+    // Marked again, the list is unchanged.
+    b.set_timing(1, true).unwrap();
+    assert_eq!(b.timing_screws, vec![1, 3]);
     b.set_timing(3, false).unwrap();
     assert_eq!(b.timing_screws, vec![1]);
     b.set_kind(Kind::ScrewsWithWashers);
@@ -673,6 +676,9 @@ fn timing_screws_are_marked_on_screws_only_and_leave_two_to_poise_on() {
     nuts.kind = Kind::Nuts;
     assert!(!nuts.usable());
     b.set_count(6).unwrap();
+    assert!(b.timing_screws.is_empty());
+    // Out of range is refused while poising screws are plenty.
+    assert!(b.set_timing(6, true).is_err());
     assert!(b.timing_screws.is_empty());
     b.set_timing(2, true).unwrap();
     b.set_kind(Kind::Nuts);
@@ -706,6 +712,13 @@ fn the_correction_never_uses_a_timing_screw() {
     assert!(b.split_screws(&w).is_empty());
     let why = KeptTrial::new(45.0, Act::TurnedOut, &b).unwrap_err();
     assert!(why.contains("screw 2 is a timing screw"), "{why}");
+    // Nearer the timing screw than any poising screw, 2° off it, is
+    // refused too (Hugh 79 on #2722); nearer a poising screw is not.
+    for off in [43.0, 47.0, 25.0] {
+        assert!(KeptTrial::new(off, Act::TurnedOut, &b).is_err(), "{off}");
+    }
+    assert_eq!(b.timing_at(21.0), None);
+    assert!(KeptTrial::new(21.0, Act::TurnedOut, &b).is_ok());
     let t = KeptTrial::new(90.0, Act::TurnedOut, &b).unwrap();
     let poise_correction::Balance::Screws { places_deg, .. } = t.trial().balance else {
         panic!("{:?}", t.trial());

@@ -1035,6 +1035,8 @@ fn a_right_click_on_a_screw_marks_it_a_timing_screw() {
     ];
     let (shapes, action, _) = drawn(&b, None, 400.0, &open);
     assert_eq!(action, None);
+    // The menu's first line names its screw (Hugh 79 on #2722).
+    assert!(text_at(&shapes, "Screw 2").y < text_at(&shapes, "Timing Screw").y);
     let item = text_at(&shapes, "Timing Screw");
     let left = egui::PointerButton::Primary;
     let mut events = open.clone();
@@ -1132,5 +1134,175 @@ fn a_share_on_nuts_or_weights_points_the_way_the_trial_moved_the_weight() {
         for (tail, tip) in got {
             assert_eq!(tip > tail, out, "{kind:?} {act:?}: {tail} {tip}");
         }
+    }
+}
+
+/// Whether the line from `a` to `b` passes through `r`.
+fn crosses(r: egui::Rect, a: egui::Pos2, b: egui::Pos2) -> bool {
+    (0..=40).any(|k| r.contains(a.lerp(b, k as f32 / 40.0)))
+}
+
+/// No correction's mark crosses a screw's, nut's or weight's number, on
+/// a diagonal too, in or out (Walter 100 on #2722: "4↖" on weight 4).
+#[test]
+fn no_mark_crosses_a_number() {
+    for (kind, n, acts) in [
+        (
+            Kind::TurningWeights,
+            8,
+            [Act::SlotTurnedOut, Act::SlotTurnedIn],
+        ),
+        (Kind::Screws, 12, [Act::TurnedIn, Act::TurnedOut]),
+        (
+            Kind::ScrewsWithWashers,
+            12,
+            [Act::WasherAdded, Act::WasherRemoved],
+        ),
+    ] {
+        let mut b = Balance::new(kind);
+        b.set_count(n).unwrap();
+        for act in acts {
+            for k in 0..n {
+                let named = b.screws_named();
+                let split = ScrewSplit {
+                    first_deg: named[k],
+                    first: 0.8,
+                    second_deg: named[(k + 1) % n],
+                    second: 0.6,
+                    first_level: Some(Level::Medium),
+                    second_level: Some(Level::Medium),
+                };
+                let trial = KeptTrial::new(b.screws_back_deg[k], act, &b).unwrap();
+                let mut inp = input(Some(b.clone()));
+                inp.correction = Some(correction(
+                    Outcome::Share(share_at(Some(split), None)),
+                    &trial,
+                ));
+                inp.trial = Some(trial);
+                let (shapes, _, _) = drawn(&inp, None, 420.0, &[]);
+                let names: Vec<egui::Rect> = (1..=n)
+                    .map(|m| text_rect(&shapes, &m.to_string()))
+                    .collect();
+                for s in &shapes {
+                    let marks: Vec<egui::Rect> = match &s.shape {
+                        egui::Shape::LineSegment { points, stroke }
+                            if (stroke.width - 2.0).abs() < 1e-3 =>
+                        {
+                            let hit = names
+                                .iter()
+                                .filter(|r| crosses(**r, points[0], points[1]))
+                                .copied()
+                                .collect();
+                            hit
+                        }
+                        egui::Shape::Text(t) if ["+", "−"].contains(&t.galley.text()) => {
+                            let r = t.galley.rect.translate(t.pos.to_vec2());
+                            names.iter().filter(|q| q.intersects(r)).copied().collect()
+                        }
+                        _ => Vec::new(),
+                    };
+                    assert!(marks.is_empty(), "{kind:?} {act:?} at {k}: {marks:?}");
+                }
+            }
+        }
+    }
+}
+
+/// In Record Trial…'s drawing a click on a timing screw does nothing; on
+/// a poising screw it snaps there (Walter 100 on #2722).
+#[test]
+fn a_trials_click_on_a_timing_screw_does_nothing() {
+    let mut b = screwed(8);
+    b.set_timing(2, true).unwrap();
+    let click = |deg: f64| {
+        let ctx = themed();
+        let (mut got, mut at) = (None, egui::Pos2::ZERO);
+        let size = 300.0;
+        for f in 0..4 {
+            let button = |down: bool| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: down,
+                modifiers: Default::default(),
+            };
+            let events = match f {
+                1 => vec![egui::Event::PointerMoved(at)],
+                2 => vec![button(true), button(false)],
+                _ => Vec::new(),
+            };
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::splat(size + 40.0),
+                )),
+                events,
+                time: Some(f64::from(f)),
+                ..Default::default()
+            };
+            let _ = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
+                    let wheel = wheel_in(rect);
+                    at = wheel.at(deg, wheel.rim);
+                    let shown = Shown {
+                        balance: &b,
+                        heavy_deg: Some(0.0),
+                        share: None,
+                        share_text: "",
+                        pick: None,
+                    };
+                    if let Some(p) = draw_balance(ui, rect, &shown, "trial place", false) {
+                        got = Some(p);
+                    }
+                });
+            });
+        }
+        got
+    };
+    assert_eq!(click(b.screws_back_deg[2] + 1.7), None);
+    assert_eq!(
+        click(b.screws_back_deg[3]),
+        Some(Pressed::At(b.screws_back_deg[3]))
+    );
+}
+
+/// Record Trial… opens on the poising screw nearest the heavy spot, never
+/// on a timing screw where the heavy spot falls on one.
+#[test]
+fn record_trial_opens_on_the_nearest_poising_screw() {
+    let mut b = screwed(8);
+    // 12H at the top is drawn at 6H seen from the back: stored screw 4.
+    assert_eq!(first_place(&b, 0.0), b.screws_back_deg[4]);
+    b.set_timing(4, true).unwrap();
+    let at = first_place(&b, 0.0);
+    assert!(
+        at == b.screws_back_deg[3] || at == b.screws_back_deg[5],
+        "{at}"
+    );
+    assert_eq!(first_place(&Balance::new(Kind::PlainRim), 0.0), 180.0);
+}
+
+/// Nuts and weights are named as such in the dialog's place and in the
+/// count beside the kind.
+#[test]
+fn nuts_and_weights_are_named_in_the_dialog_and_the_count() {
+    for (kind, count, place) in [
+        (Kind::Nuts, "Nut Count", "Nut 2"),
+        (Kind::TurningWeights, "Weight Count", "Weight 2"),
+        (Kind::ScrewsWithWashers, "Screw Count", "Screw 2"),
+    ] {
+        let b = Balance::new(kind);
+        let d = TrialDialog {
+            take: PathBuf::new(),
+            balance: b.clone(),
+            heavy_deg: 0.0,
+            back_deg: b.screws_back_deg[1],
+            act: kind.acts()[0],
+        };
+        assert_eq!(trial_place(&d), place);
+        let (shapes, _, _) = drawn(&input(Some(b)), None, 420.0, &[]);
+        let words: Vec<String> = texts(&shapes).into_iter().map(|t| t.0).collect();
+        assert!(words.contains(&count.to_string()), "{words:?}");
+        assert!(words.contains(&kind.words().to_string()), "{words:?}");
     }
 }

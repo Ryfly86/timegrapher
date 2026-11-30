@@ -250,14 +250,15 @@ impl Balance {
         Ok(())
     }
 
-    /// The timing screw at `back_deg`, where there is one: a trial's
-    /// place snaps to a screw's, so only a rounding apart.
-    fn timing_at(&self, back_deg: f64) -> Option<usize> {
-        self.timing_screws.iter().copied().find(|&i| {
-            self.screws_back_deg
-                .get(i)
-                .is_some_and(|&d| from_twelve(d - back_deg) < 1e-9)
-        })
+    /// The timing screw a place at `back_deg` is nearer than every
+    /// poising screw, where there is one: a trial is never made there
+    /// (Hugh 79 on #2722).
+    pub fn timing_at(&self, back_deg: f64) -> Option<usize> {
+        if self.timing_screws.is_empty() {
+            return None;
+        }
+        self.screw_near(back_deg, 180.0)
+            .filter(|&i| self.is_timing(i))
     }
 
     /// The stored screws a correction may use, in stored order: every
