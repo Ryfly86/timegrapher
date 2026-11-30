@@ -1444,8 +1444,8 @@ fn nuts_answer_as_screws_and_turning_weights_by_levels_only() {
     assert!(w.first >= 1.0 && w.second < 1.0, "{w:?}");
     let want = format!(
         "On the weights at 90° and 135°: {} and {}, the same way as the trial. Turn the one at \
-         90° the full half turn, the most one weight gives, and the one at 135° part way. A part \
-         turn also moves the weight sideways, so re-test.",
+         90° a full half turn and the one at 135° part way, then re-test. A half turn is as much \
+         as one weight can give, and a part turn also moves the weight sideways.",
         l1.words(),
         l2.words()
     );
@@ -1460,9 +1460,10 @@ fn nuts_answer_as_screws_and_turning_weights_by_levels_only() {
     );
 }
 
-/// Turning weights: one weight with a level, or none, is said as such;
-/// with no two either side, the weights are named; a trial unseen is not
-/// sent to a larger trial, as a half turn is the most one weight gives.
+/// Turning weights: one weight with a level, or none, is said as such; a
+/// weight given a trial or more is turned a full half turn, the most it
+/// gives (Norm 95 on #2722; words Hugh 79's); with no two either side,
+/// the weights are named; a trial unseen is not sent to a larger trial.
 #[test]
 fn turning_weights_say_each_case_in_their_own_words() {
     let split = |first: Option<Level>, second: Option<Level>| ScrewSplit {
@@ -1473,55 +1474,55 @@ fn turning_weights_say_each_case_in_their_own_words() {
         first_level: first,
         second_level: second,
     };
-    assert_eq!(
-        turning_text(&split(None, Some(Level::Small))),
-        "On the weight at 135°: Small, the same way as the trial. Turn it part way. A part \
-         turn also moves the weight sideways, so re-test."
-    );
-    // A weight given a trial or more is turned the full half turn, the
-    // most it gives (Norm 95 on #2722); the 1.0 edge itself is full.
     let shared = |first: f64, second: f64| ScrewSplit {
         first,
         second,
-        first_level: Some(Level::of(first)),
-        second_level: Some(Level::of(second)),
+        first_level: Level::shown(first),
+        second_level: Level::shown(second),
         ..split(None, None)
     };
-    assert_eq!(
-        turning_text(&shared(1.3, 0.3)),
-        "On the weights at 90° and 135°: Large and Small, the same way as the trial. Turn the \
-         one at 90° the full half turn, the most one weight gives, and the one at 135° part \
-         way. A part turn also moves the weight sideways, so re-test."
-    );
-    assert_eq!(
-        turning_text(&shared(0.3, 1.0)),
-        "On the weights at 90° and 135°: Small and Large, the same way as the trial. Turn the \
-         one at 135° the full half turn, the most one weight gives, and the one at 90° part \
-         way. A part turn also moves the weight sideways, so re-test."
-    );
-    assert_eq!(
-        turning_text(&shared(2.5, 1.1)),
-        "On the weights at 90° and 135°: Very Large and Large, the same way as the trial. Turn \
-         each the full half turn, the most one weight gives, then re-test."
-    );
-    assert!(turning_text(&shared(0.99, 0.4)).ends_with(
-        "Turn each part way. A part turn also \
-         moves the weight sideways, so re-test."
-    ));
-    let one_full = ScrewSplit {
-        second: 1.2,
-        second_level: Some(Level::Large),
-        ..split(None, None)
-    };
-    assert_eq!(
-        turning_text(&one_full),
-        "On the weight at 135°: Large, the same way as the trial. Turn it the full half turn, \
-         the most one weight gives, then re-test."
-    );
-    assert_eq!(
-        turning_text(&split(None, None)),
-        "Less than Very Small on each weight either side of that place."
-    );
+    for (w, want) in [
+        (
+            shared(0.0, 0.3),
+            "On the weight at 135°: Small, the same way as the trial. Turn it part way, then \
+             re-test. A part turn also moves the weight sideways.",
+        ),
+        (
+            shared(0.0, 1.2),
+            "On the weight at 135°: Large, the same way as the trial. Turn it a full half turn, \
+             then re-test. A half turn is as much as one weight can give.",
+        ),
+        (
+            shared(2.5, 1.1),
+            "On the weights at 90° and 135°: Very Large and Large, the same way as the trial. \
+             Turn each a full half turn, then re-test. A half turn is as much as one weight can \
+             give.",
+        ),
+        (
+            shared(0.99, 0.4),
+            "On the weights at 90° and 135°: Medium and Small, the same way as the trial. Turn \
+             each part way, then re-test. A part turn also moves the weight sideways.",
+        ),
+        (
+            shared(1.3, 0.3),
+            "On the weights at 90° and 135°: Large and Small, the same way as the trial. Turn the \
+             one at 90° a full half turn and the one at 135° part way, then re-test. A half turn \
+             is as much as one weight can give, and a part turn also moves the weight sideways.",
+        ),
+        // The 1.0 edge itself is a full half turn.
+        (
+            shared(0.3, 1.0),
+            "On the weights at 90° and 135°: Small and Large, the same way as the trial. Turn the \
+             one at 135° a full half turn and the one at 90° part way, then re-test. A half turn \
+             is as much as one weight can give, and a part turn also moves the weight sideways.",
+        ),
+        (
+            split(None, None),
+            "Still needed: less than Very Small on each weight either side of that place.",
+        ),
+    ] {
+        assert_eq!(turning_text(&w), want, "{w:?}");
+    }
     let mut rng = Rng::new(9702);
     let before = BASE.state(&mut rng, 0, polar(BASE.u0, BASE.psi_deg), 3.0);
     let after = BASE.state(&mut rng, 1, polar(BASE.u0, BASE.psi_deg), -5.0);
@@ -1536,8 +1537,8 @@ fn turning_weights_say_each_case_in_their_own_words() {
     r.outcome = Outcome::NotSeen;
     assert_eq!(
         r.sentence(),
-        "The trial did not move the reading clearly. A half turn is the most one weight gives, \
-         so re-test with more positions."
+        "The trial did not move the reading clearly. A half turn is as much as one weight can \
+         give, so re-test with more positions."
     );
     let share = Share {
         point: 0.5,

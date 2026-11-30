@@ -899,7 +899,10 @@ fn turning_text(w: &ScrewSplit) -> String {
     let places: Vec<String> = lit.iter().map(|(d, ..)| deg(*d)).collect();
     let levels: Vec<&str> = lit.iter().map(|(_, l, _)| l.words()).collect();
     let lead = match lit.len() {
-        0 => return "Less than Very Small on each weight either side of that place.".into(),
+        0 => {
+            return "Still needed: less than Very Small on each weight either side of that place."
+                .into()
+        }
         1 => format!("On the weight at {}: {}", places[0], levels[0]),
         _ => format!(
             "On the weights at {}: {}",
@@ -907,15 +910,14 @@ fn turning_text(w: &ScrewSplit) -> String {
             levels.join(" and ")
         ),
     };
-    const PART: &str = "A part turn also moves the weight sideways, so re-test.";
+    const WHOLE: &str = "A half turn is as much as one weight can give.";
+    const PART: &str = "A part turn also moves the weight sideways.";
     let full: Vec<bool> = lit.iter().map(|l| l.2).collect();
     let how = match full.as_slice() {
-        [true] => "Turn it the full half turn, the most one weight gives, then re-test.".into(),
-        [false] => format!("Turn it part way. {PART}"),
-        [true, true] => {
-            "Turn each the full half turn, the most one weight gives, then re-test.".into()
-        }
-        [false, false] => format!("Turn each part way. {PART}"),
+        [true] => format!("Turn it a full half turn, then re-test. {WHOLE}"),
+        [false] => format!("Turn it part way, then re-test. {PART}"),
+        [true, true] => format!("Turn each a full half turn, then re-test. {WHOLE}"),
+        [false, false] => format!("Turn each part way, then re-test. {PART}"),
         _ => {
             let (whole, part) = if full[0] {
                 (&places[0], &places[1])
@@ -923,8 +925,9 @@ fn turning_text(w: &ScrewSplit) -> String {
                 (&places[1], &places[0])
             };
             format!(
-                "Turn the one at {whole} the full half turn, the most one weight gives, and the \
-                 one at {part} part way. {PART}"
+                "Turn the one at {whole} a full half turn and the one at {part} part way, then \
+                 re-test. A half turn is as much as one weight can give, and a part turn also \
+                 moves the weight sideways."
             )
         }
     };
@@ -954,9 +957,7 @@ impl Correction {
                 })
             ),
             Outcome::NotSeen => match self.trial.balance {
-                Balance::TurningWeights { .. } => "The trial did not move the reading clearly. \
-                                                   A half turn is the most one weight gives, so \
-                                                   re-test with more positions."
+                Balance::TurningWeights { .. } => "The trial did not move the reading clearly. A half turn is as much as one weight can give, so re-test with more positions."
                     .into(),
                 _ => "The trial did not move the reading clearly. Make a larger trial of the \
                       same kind at the same place, then re-test."
