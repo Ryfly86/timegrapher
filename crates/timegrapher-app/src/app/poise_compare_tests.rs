@@ -644,12 +644,15 @@ fn means_cover_no_point(shapes: &[egui::epaint::ClippedShape], w: f32) {
 fn marked_read_back(app: &mut TimegrapherApp, ctx: &egui::Context, take: &Path) {
     assert_eq!(app.poise_marked(), Some(Wind::LetDown));
     app.poise_read(ctx, take.to_path_buf());
+    // Held while its whole sound is read, let go once it is in.
+    assert!(app.poise_reading_under(take), "the take held");
     let t0 = std::time::Instant::now();
     while !app.bench.test.poise_compare.read.contains_key(take) {
         assert!(t0.elapsed().as_secs() < 60, "read in time");
         std::thread::sleep(std::time::Duration::from_millis(10));
         app.poise_poll();
     }
+    assert!(!app.poise_reading_under(take), "let go once read");
     let read = app.bench.test.poise_compare.read.remove(take).unwrap();
     let other = read.expect("the take reads");
     assert!(!other.readings.is_empty());
