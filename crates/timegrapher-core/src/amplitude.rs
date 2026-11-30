@@ -1147,11 +1147,11 @@ fn window_of(
     // A side whose drop was not apart gives no amplitude (#2641).
     let side = |k: usize| -> Option<(Option<f64>, f64, f64)> {
         let s = sides[k].as_ref()?;
-        let (unlock, drop) = s.edges?;
-        let a = side_deg(drop - unlock, osc_period_s, cfg.lift_deg).filter(|_| !s.not_apart);
+        let (unlock, drop, not_apart) = s.edges?;
+        let a = side_deg(drop - unlock, osc_period_s, cfg.lift_deg).filter(|_| !not_apart);
         Some((a, unlock, drop))
     };
-    let not_apart = |k: usize| sides[k].as_ref().is_some_and(|s| s.not_apart);
+    let not_apart = |k: usize| sides[k].as_ref().and_then(|s| s.edges).is_some_and(|e| e.2);
     let ms = |s: (Option<f64>, f64, f64)| [s.1 * 1000.0, s.2 * 1000.0];
     let (even_all, odd_all) = (side(0), side(1));
     let all = [even_all, odd_all];
@@ -1334,19 +1334,17 @@ fn side_edges(
     let late = matches!(guide, Some(Guide::Long(g)) if unlock > at(g, long_origin) + UNLOCK_LATE_S);
     Some(SideEdges {
         sound_1,
-        edges: (!late).then_some((unlock, drop)),
-        not_apart: not_apart && !late,
+        edges: (!late).then_some((unlock, drop, not_apart)),
     })
 }
 
 /// A side's read in one window ([`side_edges`]): the height over the floor
 /// of the sound 1 its guide found, and its unlock and drop, seconds from
-/// its beat times, unless it was withheld as late, and whether its drop
-/// was not apart from the sound before it ([`Edges::not_apart`]).
+/// its beat times, with whether its drop was not apart from the sound
+/// before it ([`Edges::not_apart`]), unless it was withheld as late.
 struct SideEdges {
     sound_1: f32,
-    edges: Option<(f64, f64)>,
-    not_apart: bool,
+    edges: Option<(f64, f64, bool)>,
 }
 
 /// Which of `heights`, one side's sound 1 in each window of a chunk (None

@@ -343,6 +343,151 @@ fn a_louder_sound_past_the_snap_window_is_not_climbed_onto() {
     assert!(e.not_apart, "{e:?}");
     assert!(e.peak.abs_diff(a.peak) <= 2, "{e:?} {a:?}");
     assert!((e.drop - a.drop).abs() < 0.0003 * fs, "{e:?} {a:?}");
+    // Exactly where the drop's own rise crosses halfway from the valley
+    // the walk stopped at to the peak.
+    let floor = e.floor;
+    let half = floor + 0.5 * (s[e.peak] - floor);
+    let mut i = e.peak;
+    while s[i - 1] <= s[i] {
+        assert!(s[i - 1] > half, "the walk reaches the valley above half");
+        i -= 1;
+    }
+    let level = s[i] + 0.5 * (s[e.peak] - s[i]);
+    let j = (i..=e.peak).find(|&j| s[j] > level).unwrap();
+    let want = (j - 1) as f64 + ((level - s[j - 1]) / (s[j] - s[j - 1])) as f64;
+    assert_eq!(e.drop.to_bits(), want.to_bits(), "{e:?} {want}");
+}
+
+/// Beats every 0.125 s for 4 s, odd ones `be_ms` late, as a window's
+/// timing reads them.
+fn beats_late(be_ms: f64) -> Vec<Beat> {
+    (0..32i64)
+        .map(|k| Beat {
+            index: k,
+            time: 0.1 + 0.125 * k as f64 + if k % 2 == 1 { be_ms / 1000.0 } else { 0.0 },
+            quality: 1.0,
+        })
+        .collect()
+}
+
+/// The unlock-to-drop time, ms, that reads `deg` at `lift` on a balance
+/// of period `osc`.
+fn ms_at(deg: f64, lift: f64, osc: f64) -> f64 {
+    osc / std::f64::consts::PI * (lift / (2.0 * deg)).asin() * 1000.0
+}
+
+/// A side whose drop was not apart still gives the window its unlock beat
+/// error, exactly as the same edges kept would: beside a side culled over
+/// range at the first read, at a new lift that culls or keeps the other
+/// side, and after the screen (#2641; Norm 71 kept the edges for this).
+#[test]
+fn a_side_not_apart_still_counts_for_the_unlock_beat_error() {
+    let osc = 0.25;
+    let cfg = AmplitudeConfig::default();
+    let beats = beats_late(0.4);
+    let be = crate::timing::beat_error_ms(&beats);
+    assert!(be.is_some());
+    let side = |unlock_ms: f64, not_apart: bool| {
+        Some(SideEdges {
+            sound_1: 0.3,
+            edges: Some((unlock_ms / 1000.0, -0.0002, not_apart)),
+        })
+    };
+    // Tick 6 ms before its drop, not apart; Tock 420° at 52°: culled.
+    let tock = -0.2 - ms_at(420.0, 52.0, osc);
+    let first = |apart: bool| {
+        window_of(
+            &beats,
+            (0.0, 4.0),
+            &[side(-6.2, apart), side(tock, false)],
+            osc,
+            &cfg,
+        )
+    };
+    let w = first(true);
+    assert_eq!(w.even_deg, None);
+    assert!(w.culled()[1].is_some());
+    let want = unlock_beat_error_ms(be, Some(-6.2), Some(tock)).unwrap();
+    assert_eq!(w.beat_error_unlock_ms, Some(want));
+    assert_eq!(first(false).beat_error_unlock_ms, Some(want), "as kept");
+    // At 40° the Tock comes in range: the not-apart Tick's unlock still
+    // decides the figure with it.
+    let mut x = w.clone();
+    at_lift(&mut x, osc, 52.0, 40.0, Escapement::SwissLever);
+    assert!(x.odd_deg.is_some());
+    assert_eq!(x.beat_error_unlock_ms, Some(want));
+    // A Tock kept at 52° and culled at 70°: the window is still heard.
+    let kept_tock = -0.2 - ms_at(345.0, 52.0, osc);
+    let w2 = window_of(
+        &beats,
+        (0.0, 4.0),
+        &[side(-6.2, true), side(kept_tock, false)],
+        osc,
+        &cfg,
+    );
+    assert!(w2.odd_deg.is_some());
+    let want2 = unlock_beat_error_ms(be, Some(-6.2), Some(kept_tock)).unwrap();
+    let mut y = w2.clone();
+    at_lift(&mut y, osc, 52.0, 70.0, Escapement::SwissLever);
+    assert_eq!(y.odd_deg, None);
+    assert!(y.culled()[1].is_some());
+    assert_eq!(y.beat_error_unlock_ms, Some(want2));
+    // The screen over a run of such windows keeps it too.
+    let mut run: Vec<AmplitudeWindow> = (0..20)
+        .map(|i| {
+            let mut w = w.clone();
+            w.start_s = 2.0 * i as f64;
+            w.end_s = w.start_s + 2.0;
+            w.beat_error_unlock_ms = None;
+            w
+        })
+        .collect();
+    screen_unlock_beat_error(&mut run, Escapement::SwissLever);
+    assert!(run.iter().all(|w| w.beat_error_unlock_ms == Some(want)));
+}
+
+/// A side read from the long template's earlier sound keeps that read's
+/// not-apart flag (#2641): its unlock 25 ms before the drop, past the short
+/// template, a louder sound just before the drop; and the same read with
+/// the drop alone is not flagged.
+#[test]
+fn a_side_read_from_its_earlier_sound_keeps_its_drop_not_apart() {
+    let fs = 48_000.0;
+    let n = (5.0 * fs) as usize;
+    let times: Vec<f64> = (0..36).map(|k| 0.2 + 0.125 * k as f64).collect();
+    let env = |louder: f64| -> Vec<f32> {
+        let mut env = vec![0.01f32; n];
+        for &t in &times {
+            let at = (t * fs) as isize;
+            for d in -(0.03 * fs) as isize..(0.008 * fs) as isize {
+                let ms = d as f64 / fs * 1000.0;
+                let unlock = 0.3 * (-((ms + 25.0) / 0.15).powi(2)).exp();
+                let middle = 0.25 * (-((ms + 10.0) / 0.15).powi(2)).exp();
+                let rise = if (-0.6..=0.0).contains(&ms) {
+                    1.0 + ms / 0.6
+                } else if ms > 0.0 {
+                    (-ms / 0.4).exp()
+                } else {
+                    0.0
+                };
+                let before = louder * (-((ms + 0.65) / 0.25).powi(2)).exp();
+                env[(at + d) as usize] += (unlock + middle + rise + before) as f32;
+            }
+        }
+        env
+    };
+    let cfg = AmplitudeConfig::default();
+    let long_pre_s = 0.033;
+    let read = |louder: f64| side_edges(&env(louder), fs, &times, None, long_pre_s, &cfg).unwrap();
+    let (u, _, apart) = read(1.6).edges.unwrap();
+    assert!(
+        (u + 0.025).abs() < 0.0005,
+        "read from the earlier sound: {u}"
+    );
+    assert!(apart);
+    let (u, _, apart) = read(0.0).edges.unwrap();
+    assert!((u + 0.025).abs() < 0.0005, "{u}");
+    assert!(!apart);
 }
 
 /// A window side whose drop was not apart gives no amplitude and is not
@@ -352,8 +497,7 @@ fn a_louder_sound_past_the_snap_window_is_not_climbed_onto() {
 fn a_side_not_apart_keeps_its_edges_but_no_amplitude() {
     let side = |not_apart: bool| SideEdges {
         sound_1: 0.3,
-        edges: Some((-0.0062, -0.0002)),
-        not_apart,
+        edges: Some((-0.0062, -0.0002, not_apart)),
     };
     let beats: Vec<Beat> = Vec::new();
     let cfg = AmplitudeConfig::default();

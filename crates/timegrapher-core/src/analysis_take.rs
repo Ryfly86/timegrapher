@@ -1246,8 +1246,9 @@ pub(crate) fn parse_not_apart(
             "profile" if f[3].is_empty() && f[4].is_empty() => {
                 let p = profiles.get_mut(i).ok_or_else(bad)?;
                 let side = p.sides[k].as_mut().ok_or_else(bad)?;
+                // Written with no amplitude: `TickProfile::mark` gives a
+                // side not apart none, and every later read follows the flag.
                 side.drop_not_apart = true;
-                side.amplitude_deg = None;
             }
             _ => return Err(bad()),
         }
