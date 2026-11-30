@@ -175,8 +175,24 @@ impl TimegrapherApp {
             self.bench.panes_view.sound_opts,
             drop_be,
             note.as_deref(),
-            (shown.band, shown.wait.as_deref()),
+            (shown.band, &self.no_facts_words(shown.wait)),
         );
+    }
+
+    /// What a Profile side with no facts says in their place: the cards'
+    /// `wait` while they withhold (#2123); else "yet" only while listening
+    /// at the newest beats, where more are to come, and otherwise that
+    /// there are too few, as no more will come there (Hugh 99 on #2782).
+    pub(super) fn no_facts_words(&self, wait: Option<String>) -> String {
+        wait.unwrap_or_else(|| {
+            let more_to_come = self.running() && self.bench.panes_view.strip_end.is_none();
+            let words = if more_to_come {
+                profiles::NO_FACTS_YET
+            } else {
+                profiles::NO_FACTS
+            };
+            words.to_string()
+        })
     }
 
     /// The Tick Tock Profile's or the Scope's toolbar. The moment they

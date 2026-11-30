@@ -1490,4 +1490,40 @@ mod wait_tests {
         assert_eq!(app.too_few_words(), "Not enough readings yet");
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    /// A Profile side with no facts says "yet" only while listening at the
+    /// newest beats; stopped, or at a past moment on the strip, that there
+    /// are too few, as no more will come there (Hugh 99 on #2782). Drawn
+    /// whole in the facts box.
+    #[test]
+    fn the_profile_says_yet_only_while_more_beats_will_come() {
+        let mut app = synthetic(30.0, 0.0);
+        assert_eq!(app.cards_unheard(), None, "figures on the cards");
+        assert_eq!(app.no_facts_words(None), "Not enough beats");
+        let ctx = themed();
+        let mut drawn = String::new();
+        for _ in 0..2 {
+            let out = ctx.run(screen(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let none = app.no_facts_words(None);
+                    let opt = crate::profiles::Options::default();
+                    crate::profiles::draw(ui, &[None, None], opt, None, None, ("band", &none));
+                });
+            });
+            drawn = painted_text(&out);
+        }
+        assert!(drawn.contains("Not enough beats"), "{drawn}");
+        assert!(!drawn.contains("yet"), "{drawn}");
+        // The cards' wait, while they withhold, comes first.
+        assert_eq!(app.no_facts_words(Some("Analysing".into())), "Analysing");
+        // Listening at the newest beats: more are to come.
+        let base = std::env::temp_dir().join(format!("tg-profile-yet-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&base);
+        let _tx = tests::queued_capture(&mut app, &base);
+        assert_eq!(app.no_facts_words(None), "Not enough beats yet");
+        // A past moment on the strip while listening: none will come there.
+        app.bench.panes_view.strip_end = Some(10.0);
+        assert_eq!(app.no_facts_words(None), "Not enough beats");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

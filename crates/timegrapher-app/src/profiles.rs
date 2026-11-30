@@ -58,9 +58,13 @@ const SHORT_PLOT: f32 = marks::SHORT_PLOT;
 /// The least height a side takes stacked: its name and a plot of 40 pt.
 const STACKED_MIN: f32 = 64.0;
 
-/// A side's facts before it has beats, while the reading cards have
-/// figures; while they withhold, the cards' own wait instead (#2123).
-const NO_FACTS: &str = "Not enough beats yet";
+/// A side's facts with too few beats while listening at the newest
+/// beats: more are to come. While the reading cards withhold, the cards'
+/// own wait instead (#2123).
+pub const NO_FACTS_YET: &str = "Not enough beats yet";
+/// Its words once no more beats will come there: the sound over, or a
+/// past moment on the strip (Hugh 99 on #2782).
+pub const NO_FACTS: &str = "Not enough beats";
 
 /// Which of a side's four facts its box shows, top to bottom: on a plot
 /// `plot_h` tall with room for `fit_frame` rows inside it, all four, else
@@ -119,15 +123,16 @@ pub fn offsets(opt: Options, drop_beat_error_ms: Option<f64>) -> [f64; 2] {
 
 /// Draw both sides, tick above or beside tock, on one scale so their
 /// loudness compares. `drop_beat_error_ms` places them on the shared clock.
-/// A side with no profile says `wait` in its facts' place, the reading
-/// cards' wait while they withhold (#2123), else [`NO_FACTS`].
+/// A side with no profile says `none` in its facts' place: the reading
+/// cards' wait while they withhold (#2123), else [`NO_FACTS_YET`] or
+/// [`NO_FACTS`].
 pub fn draw(
     ui: &mut egui::Ui,
     profiles: &[Option<TickProfile>; 2],
     opt: Options,
     drop_beat_error_ms: Option<f64>,
     note: Option<&str>,
-    (band, wait): (&str, Option<&str>),
+    (band, none): (&str, &str),
 ) {
     let shift = offsets(opt, drop_beat_error_ms);
     let pal = theme::pal(ui);
@@ -143,7 +148,7 @@ pub fn draw(
         Scale::Decibels => (FLOOR_DB, 3.0),
     };
     let facts: Vec<Option<[String; 4]>> = profiles.iter().map(|p| p.as_ref().map(facts)).collect();
-    let boxes = fact_boxes(ui, &facts, wait.unwrap_or(NO_FACTS));
+    let boxes = fact_boxes(ui, &facts, none);
     // `axis`: the time axis under this side; stacked, Tock's serves both,
     // as their time runs together.
     let side = |ui: &mut egui::Ui, k: usize, axis: bool| {
@@ -1335,7 +1340,14 @@ mod tests {
                 };
                 let _ = ctx.run(input, |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        draw(ui, ps, Options::default(), None, None, ("band", None))
+                        draw(
+                            ui,
+                            ps,
+                            Options::default(),
+                            None,
+                            None,
+                            ("band", NO_FACTS_YET),
+                        )
                     });
                 });
             }
