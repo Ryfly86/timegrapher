@@ -1621,6 +1621,12 @@ mod tests {
                 assert!(s.starts_with("https://"), "{}: {s}", c.calibre);
                 assert_eq!(s.matches("://").count(), 1, "{}: {s}", c.calibre);
             }
+            // Every row's balance is one the app can start a watch from.
+            assert!(
+                crate::poise_balance::Balance::of_calibre(b).is_some(),
+                "{}",
+                c.calibre
+            );
             with.push((c.calibre.as_str(), b.kind.as_str(), b.count));
         }
         assert_eq!(
