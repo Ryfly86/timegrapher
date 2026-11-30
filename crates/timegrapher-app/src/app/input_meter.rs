@@ -24,6 +24,9 @@ pub(super) struct InputMeter {
     pub(super) gain_read_at: Instant,
     /// The level being read (and first set, when asked) off the frame.
     pub(super) gain_reading: Option<Away<GainDone>>,
+    /// The level last asked for while a set was under way: set once that
+    /// one answers, so two sets never land out of order (Felix 144).
+    pub(super) gain_set_next: Option<f64>,
     /// The device the level control was read for.
     pub(super) gain_device: Option<String>,
     pub(super) gain_error: Option<String>,
@@ -42,6 +45,7 @@ impl Default for InputMeter {
             gain_state: None,
             gain_read_at: Instant::now(),
             gain_reading: None,
+            gain_set_next: None,
             gain_device: None,
             gain_error: None,
             agc_read: None,
@@ -133,5 +137,33 @@ mod tests {
         assert!(!app.reading_level());
         assert_eq!(app.bench.recording.meter.gain_state, Some(state));
         assert!(drawn.contains("62%"), "{drawn}");
+    }
+
+    /// A level set while another is under way waits for it, and goes
+    /// once it answers: two sets never land out of order (Felix 144).
+    #[test]
+    fn a_level_set_waits_for_the_one_under_way() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let (tx, rx) = channel();
+        let meter = &mut app.bench.recording.meter;
+        meter.gain = Some(InputGain::SoundServer {
+            server: "PulseAudio".into(),
+        });
+        meter.gain_reading = Some(Away::on(rx));
+        app.read_level(Some(0.3));
+        app.read_level(Some(0.4));
+        assert_eq!(app.bench.recording.meter.gain_set_next, Some(0.4));
+        assert!(app.bench.recording.meter.gain_error.is_none());
+        let done = GainDone {
+            set: Some(Ok(())),
+            state: None,
+        };
+        assert!(tx.send(done).is_ok(), "the set under way wasn't let go");
+        app.take_level();
+        // The latest set went then: in tests, refused as on a computer
+        // whose level can't be reached.
+        let meter = &app.bench.recording.meter;
+        assert_eq!(meter.gain_set_next, None);
+        assert!(meter.gain_error.is_some(), "the set waiting went");
     }
 }

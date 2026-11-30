@@ -104,8 +104,15 @@ impl TimegrapherApp {
     /// Read the level of the input's level control off the frame, setting
     /// it to `set` (from 0 to 1) first when asked; a read still under way
     /// is let go. With no level control, there is no level.
-    fn read_level(&mut self, set: Option<f64>) {
+    pub(super) fn read_level(&mut self, set: Option<f64>) {
         let meter = &mut self.bench.recording.meter;
+        if set.is_some() && meter.gain_reading.is_some() {
+            // One set at a time: this one goes once the one under way
+            // answers.
+            meter.gain_set_next = set;
+            return;
+        }
+        meter.gain_set_next = None;
         meter.gain_read_at = Instant::now();
         meter.gain_reading = meter.gain.clone().map(|g| input_meter::gain_away(g, set));
         if meter.gain_reading.is_none() {
@@ -133,6 +140,9 @@ impl TimegrapherApp {
                 applog::error(&format!("the input level wasn't read: {e}"));
                 meter.gain_state = None;
             }
+        }
+        if let Some(level) = meter.gain_set_next.take() {
+            self.read_level(Some(level));
         }
     }
 

@@ -128,6 +128,7 @@ impl TimegrapherApp {
         let Some(o) = self.bench.recording.opening_input.take() else {
             return;
         };
+        self.bench.test.ready_while_opening = None;
         if self.message.as_ref().is_some_and(|m| m.0 == OPENING_TEXT) {
             self.message = None;
         }
@@ -141,8 +142,20 @@ impl TimegrapherApp {
         }
     }
 
+    /// Stop pressed while the input opens: let the opening go, and set up
+    /// again the test whose Start Test waited on it, as before the press
+    /// (#2735).
+    pub(in crate::app) fn stop_opening(&mut self) {
+        let ready = self.bench.test.ready_while_opening.take();
+        self.drop_opening();
+        if ready.is_some() {
+            self.bench.test.test_ready = ready;
+        }
+    }
+
     /// Let go of the input being opened, and of what waits on it.
     pub(in crate::app) fn drop_opening(&mut self) {
+        self.bench.test.ready_while_opening = None;
         if self.bench.recording.opening_input.take().is_some() {
             if self.message.as_ref().is_some_and(|m| m.0 == OPENING_TEXT) {
                 self.message = None;
@@ -397,6 +410,31 @@ mod tests {
         assert!(!app.running());
         assert!(!ran.load(Ordering::SeqCst));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Stop while a test's Start Test waits on the input opening sets the
+    /// test up again: Start Test is offered once more, as before the
+    /// press (#2735, Hugh 95).
+    #[test]
+    fn stop_while_a_tests_opening_sets_the_test_up_again() {
+        for kind in [NewTake::Positions, NewTake::Poise] {
+            let (mut app, tx) = opening_app();
+            app.bench.test.test_ready = Some(kind);
+            app.start_ready_test();
+            assert_eq!(app.bench.test.test_ready, None, "{kind:?} started");
+            assert!(app.opening_input());
+            app.stop_opening();
+            assert!(!app.opening_input());
+            assert!(tx.send(Err("late".into())).is_err(), "let go");
+            assert_eq!(app.ready_test(), Some(kind));
+        }
+        // Once the opening has answered, a later Stop sets nothing up.
+        let (mut app, tx) = opening_app();
+        app.bench.test.test_ready = Some(NewTake::Positions);
+        app.start_ready_test();
+        tx.send(Err("no".into())).unwrap();
+        app.poll();
+        assert_eq!(app.bench.test.ready_while_opening, None);
     }
 
     /// The session on show can't be kept as its analysis while the next

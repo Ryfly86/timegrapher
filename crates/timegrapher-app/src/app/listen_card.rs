@@ -9,10 +9,9 @@ pub(super) const POSITION_TEN_GAP: f32 = 3.0;
 /// Added to Listen's hover over a recording opened (#2108).
 pub(super) const CLOSES_OPENED_HINT: &str =
     " Over a recording opened, it asks first, since listening closes the recording.";
-/// The size of the 10 card's position name, points.
 /// Stop's hover while the input opens (#2735).
-pub(super) const OPENING_STOP_HINT: &str = "Stop opening the microphone. Nothing is listened \
-     to until Listen is pressed again.";
+pub(super) const OPENING_STOP_HINT: &str = "Stop opening the microphone. Nothing is listened to.";
+/// The size of the 10 card's position name, points.
 pub(super) const POSITION_NAME_TEN_PT: f32 = 15.0;
 
 impl TimegrapherApp {
@@ -612,7 +611,7 @@ impl TimegrapherApp {
                 .on_hover_text(hint)
                 .clicked()
             {
-                self.drop_opening();
+                self.stop_opening();
             }
         } else if let Some(kind) = self.ready_test() {
             self.listen_start_test(ui_b, kind, length_hint);
@@ -1614,7 +1613,7 @@ impl TimegrapherApp {
     }
 
     /// Start the test set up, from the Listen card's Start Test.
-    fn start_ready_test(&mut self) {
+    pub(super) fn start_ready_test(&mut self) {
         let Some(kind) = self.ready_test() else {
             return;
         };
@@ -1628,6 +1627,10 @@ impl TimegrapherApp {
             NewTake::Poise => self.start_poise(),
             NewTake::Complication => self.start_complication(),
             _ => self.start_reserve_asked(true),
+        }
+        if self.opening_input() {
+            // Stop while it opens sets the test up again (#2735).
+            self.bench.test.ready_while_opening = Some(kind);
         }
     }
 
