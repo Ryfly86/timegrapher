@@ -34,15 +34,26 @@ impl Pcm {
 /// segments of one recording), with their samples untouched. The files must
 /// share a sample rate, channel count and sample size.
 pub fn cut(files: &[PathBuf], from_s: f64, len_s: f64) -> Result<Pcm, AudioError> {
+    let no_audio = || AudioError::Unsupported("no audio in that stretch".into());
+    let first = audio::info(files.first().ok_or_else(no_audio)?)?;
+    let rate = f64::from(first.sample_rate);
+    let a = (from_s.max(0.0) * rate).round() as u64;
+    let b = ((from_s.max(0.0) + len_s.max(0.0)) * rate).round() as u64;
     let mut out: Option<Pcm> = None;
-    let mut pos = 0u64; // frames before the current file
-    for f in files {
-        let info = audio::info(f)?;
-        let rate = info.sample_rate as f64;
-        let a = (from_s.max(0.0) * rate).round() as u64;
-        let b = ((from_s.max(0.0) + len_s.max(0.0)) * rate).round() as u64;
+    let mut pos = 0u64; // frames before the current file, at the first file's rate
+    for (i, f) in files.iter().enumerate() {
         if pos >= b {
             break;
+        }
+        let info = if i == 0 { first } else { audio::info(f)? };
+        let mismatch = || {
+            AudioError::Unsupported(format!(
+                "{} does not match the segments before it",
+                f.display()
+            ))
+        };
+        if info.sample_rate != first.sample_rate {
+            return Err(mismatch());
         }
         if let Some(n) = info.frames {
             if pos + n <= a {
@@ -52,15 +63,12 @@ pub fn cut(files: &[PathBuf], from_s: f64, len_s: f64) -> Result<Pcm, AudioError
         }
         let p = read(f)?;
         let n = p.frames() as u64;
-        if let Some(o) = &out {
-            if (o.sample_rate, o.channels, o.bits_per_sample)
-                != (p.sample_rate, p.channels, p.bits_per_sample)
-            {
-                return Err(AudioError::Unsupported(format!(
-                    "{} does not match the segments before it",
-                    f.display()
-                )));
-            }
+        if p.sample_rate != info.sample_rate
+            || out
+                .as_ref()
+                .is_some_and(|o| (o.channels, o.bits_per_sample) != (p.channels, p.bits_per_sample))
+        {
+            return Err(mismatch());
         }
         let lo = a.saturating_sub(pos).min(n) as usize;
         let hi = b.saturating_sub(pos).min(n) as usize;
@@ -77,7 +85,7 @@ pub fn cut(files: &[PathBuf], from_s: f64, len_s: f64) -> Result<Pcm, AudioError
         }
         pos += n;
     }
-    out.ok_or_else(|| AudioError::Unsupported("no audio in that stretch".into()))
+    out.ok_or_else(no_audio)
 }
 
 /// Every sample of a WAV or FLAC file (a WAV since kept as FLAC read
@@ -309,6 +317,41 @@ mod tests {
             bits_per_sample: 16,
             samples: noise(4096 * 200 + 5, 5, 100),
         });
+    }
+
+    #[test]
+    fn cut_refuses_a_rate_change_only_if_the_stretch_needs_the_next_segment() {
+        let dir = std::env::temp_dir().join(format!("otg-excerpt-rates-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let [slow, fast] = [8000, 16000].map(|sample_rate| {
+            let path = dir.join(format!("{sample_rate}.wav"));
+            let spec = hound::WavSpec {
+                channels: 1,
+                sample_rate,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            };
+            let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+            for frame in 0..sample_rate {
+                writer.write_sample(frame as i16).unwrap();
+            }
+            writer.finalize().unwrap();
+            path
+        });
+        let rising = [slow.clone(), fast.clone()];
+        let skipped = cut(&rising, 1.25, f64::INFINITY);
+        let at_boundary = cut(&rising, 0.5, 0.5);
+        let crossing = cut(&[fast, slow], 0.0, 1.5);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        for result in [skipped, crossing] {
+            assert!(matches!(result, Err(AudioError::Unsupported(message))
+                if message.contains("does not match the segments before it")));
+        }
+        assert_eq!(
+            at_boundary.unwrap().samples,
+            (4000..8000).collect::<Vec<_>>()
+        );
     }
 
     #[test]
