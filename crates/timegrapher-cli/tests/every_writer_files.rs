@@ -11,9 +11,9 @@
 //!   same command into one place at the same moment. A run that says it
 //!   succeeded has what it wrote kept, whole; a run that can't says so and
 //!   leaves no part of its work: a `record --watch` refused because
-//!   another holds the library's lock makes no folder (#2750). `long --out` and `session --out` into
-//!   one named folder are left out until #2745 makes their outcome more
-//!   than a matter of timing.
+//!   another holds the library's lock makes no folder (#2750). `long
+//!   --out` and `session --out` of two takes into one named folder leave
+//!   one take's files whole, never a mix (#2744).
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -302,6 +302,57 @@ fn reports_at_once(config: &Path, dir: &Path) {
     assert_eq!(zips, 3, "{runs:?}");
 }
 
+/// Each file in the folder `dir` by name, with what it holds.
+fn files_in(dir: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    (std::fs::read_dir(dir).unwrap())
+        .map(|e| {
+            let e = e.unwrap();
+            let name = e.file_name().to_string_lossy().into_owned();
+            (name, std::fs::read(e.path()).unwrap())
+        })
+        .collect()
+}
+
+/// `COMMAND TAKE --out` (`long` or `session`) of the takes at +5 and +25
+/// s/d, two of each, at once into one folder: each run succeeds and the
+/// folder holds one take's files whole, each as that take alone writes it
+/// there, never one take's summary beside the other's tables (#2744).
+fn out_folders_at_once(config: &Path, dir: &Path, command: &str) {
+    let out = dir.join(format!("{command}-out"));
+    let run = |take: &str| -> Vec<std::ffi::OsString> {
+        vec![
+            command.into(),
+            dir.join(take).into(),
+            "--out".into(),
+            out.clone().into(),
+        ]
+    };
+    let alone: Vec<_> = (["take-5", "take-25"].iter())
+        .map(|t| {
+            let _ = std::fs::remove_dir_all(&out);
+            let a = run(t);
+            let a: Vec<&std::ffi::OsStr> = a.iter().map(AsRef::as_ref).collect();
+            tg(config, &a);
+            files_in(&out)
+        })
+        .collect();
+    assert_ne!(alone[0], alone[1], "{command}: the two takes write alike");
+    std::fs::remove_dir_all(&out).unwrap();
+    let runs = at_once(
+        config,
+        &[run("take-5"), run("take-25"), run("take-5"), run("take-25")],
+    );
+    for r in &runs {
+        assert!(r.status.success(), "{command} --out refused: {r:?}");
+    }
+    let left = files_in(&out);
+    assert!(
+        alone.contains(&left),
+        "{command} --out at once left a mix: {:?}",
+        left.keys().collect::<Vec<_>>()
+    );
+}
+
 /// `clock set` of six inputs at once: all six kept (#2408).
 fn clock_sets_at_once(config: &Path) {
     let names: Vec<String> = (0..6).map(|k| format!("Input {k}")).collect();
@@ -370,6 +421,9 @@ fn writers_at_once_keep_what_they_say_they_wrote() {
     excerpts_at_once(&config, &dir.0, &wav);
     take(&config, &dir.0.join("take-5"), 5.0);
     reports_at_once(&config, &dir.0);
+    take(&config, &dir.0.join("take-25"), 25.0);
+    out_folders_at_once(&config, &dir.0, "long");
+    out_folders_at_once(&config, &dir.0, "session");
     clock_sets_at_once(&config);
     watches_new_at_once(&config, &dir.0);
 }
