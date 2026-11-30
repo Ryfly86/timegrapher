@@ -280,7 +280,7 @@ fn session(c: &mut Checks, config: &Path, dir: &Path, take: &Path) {
     let report = std::fs::read_to_string(out.join("positions-report.txt")).unwrap();
     let line = (report.lines())
         .find(|l| l.starts_with("Dial Up (DU)"))
-        .unwrap_or_default();
+        .unwrap_or_else(|| panic!("no Dial Up (DU) line in\n{report}"));
     c.check(
         "session positions-report.txt",
         line.split_whitespace().skip(3).all(|w| w == "-"),

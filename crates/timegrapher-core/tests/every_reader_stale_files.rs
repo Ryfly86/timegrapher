@@ -21,10 +21,15 @@ use timegrapher_core::{audio, beat_cache, library, session::Manifest, synth, tak
 /// The readers that still keep a stale reading, at the step named, each
 /// with the issue that fixes it. The test requires each still to differ,
 /// so the list only shrinks.
-const KNOWN: &[(&str, u32)] = &[("an equal-size edit at the same time: Watches reading", 2742)];
+const KNOWN: &[(&str, u32)] = &[
+    ("an equal-size edit at the same time: Watches reading", 2742),
+    ("the named file written over: Watches reading", 2742),
+];
 
 /// 45 s of a watch `rate` s/d fast at 28,800 bph: the same size for every
-/// rate.
+/// rate. Dated 10 minutes back, so the beat copies keep one of it: they
+/// keep none of a file changed in the last 2 minutes, as it may still be
+/// recording.
 fn wav(p: &Path, rate: f64) {
     let cfg = synth::SynthConfig {
         duration_s: 45.0,
@@ -32,6 +37,7 @@ fn wav(p: &Path, rate: f64) {
         ..Default::default()
     };
     audio::write_wav(p, &synth::generate(&cfg, |_| 270.0, |_| 0.0)).unwrap();
+    touch(p, SystemTime::now() - std::time::Duration::from_secs(600));
 }
 
 /// The take's session file, naming `file` as its one recording.
@@ -128,6 +134,10 @@ fn every_reader_follows_sound_changed_under_it() {
     all_read(&dir, &copies, 5.0, "first read", &mut differ);
     all_read(&dir, &copies, 5.0, "read again", &mut differ);
     assert!(library::kept_reading(&dir).is_some(), "a reading is kept");
+    assert!(
+        fs::read_dir(&copies).unwrap().next().is_some(),
+        "the opened take kept a copy of its beats"
+    );
 
     // The two files swap names: one.wav now holds the 35 s/d sound.
     let swap = dir.join("swap.tmp");
@@ -136,21 +146,21 @@ fn every_reader_follows_sound_changed_under_it() {
     fs::rename(&swap, &two).unwrap();
     all_read(&dir, &copies, 35.0, "files swapped", &mut differ);
 
-    // one.wav written over with the 5 s/d sound: same size, same modified
+    // one.wav written over with a −10 s/d sound: same size, same modified
     // time, same name.
     let when = fs::metadata(&one).unwrap().modified().unwrap();
-    wav(&one, 5.0);
+    wav(&one, -10.0);
     touch(&one, when);
     all_read(
         &dir,
         &copies,
-        5.0,
+        -10.0,
         "an equal-size edit at the same time",
         &mut differ,
     );
 
-    // The session file names the other file: same size, same modified
-    // time.
+    // The session file names the other file (two.wav, 5 s/d, where
+    // one.wav holds −10): same size, same modified time.
     let when = fs::metadata(dir.join(take::MANIFEST))
         .unwrap()
         .modified()
@@ -164,6 +174,9 @@ fn every_reader_follows_sound_changed_under_it() {
         "the session file names the other file",
         &mut differ,
     );
+    // two.wav, now named, written over with the 35 s/d sound at its own
+    // size and modified time.
+    let when = fs::metadata(&two).unwrap().modified().unwrap();
     wav(&two, 35.0);
     touch(&two, when);
     all_read(
