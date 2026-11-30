@@ -1311,8 +1311,7 @@ recorded on, as `timegrapher session` reads it, and the Rate's hover
 names which; with neither, it shows no True Clock. **Settings**,
 under Microphone's **Quartz Correction**, lists each input's kept clock, its own (its error in ppm
 and in s/d, the day it was measured, how, and over how long), with
-**Forget** beside it; the input listening is marked "(listening)"; where kept clocks share an input's name, each row names its input as the microphone menu does, or by its id when it isn't listed, and one kept by name alone is marked "(by name)", or
-named with "None kept" when it has none. Forget first asks, naming the input, its error and
+**Forget** beside it. The input listening is marked "(listening)", or named with "None kept" when it has none; when the only clock kept for its name can't be told to be its own, Settings says why it isn't used instead. Where kept clocks share an input's name, each row names its input as the microphone menu does, or by its id when it isn't listed, and one kept by name alone is marked "(by name)". Forget first asks, naming the input, its error and
 the day it was measured, since getting it back takes 20 minutes or more of
 listening; then it removes it from the same `clocks.json` that
 `timegrapher clock list` and `clock forget` read, so the command line and
