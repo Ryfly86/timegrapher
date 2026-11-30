@@ -624,11 +624,7 @@ impl TimegrapherApp {
         } else {
             // With a watch picked, a take of it; else Quick Listen.
             let watch = self.open_watch().map(|e| e.watch.name.clone());
-            let mut hint = if self.opening_input() {
-                super::recording::opening::OPENING_TEXT.to_string()
-            } else {
-                self.listen_hint(watch.as_deref())
-            };
+            let mut hint = self.listen_hint(watch.as_deref());
             let closes = self.listen_closes_opened();
             if let Some(h) = length_hint {
                 hint += h;
