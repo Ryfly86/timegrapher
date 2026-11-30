@@ -1005,3 +1005,121 @@ fn the_bound_is_over_the_two_se_set_of_k_only() {
     }
     assert!(narrower > 0);
 }
+
+/// The facts box's row, whole, for each answer (#2672, Hugh 79's spec
+/// section 7): agree names the place, the rest "Not stated" and why.
+#[test]
+fn the_heavy_row_is_whole_for_each_answer() {
+    let mut rng = Rng::new(23);
+    let (full, low) = states(&mut rng, &BASE);
+    let c = compare(&full, &low, None);
+    assert_eq!(
+        c.heavy_row(),
+        (
+            "Heavy spot".to_string(),
+            "4H30 at the top, 137 ± 6° · one heavy spot fits both waves".to_string()
+        )
+    );
+    let v = Case {
+        v: 4.0,
+        chi_deg: 45.0,
+        ..BASE
+    };
+    let (full, low) = states(&mut rng, &v);
+    let c = compare(&full, &low, None);
+    assert_eq!(
+        c.heavy_row().1,
+        "Not stated · one heavy spot does not fit both waves"
+    );
+    let row = |why| {
+        Comparison {
+            outcome: Outcome::CantTell { why },
+            ..c.clone()
+        }
+        .heavy_row()
+        .1
+    };
+    let lacks = |lacks| CantTell::NoFit {
+        wind_h: None,
+        lacks,
+    };
+    assert_eq!(
+        row(lacks(Lacks::Positions)),
+        "Not stated · a test has under 5 upright positions"
+    );
+    assert_eq!(
+        row(lacks(Lacks::Amplitude)),
+        "Not stated · a position has no amplitude"
+    );
+    assert_eq!(
+        row(lacks(Lacks::RateSe)),
+        "Not stated · a position's rate has no ±"
+    );
+    assert_eq!(
+        row(lacks(Lacks::Fit)),
+        "Not stated · a test's positions can't fix a wave"
+    );
+    let band = CantTell::NullBand {
+        wind_h: None,
+        angle_deg: 0.0,
+        amplitude_deg: 221.0,
+        reached_by_se: None,
+    };
+    assert_eq!(row(band), "Not stated · a position is near 219.5°");
+    let alike = CantTell::Alike {
+        sigma_v: 1.0,
+        wave_s_per_day: 1.0,
+    };
+    assert_eq!(
+        row(alike),
+        "Not stated · the amplitudes are too alike to compare"
+    );
+    let scatter = CantTell::Scatter {
+        chi2: 30.0,
+        dof: 10,
+    };
+    assert_eq!(
+        row(scatter),
+        "Not stated · the positions scatter more than their ± allow"
+    );
+    let unnamed = Comparison {
+        outcome: Outcome::Agree {
+            size: Term {
+                value: 0.1,
+                se: Some(1.0),
+                no_pm: None,
+            },
+            peak_deg: Term {
+                value: 0.0,
+                se: Some(90.0),
+                no_pm: None,
+            },
+            named: false,
+            other_under_s_per_day: 1.0,
+        },
+        ..c.clone()
+    };
+    assert_eq!(
+        unnamed.heavy_row().1,
+        "Not stated · one heavy spot fits both waves"
+    );
+}
+
+/// Compare With sets the test on show against another in either order:
+/// the fuller is `full` either way, and the flag says which was `a`.
+#[test]
+fn a_pair_in_either_order_is_one_comparison() {
+    let mut rng = Rng::new(23);
+    let (full, low) = states(&mut rng, &BASE);
+    let (c, a_full) = compare_pair(&full, &low, None);
+    let (d, b_full) = compare_pair(&low, &full, None);
+    assert!(a_full && !b_full);
+    assert_eq!(c, d);
+    assert_eq!(c, compare(&full, &low, None));
+    let bare = State {
+        wind_h: None,
+        points: Vec::new(),
+    };
+    assert!(is_fuller(&full, &bare) && !is_fuller(&bare, &full));
+    assert!(is_fuller(&bare, &bare));
+}

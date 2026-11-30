@@ -243,6 +243,27 @@ pub fn compare(full: &State, low: &State, slope: Option<Slope>) -> Comparison {
     c
 }
 
+/// Two tests of one watch set against each other in the app's Compare
+/// With (#2672), in either order: the one at the higher mean amplitude
+/// taken as `full`, as [`compare_states`] takes it. With it, whether `a`
+/// was that one, so a surface can tell which test is which side.
+pub fn compare_pair(a: &State, b: &State, slope: Option<Slope>) -> (Comparison, bool) {
+    let a_full = is_fuller(a, b);
+    let (full, low) = if a_full { (a, b) } else { (b, a) };
+    (compare(full, low, slope), a_full)
+}
+
+/// Whether `a`'s mean amplitude over its upright positions is the higher
+/// of the two: so where only `a` has one, or neither does, or they are
+/// equal.
+pub fn is_fuller(a: &State, b: &State) -> bool {
+    match (side(a).amplitude_deg, side(b).amplitude_deg) {
+        (Some(x), Some(y)) => x >= y,
+        (_, None) => true,
+        (None, Some(_)) => false,
+    }
+}
+
 pub(crate) fn side(s: &State) -> Side {
     let amps: Vec<f64> = s.points.iter().filter_map(|p| p.amplitude_deg).collect();
     Side {
@@ -580,6 +601,31 @@ impl Comparison {
         s
     }
 
+    /// The answer as the facts box gives it, a name and a value (#2672,
+    /// Hugh 79's spec): where one heavy spot explains both tests, its
+    /// place, then that it fits both waves; otherwise "Not stated" and
+    /// why, short. The whole answer is [`Comparison::text`].
+    pub fn heavy_row(&self) -> (String, String) {
+        let value = match self.outcome {
+            Outcome::Agree {
+                peak_deg, named, ..
+            } => {
+                let place = if named {
+                    let (hour, deg) = poise::spot_at(&peak_deg);
+                    format!("{hour} at the top, {deg}°")
+                } else {
+                    "Not stated".to_string()
+                };
+                format!("{place} · one heavy spot fits both waves")
+            }
+            Outcome::Disagree { .. } => {
+                "Not stated · one heavy spot does not fit both waves".into()
+            }
+            Outcome::CantTell { why } => format!("Not stated · {}", cant_tell_short(why)),
+        };
+        ("Heavy spot".into(), value)
+    }
+
     fn outcome_text(&self) -> String {
         match self.outcome {
             Outcome::Agree {
@@ -632,6 +678,24 @@ fn disagree_text(amplitude_wave: bool, slope: Option<Slope>, amplitude_se: bool)
         }));
     }
     s
+}
+
+/// Why the comparison can't tell, in a few words after "Not stated · ".
+fn cant_tell_short(why: CantTell) -> String {
+    match why {
+        CantTell::NoFit { lacks, .. } => match lacks {
+            Lacks::Positions => format!("a test has under {MIN_SHOWN} upright positions"),
+            Lacks::Amplitude => "a position has no amplitude".into(),
+            Lacks::RateSe => "a position's rate has no ±".into(),
+            Lacks::Fit => "a test's positions can't fix a wave".into(),
+        },
+        CantTell::NullBand { .. } => format!(
+            "a position is near {}°",
+            fixed_text(poise::NULL_AMPLITUDE_DEG, 1)
+        ),
+        CantTell::Alike { .. } => "the amplitudes are too alike to compare".into(),
+        CantTell::Scatter { .. } => "the positions scatter more than their ± allow".into(),
+    }
 }
 
 fn cant_tell_text(why: CantTell, full: &Side, low: &Side) -> String {

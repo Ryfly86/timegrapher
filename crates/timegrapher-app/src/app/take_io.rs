@@ -949,7 +949,8 @@ impl TimegrapherApp {
         // test and never one stop's figures (#2002).
         let poise = |t: &guided::Test| t.kind == guided::Kind::Poise && t.readings.is_some();
         if self.bench.test.guided.as_ref().is_some_and(poise) {
-            files.push((library::POISE_TEST_FILE, library::POISE_TEST_TEXT.into()));
+            // With its Wind and the test it was set against (#2672).
+            files.push((library::POISE_TEST_FILE, self.poise_mark().text().into()));
         }
         // A long take's run read as one is never written into the take.
         if let Some(r) = self

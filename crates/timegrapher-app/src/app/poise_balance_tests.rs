@@ -843,7 +843,11 @@ fn two_kept_tests() -> Kept {
     );
     for t in [&older, &newer] {
         copy_dir(&saved, t);
-        std::fs::write(t.join(library::POISE_TEST_FILE), library::POISE_TEST_TEXT).unwrap();
+        std::fs::write(
+            t.join(library::POISE_TEST_FILE),
+            timegrapher_core::poise_test::Mark::new(None, None, std::path::Path::new("")).text(),
+        )
+        .unwrap();
     }
     let rim = Balance::new(Kind::PlainRim);
     let trial = KeptTrial::new(0.0, Act::Removed, &rim).unwrap();

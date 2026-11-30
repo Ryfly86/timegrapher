@@ -13,8 +13,12 @@ use timegrapher_core::poise_picture;
 
 #[path = "poise_balance.rs"]
 mod poise_balance;
+#[path = "poise_compare.rs"]
+mod poise_compare;
 pub(super) use poise_balance::TrialState;
 use poise_balance::{BalanceAction, BalanceIn};
+pub(super) use poise_compare::CompareState;
+use poise_compare::Compared;
 
 /// How the pane draws the rate by the hour at the top: along a line, or
 /// round a watch face.
@@ -59,6 +63,9 @@ const KEY_LINE: f32 = 14.0;
 const BACKING: f32 = 2.0;
 /// The plot's dotted Mean line: its dashes and gaps, points.
 const DASH: f32 = 3.0;
+/// The fuller test's dashed wave: its dashes and gaps, points (#2672).
+const WAVE_DASH: f32 = 6.0;
+const WAVE_GAP: f32 = 4.0;
 /// A small label's height, points: a ring's rate this near the mean's
 /// name is left out.
 const LABEL_H: f32 = 14.0;
@@ -88,6 +95,66 @@ struct Picture<'a> {
     /// The facts box on the picture once there is a fit: the heavy spot
     /// (Hugh on #1537).
     facts: Option<FactBox>,
+    /// The test set against this one, drawn at the same scale (#2672),
+    /// and whether this one is the fuller, drawn hollow and dashed.
+    other: Option<Wave<'a>>,
+    this_hollow: bool,
+}
+
+/// One wave as drawn: its points, fit and mean, and whether hollow and
+/// dashed.
+type DrawnWave<'a> = (
+    &'a [(f64, f64, Option<f64>)],
+    Option<&'a PoiseFit>,
+    Option<&'a (f64, String)>,
+    bool,
+);
+
+/// One test's points, fit and mean, as the picture draws a second test.
+struct Wave<'a> {
+    points: Vec<(f64, f64, Option<f64>)>,
+    fit: Option<&'a PoiseFit>,
+    mean: Option<(f64, String)>,
+}
+
+/// The test set against the one on show, for the picture: its readings,
+/// fit and mean, and core's answer on the two.
+struct Second<'a> {
+    readings: &'a [timegrapher_core::session::Reading],
+    fit: Option<PoiseFit>,
+    mean: Option<(f64, String)>,
+    compared: &'a Compared,
+}
+
+impl Picture<'_> {
+    /// Each wave drawn, this test's first: its points, fit and mean,
+    /// and whether it is drawn hollow and dashed.
+    fn waves(&self) -> Vec<DrawnWave<'_>> {
+        let mut w = vec![(
+            self.points.as_slice(),
+            self.fit,
+            self.mean.as_ref(),
+            self.this_hollow,
+        )];
+        if let Some(o) = &self.other {
+            w.push((
+                o.points.as_slice(),
+                o.fit,
+                o.mean.as_ref(),
+                !self.this_hollow,
+            ));
+        }
+        w
+    }
+
+    /// Every point drawn, both tests', for what keeps clear of them.
+    fn all_points(&self) -> Vec<(f64, f64, Option<f64>)> {
+        let mut p = self.points.clone();
+        if let Some(o) = &self.other {
+            p.extend_from_slice(&o.points);
+        }
+        p
+    }
 }
 
 impl TimegrapherApp {
@@ -168,6 +235,10 @@ impl TimegrapherApp {
             ) {
                 self.new_take(NewTake::Poise, false);
             }
+            theme::bar_gap(ui);
+        }
+        if self.open_watch().is_some() {
+            self.poise_wind_and_compare(ui, running);
             theme::bar_gap(ui);
         }
         self.positions_lengths(ui, running, ("Each Position", guided::Kind::Poise));
@@ -288,6 +359,16 @@ impl TimegrapherApp {
             });
         let kept = self.poise_kept(ui.ctx());
         let short = self.poise_short(ui.ctx());
+        // The test set against the one on show, read as needed (#2672).
+        let other = self.poise_other(ui.ctx());
+        let compared = {
+            let readings = match self.poise_test() {
+                Some(t) => t.readings_so_far(),
+                None => kept.as_deref().unwrap_or_default(),
+            };
+            let wind_h = self.poise_wind_h(self.poise_take().as_deref());
+            poise_compare::compared(readings, wind_h, other)
+        };
         let info = self.bench.panes_view.poise_info;
         let view = self.bench.panes_view.poise_views.0;
         let settle = (self.session.settle_len(), self.bench.test.guided_measure_s);
@@ -310,7 +391,7 @@ impl TimegrapherApp {
             ),
             amp_now.as_deref(),
             (view, info, balance.as_ref().map(|b| &b.0)),
-            settle,
+            (settle, compared.as_ref()),
         );
         if let (Some(action), Some(now)) = (action, now) {
             self.apply_guided_action(action, now);
@@ -341,7 +422,7 @@ fn poise_body(
     (kept, short, done): Kept<'_>,
     amp_now: Option<&str>,
     (view, info, balance): ([bool; 3], bool, Option<&BalanceIn>),
-    (settle_s, measure_s): (f64, f64),
+    ((settle_s, measure_s), compared): ((f64, f64), Option<&Compared>),
 ) -> (Option<guided::Action>, Option<BalanceAction>) {
     let readings = match test {
         Some(t) => t.readings_so_far(),
@@ -365,22 +446,38 @@ fn poise_body(
         .count();
     let unfitted = poise::unfitted_text(measured, done);
     let pressed = std::cell::Cell::new(None);
+    // The other test's fit and mean, where one is set against this.
+    let second = compared.map(|c| Second {
+        readings: &c.other.readings,
+        fit: guided::poise_fit(&c.other.readings),
+        mean: guided::poise_mean(&c.other.readings),
+        compared: c,
+    });
     let picture = |ui: &mut egui::Ui| {
         let p = picture_block(
             ui,
             (readings, fit.as_ref(), &mean),
             (view, &unfitted, balance),
-            bottom,
+            (bottom, second.as_ref()),
         );
         pressed.set(p.or(pressed.get()));
     };
     let mut notes = guided::poise_table_notes(readings);
+    // Core's whole answer on the two tests, first in Info (spec 2.3).
+    if let Some(c) = compared {
+        notes.insert(0, screen(&c.comparison.text));
+    }
     // Core's whole answer on the trial, first under the fit (Hugh's spec).
     if let Some(c) = balance.and_then(|b| b.correction.as_ref()) {
         notes.insert(0, c.text.clone());
     }
     let info_part = |ui: &mut egui::Ui| info_panel(ui, (fit.as_ref(), &unfitted), &notes);
     let kept_table = |ui: &mut egui::Ui| guided::poise_table(ui, readings, short);
+    let two_table = |ui: &mut egui::Ui| {
+        if let Some(c) = compared {
+            poise_compare::compare_table(ui, c.low_high(readings));
+        }
+    };
     let action = test_body::test_body(
         ui,
         ("poise pane", &layout),
@@ -388,6 +485,7 @@ fn poise_body(
         info,
         &test_body::Parts {
             about: about_text(settle_s, measure_s),
+            table: compared.map(|_| &two_table as &dyn Fn(&mut egui::Ui)),
             kept: kept
                 .is_some()
                 .then_some(&kept_table as &dyn Fn(&mut egui::Ui)),
@@ -405,6 +503,17 @@ fn poise_body(
 fn facts_rows(heavy: (String, String), still: Option<&str>) -> Vec<(String, String)> {
     std::iter::once(heavy)
         .chain(still.map(|s| ("Trial".to_string(), s.to_string())))
+        .collect()
+}
+
+/// Each row whose value core joins with " · " as two rows, the second
+/// with no name: core's words whole, one part to a line.
+fn split_rows(rows: Vec<(String, String)>) -> Vec<(String, String)> {
+    rows.into_iter()
+        .flat_map(|(name, value)| match value.split_once(" · ") {
+            Some((a, b)) => vec![(name, a.to_string()), (String::new(), b.to_string())],
+            None => vec![(name, value)],
+        })
         .collect()
 }
 
@@ -429,9 +538,12 @@ fn picture_block(
         &Option<(f64, String)>,
     ),
     (shown, unfitted, balance): ([bool; 3], &str, Option<&BalanceIn>),
-    bottom: f32,
+    (bottom, second): (f32, Option<&Second<'_>>),
 ) -> Option<BalanceAction> {
-    words(ui, fit, unfitted);
+    match second {
+        Some(s) => two_words(ui, fit, s, unfitted),
+        None => words(ui, fit, unfitted),
+    }
     let both = shown[0] && shown[1];
     // Core's one line on the trial in the heavy spot's row, whatever
     // the answer (Hugh 79 on #2690); the sentence is in Info and the
@@ -445,16 +557,33 @@ fn picture_block(
             _ => "plot",
         };
         // With both on, the heavy spot's plate once, on the plot (Hugh
-        // on #1794).
-        let facts = fit.filter(|_| !(both && view == PoiseView::Dial)).map(|f| {
-            let rows = facts_rows(f.heavy_spot_row(), still.as_deref());
-            FactBox::plain(ui, "poise facts", name, rows, Vec::new())
-        });
+        // on #1794); with two tests, core's answer on both (spec 2.3).
+        let heavy = match second {
+            Some(s) => Some(s.compared.comparison.heavy_row()),
+            None => fit.map(PoiseFit::heavy_spot_row),
+        };
+        let facts = heavy
+            .filter(|_| !(both && view == PoiseView::Dial))
+            .map(|h| {
+                let mut rows = facts_rows(h, still.as_deref());
+                // Two tests: the answer after its place on a row of its
+                // own, so the box stays inside a narrow plot.
+                if second.is_some() {
+                    rows = split_rows(rows);
+                }
+                FactBox::plain(ui, "poise facts", name, rows, Vec::new())
+            });
         Picture {
             points: poise_picture::points(readings),
             fit,
             mean: mean.clone(),
             facts,
+            other: second.map(|s| Wave {
+                points: poise_picture::points(s.readings),
+                fit: s.fit.as_ref(),
+                mean: s.mean.clone(),
+            }),
+            this_hollow: second.is_some_and(|s| s.compared.this_full),
         }
     };
     let heavy = heavy_deg(fit);
@@ -581,6 +710,65 @@ fn words(ui: &mut egui::Ui, fit: Option<&PoiseFit>, unfitted: &str) {
     });
 }
 
+/// Two tests' lines over the picture (spec 2.2): for each, low amplitude
+/// first, its key (a filled point and solid line, or a hollow point and
+/// dashed line) and core's line on its wave, or why it has none yet.
+/// The room is kept, so nothing moves as the waves come.
+fn two_words(ui: &mut egui::Ui, fit: Option<&PoiseFit>, second: &Second<'_>, unfitted: &str) {
+    let pal = theme::pal(ui);
+    let line_h = ui.text_style_height(&egui::TextStyle::Body);
+    let measured = |r: &[timegrapher_core::session::Reading]| {
+        r.iter()
+            .filter(|r| poise::point(r.position, &r.measurement).is_some())
+            .count()
+    };
+    let this = match fit {
+        Some(f) => f.wave_line(),
+        None => unfitted.to_string(),
+    };
+    let other = match &second.fit {
+        Some(f) => f.wave_line(),
+        None => poise::unfitted_text(measured(second.readings), true),
+    };
+    let lines = if second.compared.this_full {
+        [(other, false), (this, true)]
+    } else {
+        [(this, false), (other, true)]
+    };
+    ui.allocate_ui(Vec2::new(ui.available_width(), 2.0 * line_h + 8.0), |ui| {
+        ui.spacing_mut().item_spacing.y = 3.0;
+        for (text, hollow) in lines {
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(
+                    Vec2::new(KEY_LINE + 2.0 * DOT_R, line_h),
+                    egui::Sense::hover(),
+                );
+                key_glyph(ui.painter(), rect, hollow, pal);
+                ui.add(egui::Label::new(RichText::new(screen(&text)).color(pal.text)).wrap());
+            });
+        }
+    });
+}
+
+/// A wave's key in `rect`: its line through its point, solid and filled,
+/// or dashed and hollow.
+fn key_glyph(painter: &egui::Painter, rect: egui::Rect, hollow: bool, pal: &theme::Palette) {
+    let y = rect.center().y;
+    let line = [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)];
+    wave_line(painter, &line, hollow, pal);
+    point_drawn(painter, rect.center(), None, hollow, pal);
+}
+
+/// A wave's line through `pts`, grey, solid or dashed.
+fn wave_line(painter: &egui::Painter, pts: &[egui::Pos2], dashed: bool, pal: &theme::Palette) {
+    let grey = egui::Stroke::new(1.5_f32, pal.text_secondary);
+    if dashed {
+        painter.extend(egui::Shape::dashed_line(pts, grey, WAVE_DASH, WAVE_GAP));
+    } else {
+        painter.add(egui::Shape::line(pts.to_vec(), grey));
+    }
+}
+
 /// The Info panel: core's full sentence (the wave, its twice-round check,
 /// the amplitude, the heavy spot or why it isn't stated, and its
 /// caveats), the note on the band near 220°, which alone says why 219.5°
@@ -608,7 +796,8 @@ fn info_panel(ui: &mut egui::Ui, (fit, unfitted): (Option<&PoiseFit>, &str), not
 
 /// The rate scale for the picture: round ends round every rate it holds.
 fn rate_scale(pic: &Picture<'_>) -> (f64, f64, f64) {
-    poise_picture::scale(&pic.points, pic.fit)
+    let tests: Vec<_> = pic.waves().into_iter().map(|w| (w.0, w.1)).collect();
+    poise_picture::scale_of(&tests)
 }
 
 /// The plot: x the hour at the top, 12H to 12H, a mark every 45°; y the
@@ -635,7 +824,7 @@ fn draw_plot(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) {
         let v = lo + k as f64 * step;
         painter.hline(area.x_range(), y(v), grid);
         // No rate's numbers until there is a rate.
-        if pic.points.is_empty() {
+        if pic.points.is_empty() && pic.other.is_none() {
             continue;
         }
         painter.text(
@@ -684,32 +873,7 @@ fn draw_plot(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) {
         small.clone(),
         pal.text_secondary,
     );
-    let mut wave = Vec::new();
-    if let Some(f) = pic.fit {
-        // The table's Mean, dotted across the plot under the wave, on a
-        // whole pixel so its dashes show (Hugh, Walter, #1499).
-        let mean = pic
-            .mean
-            .as_ref()
-            .map(|(m, name)| (y(*m).round() + 0.5, name));
-        if let Some((my, _)) = mean {
-            let line = [egui::pos2(area.left(), my), egui::pos2(area.right(), my)];
-            let dotted = egui::Stroke::new(1.0_f32, pal.text_secondary);
-            painter.extend(egui::Shape::dashed_line(&line, dotted, DASH, DASH));
-        }
-        wave = plot_wave(&painter, area, (&x, &y), f, pal);
-        if let Some((my, name)) = mean {
-            // Above the line at the slowest hour, where the wave is below
-            // it (Hugh, #1499).
-            backed(
-                &painter,
-                egui::pos2(x(f.slowest().0), my - 3.0),
-                egui::Align2::CENTER_BOTTOM,
-                name,
-                pal,
-            );
-        }
-    }
+    let wave = plot_waves(&painter, area, (&x, &y), pic, pal);
     let key = if under {
         let row =
             egui::Rect::from_x_y_ranges(area.x_range(), rect.bottom() - key_h..=rect.bottom());
@@ -722,6 +886,48 @@ fn draw_plot(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) {
         plot_facts(ui, &painter, (area, key), facts, (wave, (&x, &y), pic));
     }
     plot_points(&painter, (&x, &y), pic, pal);
+}
+
+/// Each test's wave on the plot (two where one is set against this,
+/// #2672), each with its own dotted Mean, named at its slowest hour; the
+/// waves' points as drawn, for what keeps clear of them.
+fn plot_waves(
+    painter: &egui::Painter,
+    area: egui::Rect,
+    (x, y): Axes<'_>,
+    pic: &Picture<'_>,
+    pal: &theme::Palette,
+) -> Vec<egui::Pos2> {
+    let mut wave = Vec::new();
+    // Each test's wave (two where one is set against this, #2672), each
+    // with its own Mean; the fastest hour named only where there is one.
+    let named = pic.other.is_none();
+    for (_, fit, mean, hollow) in pic.waves() {
+        let Some(f) = fit else {
+            continue;
+        };
+        // The table's Mean, dotted across the plot under the wave, on a
+        // whole pixel so its dashes show (Hugh, Walter, #1499).
+        let mean = mean.map(|(m, name)| (y(*m).round() + 0.5, name));
+        if let Some((my, _)) = mean {
+            let line = [egui::pos2(area.left(), my), egui::pos2(area.right(), my)];
+            let dotted = egui::Stroke::new(1.0_f32, pal.text_secondary);
+            painter.extend(egui::Shape::dashed_line(&line, dotted, DASH, DASH));
+        }
+        wave.extend(plot_wave(painter, area, (x, y), f, (pal, hollow, named)));
+        if let Some((my, name)) = mean {
+            // Above the line at the slowest hour, where the wave is below
+            // it (Hugh, #1499).
+            backed(
+                painter,
+                egui::pos2(x(f.slowest().0), my - 3.0),
+                egui::Align2::CENTER_BOTTOM,
+                name,
+                pal,
+            );
+        }
+    }
+    wave
 }
 
 /// The plot's x of an angle and y of a rate.
@@ -742,7 +948,7 @@ fn plot_facts(
     // of the box read as a bullet on its first line (#1963).
     let reach = 2.0 * DOT_R;
     let ring = [Vec2::ZERO, Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y].map(|v| v * reach);
-    for &(deg, r, se) in &pic.points {
+    for &(deg, r, se) in &pic.all_points() {
         let e = se.unwrap_or(0.0);
         for d in [deg, deg + 360.0 * f64::from(deg.rem_euclid(360.0) == 0.0)] {
             trace.extend([r - e, r + e].map(|v| egui::pos2(x(d), y(v))));
@@ -775,19 +981,22 @@ fn plot_points(
     pic: &Picture<'_>,
     pal: &theme::Palette,
 ) {
-    for &(deg, r, se) in &pic.points {
-        let ends: &[f64] = if deg.rem_euclid(360.0) == 0.0 {
-            &[0.0, 360.0]
-        } else {
-            &[deg]
-        };
-        for &d in ends {
-            point(
-                painter,
-                egui::pos2(x(d), y(r)),
-                se.map(|e| y(r - e) - y(r)),
-                pal,
-            );
+    for (points, _, _, hollow) in pic.waves() {
+        for &(deg, r, se) in points {
+            let ends: &[f64] = if deg.rem_euclid(360.0) == 0.0 {
+                &[0.0, 360.0]
+            } else {
+                &[deg]
+            };
+            for &d in ends {
+                point_drawn(
+                    painter,
+                    egui::pos2(x(d), y(r)),
+                    se.map(|e| y(r - e) - y(r)),
+                    hollow,
+                    pal,
+                );
+            }
         }
     }
 }
@@ -824,7 +1033,8 @@ fn plot_key(
 /// The key's entries: the points with their count, and the wave once
 /// fitted; none before a point.
 fn key_rows(pic: &Picture<'_>) -> Vec<String> {
-    if pic.points.is_empty() {
+    // Two tests: each wave's key is in its line over the picture.
+    if pic.points.is_empty() || pic.other.is_some() {
         return Vec::new();
     }
     let mut rows = vec![poise_picture::points_key(pic.points.len())];
@@ -941,7 +1151,7 @@ fn plot_wave(
     area: egui::Rect,
     (x, y): (&dyn Fn(f64) -> f32, &dyn Fn(f64) -> f32),
     f: &PoiseFit,
-    pal: &theme::Palette,
+    (pal, dashed, named): (&theme::Palette, bool, bool),
 ) -> Vec<egui::Pos2> {
     let small = egui::FontId::proportional(11.0);
     let mut wave: Vec<egui::Pos2> = f
@@ -949,21 +1159,20 @@ fn plot_wave(
         .into_iter()
         .map(|(d, r)| egui::pos2(x(d), y(r)))
         .collect();
-    let grey = egui::Stroke::new(1.5_f32, pal.text_secondary);
-    painter.add(egui::Shape::line(wave.clone(), grey));
+    wave_line(painter, &wave, dashed, pal);
     if f.wave_clear {
         let (peak, top) = f.fastest();
-        painter.line_segment(
-            [egui::pos2(x(peak), area.top()), egui::pos2(x(peak), y(top))],
-            egui::Stroke::new(1.2_f32, pal.text_secondary),
-        );
-        painter.text(
-            egui::pos2(x(peak), area.top() - 2.0),
-            egui::Align2::CENTER_BOTTOM,
-            poise_picture::fastest_name(peak),
-            small.clone(),
-            pal.text,
-        );
+        let line = [egui::pos2(x(peak), area.top()), egui::pos2(x(peak), y(top))];
+        fastest_line(painter, line, dashed, pal);
+        if named {
+            painter.text(
+                egui::pos2(x(peak), area.top() - 2.0),
+                egui::Align2::CENTER_BOTTOM,
+                poise_picture::fastest_name(peak),
+                small.clone(),
+                pal.text,
+            );
+        }
         // The fastest hour's line is the wave's too, for what keeps
         // clear of it.
         let (from, to) = (area.top(), y(top));
@@ -1021,16 +1230,20 @@ fn draw_dial(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) {
     };
     // The slowest point's bearing once there is a wave; till then, between
     // two stops.
-    let numbers = (!pic.points.is_empty()).then(|| {
+    let all = pic.all_points();
+    let numbers = (!all.is_empty()).then(|| {
         let bearing = pic.fit.map_or(between(0.0), |f| f.slowest().0);
         let mean_r = pic.fit.and(pic.mean.as_ref()).map(|m| dial.radius(m.0));
         (bearing, mean_r)
     });
-    let mean_label = pic
-        .fit
-        .zip(pic.mean.as_ref())
-        .map(|(f, (m, name))| mean_label_at(&painter, &dial, (f.slowest().0, *m, name), pic, pal));
-    let keep_off = ring_numbers_keep_off(&dial, &pic.points, mean_label.as_ref());
+    // Each wave's mean named on its own slowest bearing (#2672: two).
+    let mean_labels: Vec<(egui::Rect, &str)> = pic
+        .waves()
+        .into_iter()
+        .filter_map(|(_, fit, mean, _)| Some((fit?, mean?)))
+        .map(|(f, (m, name))| mean_label_at(&painter, &dial, (f.slowest().0, *m, name), pic, pal))
+        .collect();
+    let keep_off = ring_numbers_keep_off(&dial, &all, &mean_labels);
     dial_case(ui, &painter, &dial);
     dial_grid(&painter, &dial, pal, numbers, &keep_off);
     // The key at the dial's top right, past the 3H name, not the pane's
@@ -1051,27 +1264,32 @@ fn draw_dial(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) {
             &[],
         );
     }
-    if let Some(f) = pic.fit {
-        dial_wave(&painter, &dial, (f, pic.mean.as_ref().map(|m| m.0)), pal);
-    }
-    for &(deg, r, se) in &pic.points {
-        let p = dial.at(deg, dial.radius(r));
-        // The ± along the spoke, out and in.
-        if let Some(e) = se {
-            let (a, b) = (
-                dial.at(deg, dial.radius(r + e)),
-                dial.at(deg, dial.radius(r - e)),
+    let named = pic.other.is_none();
+    for (_, fit, mean, hollow) in pic.waves() {
+        if let Some(f) = fit {
+            dial_wave(
+                &painter,
+                &dial,
+                (f, mean.map(|m| m.0)),
+                (pal, hollow, named),
             );
-            painter.line_segment([a, b], egui::Stroke::new(BAR_W, pal.trace_rate));
         }
-        painter.circle(
-            p,
-            DOT_R,
-            pal.trace_rate,
-            egui::Stroke::new(1.5_f32, pal.card),
-        );
     }
-    if let Some((at, name)) = mean_label {
+    for (points, _, _, hollow) in pic.waves() {
+        for &(deg, r, se) in points {
+            let p = dial.at(deg, dial.radius(r));
+            // The ± along the spoke, out and in.
+            if let Some(e) = se {
+                let (a, b) = (
+                    dial.at(deg, dial.radius(r + e)),
+                    dial.at(deg, dial.radius(r - e)),
+                );
+                painter.line_segment([a, b], egui::Stroke::new(BAR_W, pal.trace_rate));
+            }
+            point_drawn(&painter, p, None, hollow, pal);
+        }
+    }
+    for (at, name) in mean_labels {
         backed(
             &painter,
             at.center(),
@@ -1193,7 +1411,7 @@ fn dial_room(
 fn ring_numbers_keep_off(
     dial: &Dial,
     points: &[(f64, f64, Option<f64>)],
-    mean_label: Option<&(egui::Rect, &str)>,
+    mean_label: &[(egui::Rect, &str)],
 ) -> Vec<egui::Rect> {
     let mut boxes: Vec<egui::Rect> = points
         .iter()
@@ -1201,7 +1419,7 @@ fn ring_numbers_keep_off(
             egui::Rect::from_center_size(dial.at(d, dial.radius(r)), Vec2::splat(2.0 * DOT_R))
         })
         .collect();
-    boxes.extend(mean_label.map(|(at, _)| at.expand(BACKING)));
+    boxes.extend(mean_label.iter().map(|(at, _)| at.expand(BACKING)));
     boxes
 }
 
@@ -1218,7 +1436,7 @@ fn mean_label_at<'n>(
     let size = painter
         .layout_no_wrap(name.to_string(), egui::FontId::proportional(11.0), pal.text)
         .size();
-    let deg = mean_name_bearing(dial, (bearing, m, size), &pic.points);
+    let deg = mean_name_bearing(dial, (bearing, m, size), &pic.all_points());
     let at = egui::Align2::CENTER_CENTER.anchor_size(dial.at(deg, dial.radius(m)), size);
     (at, name)
 }
@@ -1253,7 +1471,7 @@ fn dial_wave(
     painter: &egui::Painter,
     dial: &Dial,
     (f, mean): (&PoiseFit, Option<f64>),
-    pal: &theme::Palette,
+    (pal, dashed, named): (&theme::Palette, bool, bool),
 ) {
     let steps = DIAL_STEPS as usize;
     let ring_r = dial.radius(mean.unwrap_or(f.wave.mean.value));
@@ -1267,19 +1485,17 @@ fn dial_wave(
         .into_iter()
         .map(|(d, r)| dial.at(d, dial.radius(r)))
         .collect();
-    painter.add(egui::Shape::line(
-        wave,
-        egui::Stroke::new(1.5_f32, pal.text_secondary),
-    ));
+    wave_line(painter, &wave, dashed, pal);
     if !f.wave_clear {
         return;
     }
     let (peak, top) = f.fastest();
     let tip = dial.at(peak, dial.radius(top));
-    painter.line_segment(
-        [dial.centre, tip],
-        egui::Stroke::new(1.2_f32, pal.text_secondary),
-    );
+    fastest_line(painter, [dial.centre, tip], dashed, pal);
+    // Two tests: their lines name the fastest hours (spec 2.4).
+    if !named {
+        return;
+    }
     // Named inside its point, beside the line, with a leader to the
     // point, on a plate of the window at 80%: clear of the hour's name
     // past the ring (Hugh on #1772).
@@ -1321,20 +1537,51 @@ fn lean(d: f32, plus: egui::Align, minus: egui::Align) -> egui::Align {
 }
 
 /// A measured point in the rate's colour, with its ± (`half`, points
-/// from the dot to the bar's end) as a bar through it.
-fn point(painter: &egui::Painter, p: egui::Pos2, half: Option<f32>, pal: &theme::Palette) {
+/// from the dot to the bar's end) as a bar through it; `hollow` for the
+/// fuller of two tests (#2672), a ring on the pane's colour.
+fn point_drawn(
+    painter: &egui::Painter,
+    p: egui::Pos2,
+    half: Option<f32>,
+    hollow: bool,
+    pal: &theme::Palette,
+) {
     if let Some(h) = half {
         painter.line_segment(
             [p - Vec2::new(0.0, h), p + Vec2::new(0.0, h)],
             egui::Stroke::new(BAR_W, pal.trace_rate),
         );
     }
-    painter.circle(
-        p,
-        DOT_R,
-        pal.trace_rate,
-        egui::Stroke::new(1.5_f32, pal.card),
-    );
+    if hollow {
+        painter.circle(
+            p,
+            DOT_R,
+            pal.card,
+            egui::Stroke::new(1.8_f32, pal.trace_rate),
+        );
+    } else {
+        painter.circle(
+            p,
+            DOT_R,
+            pal.trace_rate,
+            egui::Stroke::new(1.5_f32, pal.card),
+        );
+    }
+}
+
+/// The line to a wave's fastest hour, grey, solid or dashed.
+fn fastest_line(
+    painter: &egui::Painter,
+    line: [egui::Pos2; 2],
+    dashed: bool,
+    pal: &theme::Palette,
+) {
+    let stroke = egui::Stroke::new(1.2_f32, pal.text_secondary);
+    if dashed {
+        painter.extend(egui::Shape::dashed_line(&line, stroke, WAVE_DASH, WAVE_GAP));
+    } else {
+        painter.line_segment(line, stroke);
+    }
 }
 
 /// The dial's rings at the scale's round rates, with their numbers, and
@@ -1558,6 +1805,8 @@ mod tests {
                         fit: None,
                         mean: None,
                         facts: Some(FactBox::plain(ui, "t", "plot", rows.clone(), Vec::new())),
+                        other: None,
+                        this_hollow: false,
                     };
                     draw_plot(ui, rect, &pic);
                 });
@@ -1603,6 +1852,8 @@ mod tests {
                             fit: None,
                             mean: None,
                             facts: Some(FactBox::plain(ui, "t", "plot", rows.clone(), Vec::new())),
+                            other: None,
+                            this_hollow: false,
                         };
                         draw_plot(ui, rect, &pic);
                     });
@@ -1775,6 +2026,8 @@ mod tests {
             fit: None,
             mean: None,
             facts: None,
+            other: None,
+            this_hollow: false,
         };
         let (lo, hi, step) = rate_scale(&pic);
         let ring = lo + step;
@@ -1828,12 +2081,12 @@ mod tests {
             (0.0, 10.0, None),
             (90.0, 0.0, None),
         ];
-        let bare = grid_texts(&dial, 180.0, &ring_numbers_keep_off(&dial, &[], None));
+        let bare = grid_texts(&dial, 180.0, &ring_numbers_keep_off(&dial, &[], &[]));
         assert!(bare.contains(&number(-10.0)), "{bare:?}");
         assert!(bare.contains(&number(10.0)), "{bare:?}");
         let mean_at = egui::Align2::CENTER_CENTER
             .anchor_size(dial.at(180.0, dial.radius(10.0)), Vec2::new(60.0, 13.0));
-        let keep_off = ring_numbers_keep_off(&dial, &points, Some(&(mean_at, "Mean +10.0")));
+        let keep_off = ring_numbers_keep_off(&dial, &points, &[(mean_at, "Mean +10.0")]);
         let texts = grid_texts(&dial, 180.0, &keep_off);
         assert!(!texts.contains(&number(-10.0)), "{texts:?}");
         assert!(!texts.contains(&number(10.0)), "{texts:?}");

@@ -75,9 +75,6 @@ pub const POSITIONS_TEST_FILE: &str = "positions-test.json";
 /// sound ([`is_poise_test`]). It names the test and holds no figures: the
 /// stops are the take's own positions (#2002).
 pub const POISE_TEST_FILE: &str = "poise-test.json";
-/// What [`POISE_TEST_FILE`] holds: its format, and the test it marks.
-pub const POISE_TEST_TEXT: &str =
-    "{\n  \"format\": \"timegrapher.poise-test/1\",\n  \"kind\": \"Dynamic Poise Test\"\n}\n";
 /// The library's folder name in the user's home folder, by default.
 pub const DEFAULT_NAME: &str = "Timegrapher Data";
 

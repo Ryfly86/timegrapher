@@ -1,5 +1,5 @@
 use super::*;
-use crate::library::{Take, Watch, WatchEntry, POISE_TEST_FILE, POISE_TEST_TEXT, TAKES};
+use crate::library::{Take, Watch, WatchEntry, POISE_TEST_FILE, TAKES};
 use crate::poise_correction::{back_view_deg, crown_back_deg, screw_split};
 use std::fs;
 use std::path::Path;
@@ -363,7 +363,11 @@ fn watch_with(names: &[&str], poise: &[&str], trials: &[&str]) -> (Scratch, Watc
             let d = dir.path().join(TAKES).join(n);
             fs::create_dir_all(&d).unwrap();
             if poise.contains(n) {
-                fs::write(d.join(POISE_TEST_FILE), POISE_TEST_TEXT).unwrap();
+                fs::write(
+                    d.join(POISE_TEST_FILE),
+                    crate::poise_test::Mark::new(None, None, std::path::Path::new("")).text(),
+                )
+                .unwrap();
             }
             if trials.contains(n) {
                 let act = if n.ends_with('s') {

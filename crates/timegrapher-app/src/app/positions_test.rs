@@ -77,6 +77,11 @@ impl TimegrapherApp {
         if kind == guided::Kind::Positions && half.is_none() {
             self.started_from_full_wind(fresh);
         }
+        // A Dynamic Poise Test keeps its Wind and Compare With, and at
+        // Full Wind begins at full wind too (#2672).
+        if kind == guided::Kind::Poise {
+            self.poise_started(fresh);
+        }
         let test = match (kind, half) {
             (guided::Kind::Poise, _) => guided::Test::poise(),
             (guided::Kind::Complication, _) => guided::Test::complication(self.bench.take.position),

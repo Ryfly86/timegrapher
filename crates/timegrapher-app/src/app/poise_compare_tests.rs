@@ -1,0 +1,332 @@
+use super::*;
+use timegrapher_core::library::POISE_TEST_FILE;
+
+/// A library with watch "W" and, where `picked`, W picked in Watches;
+/// the app, the base folder and W's takes folder.
+fn with_watch(tag: &str, picked: bool) -> (TimegrapherApp, PathBuf, PathBuf) {
+    let base = std::env::temp_dir().join(format!("otg-app-cmp-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    let w = lib.add(&library::Watch::new("W")).unwrap();
+    let id = lib.find("W").unwrap().watch.id.clone();
+    drop(lib);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(root));
+    if picked {
+        app.pick_watch(&id);
+    }
+    (app, base, w.join(library::TAKES))
+}
+
+/// Every text drawn by `draw`, in a window `w` wide.
+fn texts_of(
+    app: &mut TimegrapherApp,
+    w: f32,
+    draw: impl Fn(&mut TimegrapherApp, &mut egui::Ui),
+) -> Vec<String> {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut out = Vec::new();
+    for f in 0..2 {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(w, 800.0),
+            )),
+            time: Some(f as f64),
+            ..Default::default()
+        };
+        let full = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| draw(app, ui));
+        });
+        out = full
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+    }
+    out
+}
+
+/// Wind and Compare With are on the toolbar only with a watch picked in
+/// Watches (spec section 7).
+#[test]
+fn wind_and_compare_with_show_only_with_a_watch() {
+    let toolbar = |app: &mut TimegrapherApp, ui: &mut egui::Ui| {
+        ui.horizontal_wrapped(|ui| app.poise_settings(ui));
+    };
+    let (mut app, base, _) = with_watch("bar0", false);
+    let words = texts_of(&mut app, 2560.0, toolbar);
+    assert!(!words.iter().any(|t| t == "Compare With"), "{words:?}");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+    let (mut app, base, _) = with_watch("bar1", true);
+    let words = texts_of(&mut app, 2560.0, toolbar);
+    assert!(words.iter().any(|t| t == "Compare With"), "{words:?}");
+    assert!(
+        words.iter().any(|t| t == "None"),
+        "nothing picked: {words:?}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take folder in `takes` named `name`, begun at `utc`, marked as a
+/// Dynamic Poise Test run at `wind` (none: kept before Wind was), or not
+/// marked at all.
+fn take(takes: &Path, name: &str, utc: &str, mark: Option<Option<Wind>>) -> PathBuf {
+    let d = takes.join(name);
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(
+        d.join(timegrapher_core::take::RECORD),
+        format!("{{\"started_utc\": \"{utc}\"}}"),
+    )
+    .unwrap();
+    if let Some(wind) = mark {
+        std::fs::write(d.join(POISE_TEST_FILE), Mark::new(wind, None, takes).text()).unwrap();
+    }
+    d
+}
+
+/// Compare With lists the watch's Dynamic Poise tests at the other wind,
+/// newest first, with those kept before Wind was at either; a take that
+/// is no Dynamic Poise Test never.
+#[test]
+fn the_list_holds_the_other_wind_only_newest_first() {
+    let (mut app, base, takes) = with_watch("list", true);
+    let full1 = take(
+        &takes,
+        "2026-11-01 10.00",
+        "2026-11-01T10:00:00Z",
+        Some(Some(Wind::FullWind)),
+    );
+    let down2 = take(
+        &takes,
+        "2026-11-02 10.00",
+        "2026-11-02T10:00:00Z",
+        Some(Some(Wind::LetDown)),
+    );
+    let old3 = take(
+        &takes,
+        "2026-11-03 10.00",
+        "2026-11-03T10:00:00Z",
+        Some(None),
+    );
+    let down4 = take(
+        &takes,
+        "2026-11-04 10.00",
+        "2026-11-04T10:00:00Z",
+        Some(Some(Wind::LetDown)),
+    );
+    take(&takes, "2026-11-05 10.00", "2026-11-05T10:00:00Z", None);
+    if let Ok(Some(lib)) = &mut app.library {
+        lib.scan();
+    }
+    let ctx = egui::Context::default();
+    let listed = |app: &TimegrapherApp| {
+        app.bench
+            .test
+            .poise_compare
+            .listed
+            .as_ref()
+            .unwrap()
+            .1
+            .clone()
+    };
+    app.poise_list(&ctx);
+    assert_eq!(
+        listed(&app),
+        [down4.clone(), old3.clone(), down2.clone()],
+        "at Full Wind"
+    );
+    app.bench.test.poise_compare.let_down = true;
+    app.poise_list(&ctx);
+    assert_eq!(listed(&app), [old3, full1], "at Let Down");
+    // Each listed was read for its label: these have no sound, so each
+    // says why, and none is picked by itself.
+    assert!(app.bench.test.poise_compare.picked.is_none());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The take's mark keeps the test's Wind and the test it was set
+/// against, by name beside it; Start Test at Full Wind sets the watch's
+/// wind to now, at Let Down leaves it.
+#[test]
+fn the_mark_keeps_the_wind_and_the_test_set_against() {
+    let (mut app, base, takes) = with_watch("mark", true);
+    let older = takes.join("2026-11-01 10.00");
+    let st = &mut app.bench.test.poise_compare;
+    st.let_down = true;
+    st.picked = Some(older.clone());
+    app.poise_started(true);
+    let m = app.poise_mark();
+    assert_eq!(m.wind, Some(Wind::LetDown));
+    assert_eq!(m.compare_with.as_deref(), Some("2026-11-01 10.00"));
+    let wound = app.open_watch().unwrap().watch.full_wind.clone();
+    app.bench.test.poise_compare.let_down = false;
+    app.poise_started(true);
+    assert_eq!(app.poise_mark().wind, Some(Wind::FullWind));
+    assert_ne!(
+        app.open_watch().unwrap().watch.full_wind,
+        wound,
+        "Full Wind sets the watch's wind"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// `readings`' upright positions at amplitude `amp` (a degree or so
+/// apart), with the rate of a heavy spot `u` (s/d at a small swing)
+/// hanging lowest with `deg` at the top, each with a ±.
+fn waved(readings: &[Reading], amp: f64, u: f64, deg: f64) -> Vec<Reading> {
+    use timegrapher_core::confidence::{Confidence, Reading as Pm};
+    use timegrapher_core::poise::amplitude_factor;
+    let pm = |se| Pm {
+        se: Some(se),
+        no_pm: None,
+    };
+    readings
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let mut r = r.clone();
+            let top = r.position.top_deg().unwrap();
+            let a = amp + (i % 3) as f64 - 1.0;
+            let m = &mut r.measurement;
+            m.rate_s_per_day = Some(5.0 + amplitude_factor(a) * u * (top - deg).to_radians().cos());
+            m.amplitude_deg = Some(a);
+            m.confidence = Some(Confidence {
+                rate: pm(0.3),
+                amplitude: pm(1.0),
+                beat_error: Pm {
+                    se: None,
+                    no_pm: None,
+                },
+                rate_pool_values: 0,
+            });
+            r
+        })
+        .collect()
+}
+
+/// The pane's body drawn `w` wide with `this` kept and `compared`: its
+/// shapes, and the rect drawn in.
+fn body(
+    w: f32,
+    this: &[Reading],
+    compared: &Compared,
+) -> (Vec<egui::epaint::ClippedShape>, egui::Rect) {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(w, 900.0));
+    let mut shapes = Vec::new();
+    for f in 0..3 {
+        let raw = egui::RawInput {
+            screen_rect: Some(rect),
+            time: Some(f as f64),
+            ..Default::default()
+        };
+        let full = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                poise_body(
+                    ui,
+                    (None, None, None),
+                    (Some(this), &[], true),
+                    None,
+                    ([true, true, false], w >= 2000.0, None),
+                    ((20.0, 60.0), Some(compared)),
+                );
+            });
+        });
+        shapes = full.shapes;
+    }
+    (shapes, rect)
+}
+
+/// A kept test whose mark names the test it was set against reopens
+/// with that test read and the two drawn together: one line per wave,
+/// low amplitude first, core's answer in the heavy spot's row, both
+/// amplitude ranges heading the table, and no Fastest names (spec
+/// sections 1, 2 and 7).
+#[test]
+fn a_kept_test_reopens_with_its_comparison_drawn() {
+    // One stop is enough to open a take: the eight drawn are made from it.
+    let first = &guided::Kind::Poise.order()[..1];
+    let (mut app, base) = crate::app::poise_tests::saved_and_opened("cmp2672", first);
+    let take = app.take_on_show().expect("opened");
+    let ctx = egui::Context::default();
+    assert!(app.poise_other(&ctx).is_none(), "no test named in its mark");
+    let takes = take.parent().unwrap().to_path_buf();
+    let fuller = takes.join("fuller");
+    let mark = Mark::new(Some(Wind::LetDown), Some(&fuller), &takes);
+    std::fs::write(take.join(POISE_TEST_FILE), mark.text()).unwrap();
+    // Not read yet, so read now: a folder that is no take says why.
+    assert!(app.poise_other(&ctx).is_none());
+    assert!(
+        matches!(app.bench.test.poise_compare.read.get(&fuller), Some(Err(_))),
+        "{:?}",
+        app.bench.test.poise_compare.read.get(&fuller)
+    );
+    let one = app.free_table(&ctx).expect("a table").upright.0;
+    let stop = one.first().expect("its stop");
+    let kept: Vec<Reading> = timegrapher_core::session::Position::UPRIGHT
+        .iter()
+        .map(|&p| Reading {
+            position: p,
+            ..stop.clone()
+        })
+        .collect();
+    let full = waved(&kept, 280.0, 20.0, 45.0);
+    let other = Other {
+        readings: full.clone(),
+        wind_h: Some(0.0),
+    };
+    app.bench.test.poise_compare.read.insert(fuller, Ok(other));
+    let got = app
+        .poise_other(&ctx)
+        .expect("set against the test its mark names");
+    assert_eq!(got.readings.len(), 8);
+    // The two drawn: the one on show let down, the other fuller.
+    let low = waved(&kept, 170.0, 20.0, 45.0);
+    let c = compared(&low, Some(24.0), Some(got)).unwrap();
+    assert!(!c.this_full);
+    let (_, value) = c.comparison.heavy_row();
+    assert!(
+        value.ends_with(" · one heavy spot fits both waves"),
+        "{value}"
+    );
+    for w in [2560.0, 1000.0, 800.0] {
+        let (shapes, rect) = body(w, &low, &c);
+        let words: Vec<String> = shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+        let lines: Vec<&String> = words.iter().filter(|t| t.starts_with("At ")).collect();
+        assert_eq!(lines.len(), 2, "{w}: {words:?}");
+        assert!(
+            lines[0].starts_with("At 169–171°: "),
+            "{w}: low first: {lines:?}"
+        );
+        assert!(lines[1].starts_with("At 279–281°: "), "{w}: {lines:?}");
+        // Core's row whole, its two parts on two lines of the box.
+        let (place, answer) = value.split_once(" · ").unwrap();
+        assert!(words.iter().any(|t| t == place), "{w}: {words:?}");
+        assert!(words.iter().any(|t| t == answer), "{w}: {words:?}");
+        assert!(words.contains(&"169–171°".to_string()), "{w}: {words:?}");
+        assert!(
+            !words.iter().any(|t| t.starts_with("Fastest")),
+            "{w}: {words:?}"
+        );
+        if let Ok(dir) = std::env::var("SHOT_DIR") {
+            let svg = crate::export::svg(&shapes, rect, theme::palette(false).card);
+            std::fs::write(format!("{dir}/poise-compare-{w}.svg"), svg).unwrap();
+        }
+    }
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
