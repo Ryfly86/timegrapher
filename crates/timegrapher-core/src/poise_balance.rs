@@ -726,14 +726,17 @@ pub fn tests_unread(e: &str) -> String {
     format!("Couldn't read the tests the trial rests on: {e}")
 }
 
-/// Why no trial correction is given where a test it rests on, the take
-/// `name`, holds upright positions at more than one state of wind, as
-/// [`poise::by_state`] groups them: it is not one test, and pooled its
-/// heavy spot would rest on two amplitudes (Norm 109 on #2760). None
-/// where its upright positions are at one state.
+/// Why no trial correction is given where the test `test` holds upright
+/// positions at more than one state of wind, as [`poise::by_state`]
+/// groups them: it is not one test, and pooled its heavy spot would rest
+/// on two amplitudes (Norm 109 on #2760). None where its upright
+/// positions are at one state.
 ///
 /// [`poise::by_state`]: crate::poise::by_state
-pub fn winds_mixed(readings: &[crate::session::Reading], name: &str) -> Option<String> {
+pub fn winds_mixed(
+    readings: &[crate::session::Reading],
+    test: poise_correction::Test,
+) -> Option<String> {
     use crate::session::wind_key;
     let mut keys = readings
         .iter()
@@ -742,8 +745,10 @@ pub fn winds_mixed(readings: &[crate::session::Reading], name: &str) -> Option<S
     let first = keys.next()?;
     keys.any(|k| k != first).then(|| {
         format!(
-            "Can't say how much to correct: {name} holds upright positions at more than one \
-             state of wind, so it is not one test."
+            "{}: {} holds upright positions at more than one state of wind, so it is not one \
+             test.",
+            poise_correction::CANT_SAY_HOW,
+            poise_correction::test_name(test)
         )
     })
 }

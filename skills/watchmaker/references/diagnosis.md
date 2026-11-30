@@ -71,7 +71,8 @@ keeps a trial correction, `session --json` gives `poise_trial` (and the
 MCP session summary its words): the takes it rests on and core's
 `correction`, whose `outcome` is `share` (how much of the trial is still
 needed, and where), `done`, `not_seen` or `no_share` (with `why`), or
-`error` where the trial or a test can't be read. Quote its `text`; it
+`error` where the trial or a test can't be read, or a test spans more
+than one state of wind. Quote its `text`; it
 assumes only the trial changed between the tests, so ask.
 
 ## Magnetism

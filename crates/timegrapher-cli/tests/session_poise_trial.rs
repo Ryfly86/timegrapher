@@ -186,7 +186,7 @@ fn a_retest_at_two_states_of_wind_gives_no_correction() {
     let t = &doc["poise_trial"];
     assert_eq!(
         t["error"],
-        "Can't say how much to correct: the take read holds upright positions at more than \
+        "Can't say how much to correct: the test after the trial holds upright positions at more than \
          one state of wind, so it is not one test.",
         "{t}"
     );

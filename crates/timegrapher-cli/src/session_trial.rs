@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use timegrapher_core::library::{self, Library, WatchEntry};
 use timegrapher_core::poise_balance::{self, Tested, TrialTests};
 use timegrapher_core::poise_compare::State;
-use timegrapher_core::poise_correction::{self, Correction};
+use timegrapher_core::poise_correction::{self, Correction, Test};
 use timegrapher_core::session::Reading;
 
 /// `poise_trial` in the session's JSON: the trial correction where the
@@ -89,18 +89,22 @@ fn answer(
     readings: &[Reading],
     o: &Options,
 ) -> Result<PoiseTrial, String> {
-    let state_of = |t: &Tested| -> Result<State, String> {
+    let state_of = |t: &Tested, test: Test| -> Result<State, String> {
         match t {
             Tested::Kept(dir) => {
                 let kept = kept_readings(dir, o).map_err(|e| poise_balance::tests_unread(&e))?;
-                one_test(&kept, entry, dir, &name_of(dir))
+                one_test(&kept, entry, dir, test)
             }
-            Tested::OnShow => one_test(readings, entry, folder, "the take read"),
+            Tested::OnShow => one_test(readings, entry, folder, test),
         }
     };
-    let before = state_of(&Tested::Kept(tests.before.clone()))?;
-    let after = state_of(&tests.after)?;
-    let later = tests.later.as_ref().map(state_of).transpose()?;
+    let before = state_of(&Tested::Kept(tests.before.clone()), Test::Before)?;
+    let after = state_of(&tests.after, Test::After)?;
+    let later = tests
+        .later
+        .as_ref()
+        .map(|t| state_of(t, Test::Later))
+        .transpose()?;
     let correction = poise_correction::correct(
         &before,
         &after,
@@ -124,9 +128,9 @@ fn one_test(
     readings: &[Reading],
     entry: &WatchEntry,
     dir: &Path,
-    name: &str,
+    test: Test,
 ) -> Result<State, String> {
-    match poise_balance::winds_mixed(readings, name) {
+    match poise_balance::winds_mixed(readings, test) {
         Some(why) => Err(why),
         None => Ok(State::of(readings, wind_h(entry, dir))),
     }
