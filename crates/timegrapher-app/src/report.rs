@@ -614,16 +614,21 @@ impl ReportDialog {
                      handles below then trim them.",
                 );
             if r.drag_stopped() || (r.changed() && !r.dragged()) {
-                self.listened = false;
-                // Read now, or once the move holding it ends (#2763).
-                if self.held.is_some() {
-                    self.player = None;
-                    self.clip = None;
-                } else {
-                    self.load();
-                }
+                self.end_moved();
             }
         });
+    }
+
+    /// Ends At set to `end_s`: those five minutes are read now, or, while
+    /// the sound is held, once the hold ends; the old ones go (#2763).
+    fn end_moved(&mut self) {
+        self.listened = false;
+        if self.held.is_some() {
+            self.player = None;
+            self.clip = None;
+        } else {
+            self.load();
+        }
     }
 
     /// Dragging the handles that trim the sound.
