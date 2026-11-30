@@ -525,7 +525,8 @@ impl TimegrapherApp {
         };
         // A lone file's folder speaks for it only through a session file
         // listing it.
-        let started = (manifest.is_some() || inner.is_dir()) && started_in(&dir).is_some();
+        let started =
+            (manifest.is_some() || inner.is_dir()) && library::started_utc_in(&dir).is_some();
         let has = match &manifest {
             Some((m, entries)) => OpenHas {
                 manifest: true,

@@ -220,6 +220,19 @@ pub fn watch_beats(
     }
 }
 
+/// Whether a reading gives its beat rate (Norm on #2548, Norm 68 on
+/// #2669): a rate `set` always; on Auto, where the verdict hears a watch
+/// (`watch_heard` and not `awaiting`), or where the verdict still waits
+/// (`awaiting`, under [`SHORT_SPAN_S`]) and listening locked on at the
+/// rate (`guessed` false, [`crate::stream::lock_heard_in`]). Where the
+/// verdict says no watch there is no rate, even where a lock passed on
+/// noise or voices. The one rule for `analyze`'s
+/// [`crate::analysis::Summary::rate`] and a session reading's
+/// [`crate::session::Reading::rate`] (#2566).
+pub fn rate_given(set: bool, guessed: bool, watch_heard: bool, awaiting: bool) -> bool {
+    set || (watch_heard && (!awaiting || !guessed))
+}
+
 /// Whether too few of the beats expected were found: under
 /// [`confidence::MIN_BEAT_FRACTION`] of them, as `found` gives the share.
 pub fn beats_missing(found: f64) -> bool {

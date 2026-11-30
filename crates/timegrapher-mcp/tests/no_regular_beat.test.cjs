@@ -63,6 +63,22 @@ test("a session reading with no regular beat gets core's heading in its row", ()
   assert.ok(markup.includes(`>${NO_BEAT_TITLE}</td>`), markup);
 });
 
+// A session whose rate was only guessed has `bph` null (session/4, #2566):
+// its header says "Auto", as core's session header does, and no rate.
+test("a session with no rate heard says Auto, not a blank rate", () => {
+  const line = (title) => ({ title, lanes: [{ position: "DU", name: "Dial Up (DU)", value: null }], averages: [] });
+  const doc = (bph) => ({ bph, lift_deg: 52,
+    readings: [{ position: "DU", wind_h: 0, bph, measurement: { watch_heard: false } }],
+    report: { states: [{ wind_h: 0 }], position_lines: [{ wind_h: 0, name: "Full wind",
+      rate: line("Rate"), amplitude: line("Amplitude"), beat_error: line("Beat Error") }] },
+  });
+  const none = context.sessionView(doc(null), null);
+  assert.ok(none.includes('<p class="sub">Auto · lift angle 52°</p>'), none);
+  assert.ok(!none.includes("beats per hour"), none);
+  const set = context.sessionView(doc(28800), null);
+  assert.ok(set.includes('<p class="sub">28800 beats per hour · lift angle 52°</p>'), set);
+});
+
 // Every place the view heads a reading with no regular beat takes core's
 // heading: none of its own wording is left in the page.
 test("the view types no no-beat heading of its own", () => {
