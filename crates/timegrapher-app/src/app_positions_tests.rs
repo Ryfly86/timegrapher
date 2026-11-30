@@ -1007,7 +1007,8 @@ fn a_take_still_read_for_compare_with_never_replaces_a_newer_pick() {
     // A take still being read is let go, and never lands, when Clear is
     // pressed, when 24 Hours After is toggled (as another watch picked
     // is), and when the test set up is left.
-    let lets_go: [(&str, fn(&mut TimegrapherApp)); 3] = [
+    type LetGo = (&'static str, fn(&mut TimegrapherApp));
+    let lets_go: [LetGo; 3] = [
         ("Clear", |app| {
             app.positions_pane_action(guided::Action::ClearEarlier, None)
         }),
