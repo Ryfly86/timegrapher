@@ -502,17 +502,20 @@ impl TimegrapherApp {
     pub(super) fn microphone_page(&mut self, ui: &mut egui::Ui) {
         self.refresh_gain();
         let input_fault = self.bench.recording.input_fault.clone();
+        let opening = self.opening_input();
         theme::group(ui, "Microphone", None, |g| {
             let hint = "The microphone to listen to. Show Every Input lists every device the \
                         system offers.";
             // The menu on its own line, the group's width, whatever the
             // device: a long name moves nothing.
+            // An earlier failure isn't this opening's (#2733).
             let caption = match &input_fault {
+                _ if opening => theme::Caption::Text(recording::opening::OPENING_TEXT),
                 Some(f) => theme::Caption::Alert(theme::Alert::Warning, f),
                 None => theme::Caption::Text("The input the watch sits on."),
             };
             g.row_under("Microphone", caption, hint, |ui| {
-                self.device_menu(ui, ui.available_width(), true);
+                self.input_menu(ui, ui.available_width(), true);
             });
             let hint = "List every device the system offers in the microphone menu, with its id";
             g.row(
