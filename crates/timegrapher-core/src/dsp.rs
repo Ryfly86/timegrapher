@@ -1,6 +1,6 @@
 //! Envelope extraction, FFT correlation and small numeric helpers.
 
-use crate::filter::{highpass4, Biquad};
+use crate::filter::{highpass4, Biquad, Highpass4Reuse};
 use realfft::RealFftPlanner;
 
 /// The high-pass corner the envelope uses unless told otherwise, Hz.
@@ -36,6 +36,29 @@ impl Default for EnvelopeConfig {
 pub fn envelope(x: &[f32], fs: f64, cfg: &EnvelopeConfig) -> Vec<f32> {
     let mut y = x.to_vec();
     highpass4(&mut y, fs, cfg.highpass_hz);
+    envelope_of_highpassed(y, fs, cfg)
+}
+
+/// [`envelope`] of `x`, a window whose first sample is sample `start` of a
+/// stream, for a window that moves along it: `reuse` keeps the last
+/// window's high-pass runs ([`Highpass4Reuse`]). Exactly [`envelope`] with
+/// the high-pass of [`crate::filter::highpass4_from`] at `start`, whose
+/// ring floor is counted by stream sample: the same samples as
+/// [`envelope`] of `x` but for a zero's sign where the high-pass rang
+/// below 1e-200, which the rectifier then takes off.
+pub fn envelope_reusing(
+    x: &[f32],
+    start: u64,
+    fs: f64,
+    cfg: &EnvelopeConfig,
+    reuse: &mut Highpass4Reuse,
+) -> Vec<f32> {
+    let y = reuse.run(x, start, fs, cfg.highpass_hz);
+    envelope_of_highpassed(y, fs, cfg)
+}
+
+/// The rest of [`envelope`] after the high-pass.
+fn envelope_of_highpassed(mut y: Vec<f32>, fs: f64, cfg: &EnvelopeConfig) -> Vec<f32> {
     for &f0 in &cfg.notch_hz {
         Biquad::notch(fs, f0, 30.0).filtfilt(&mut y);
     }
@@ -125,13 +148,29 @@ pub fn moving_average(x: &[f32], w: usize) -> Vec<f32> {
         prefix.push(acc);
     }
     let half = w / 2;
-    (0..n)
-        .map(|i| {
-            let a = i.saturating_sub(half);
-            let b = (i + w - half).min(n);
-            ((prefix[b] - prefix[a]) / (b - a) as f64) as f32
-        })
-        .collect()
+    let at = |i: usize| {
+        let a = i.saturating_sub(half);
+        let b = (i + w - half).min(n);
+        ((prefix[b] - prefix[a]) / (b - a) as f64) as f32
+    };
+    // Between the ends every average is over all `w` samples: the same
+    // sums and division as `at`, in a loop the compiler can vectorise.
+    let lo = half.min(n);
+    let hi = n.saturating_sub(w - half).max(lo);
+    let width = w as f64;
+    let mut out = Vec::with_capacity(n);
+    out.extend((0..lo).map(at));
+    if hi > lo {
+        let ends = &prefix[lo + w - half..hi + w - half];
+        let starts = &prefix[lo - half..hi - half];
+        out.extend(
+            ends.iter()
+                .zip(starts)
+                .map(|(b, a)| ((b - a) / width) as f32),
+        );
+    }
+    out.extend((hi..n).map(at));
+    out
 }
 
 /// Sliding dot product of `x` with `template`:
@@ -889,6 +928,37 @@ mod tests {
         assert!(moving_average(&x, 7)
             .iter()
             .all(|&v| (v - 2.0).abs() < 1e-6));
+    }
+
+    /// Each average is the prefix sums' difference over the samples it
+    /// spans, divided by their count, for any width and length: the
+    /// middle's loop gives the bits of the plain one.
+    #[test]
+    fn moving_average_is_its_definition_bit_for_bit() {
+        let x: Vec<f32> = (0..2000)
+            .map(|i| ((i as f64 * 0.731).sin() * (1.0 + i as f64 * 1e-3)) as f32)
+            .collect();
+        for n in [0, 1, 2, 5, 9, 10, 11, 960, 961, 2000] {
+            for w in [1, 2, 3, 9, 10, 11, 960, 961, 1999, 2000, 2001, 5000] {
+                let x = &x[..n];
+                let mut prefix = vec![0.0f64];
+                for &v in x {
+                    prefix.push(prefix.last().unwrap() + v as f64);
+                }
+                let want: Vec<u32> = (0..n)
+                    .map(|i| {
+                        if w <= 1 {
+                            return x[i].to_bits();
+                        }
+                        let a = i.saturating_sub(w / 2);
+                        let b = (i + w - w / 2).min(n);
+                        (((prefix[b] - prefix[a]) / (b - a) as f64) as f32).to_bits()
+                    })
+                    .collect();
+                let got: Vec<u32> = moving_average(x, w).iter().map(|v| v.to_bits()).collect();
+                assert!(got == want, "n {n}, w {w}");
+            }
+        }
     }
 
     /// The one linear solve: a pivot that needs a row swap, a weighted

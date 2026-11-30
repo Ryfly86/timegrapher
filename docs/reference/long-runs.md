@@ -265,7 +265,9 @@ take with `long`, `series` or `session`.
    model-based 1% whole-search threshold and, on the amplitude and beat
    error, explain at least 0.5% of the detrended variation; on the timing,
    whose walk puts most of its power at the longest periods, it must swing
-   the rate by at least 0.05 s/d (`MIN_RATE_SWING_S_PER_DAY`). This is not a calibrated 1% false-positive guarantee
+   the rate by at least 0.05 s/d (`MIN_RATE_SWING_S_PER_DAY`), or, for a
+   cycle shorter than 30 s, which is sized in ms, swing the timing by at
+   least 0.0005 ms (`MIN_TIMING_SWING_MS`), so no line named reads 0.000 ms. This is not a calibrated 1% false-positive guarantee
    for every noise process, missing-data pattern or repeated search.
 4. **Fold and subtract.** The strongest period is refined, the series is
    folded at it (median per phase bin) to give the average cycle and the
