@@ -125,6 +125,7 @@ fn only_a_balance_that_can_be_drawn_is_usable() {
     let rim = Balance {
         kind: Kind::PlainRim,
         screws_back_deg: vec![0.0, 180.0],
+        timing_screws: Vec::new(),
     };
     assert!(!rim.usable());
 }
@@ -215,7 +216,16 @@ fn each_kind_offers_its_own_trials() {
     .collect();
     assert_eq!(adds, vec![false, false, true, true, false]);
     let words: Vec<&str> = Kind::ALL.iter().map(|k| k.words()).collect();
-    assert_eq!(words, vec!["Plain Rim", "Screws", "Screws with Washers"]);
+    assert_eq!(
+        words,
+        vec![
+            "Plain Rim",
+            "Screws",
+            "Screws with Washers",
+            "Nuts",
+            "Turning Weights"
+        ]
+    );
     assert_eq!(Act::WasherRemoved.words(), "Washer Removed");
 }
 
@@ -227,6 +237,7 @@ fn a_trial_is_refused_where_its_kind_does_not_offer_it() {
     let bad = Balance {
         kind: Kind::Screws,
         screws_back_deg: vec![0.0],
+        timing_screws: Vec::new(),
     };
     assert!(KeptTrial::new(0.0, Act::TurnedIn, &bad).is_err());
 }
@@ -531,4 +542,226 @@ fn a_trial_is_kept_only_where_the_watches_folder_may_be_written() {
     lib.read_only = None;
     lib.keep_trial(&t, &trial).unwrap();
     assert_eq!(KeptTrial::read(&t), Ok(Some(trial)));
+}
+
+/// Nuts (Microstella) and turning weights (Gyromax) start from their
+/// sourced counts, evenly spaced, and offer their own trials (Norm 92 on
+/// #2704, R1, R2, R5): a nut moved out and a weight's slot turned in add.
+#[test]
+fn nuts_and_turning_weights_start_from_their_counts_and_offer_their_trials() {
+    assert_eq!(
+        Balance::new(Kind::Nuts).screws_back_deg,
+        even_screws(FIRST_NUT_COUNT)
+    );
+    assert_eq!(FIRST_NUT_COUNT, 4);
+    assert_eq!(
+        Balance::new(Kind::TurningWeights).screws_back_deg,
+        even_screws(FIRST_WEIGHT_COUNT)
+    );
+    assert_eq!(FIRST_WEIGHT_COUNT, 8);
+    assert_eq!(Kind::Nuts.acts(), &[Act::MovedIn, Act::MovedOut]);
+    assert_eq!(
+        Kind::TurningWeights.acts(),
+        &[Act::SlotTurnedOut, Act::SlotTurnedIn]
+    );
+    let adds: Vec<bool> = [
+        Act::MovedIn,
+        Act::MovedOut,
+        Act::SlotTurnedOut,
+        Act::SlotTurnedIn,
+    ]
+    .iter()
+    .map(|a| a.adds())
+    .collect();
+    assert_eq!(adds, vec![false, true, false, true]);
+    assert_eq!(Kind::Nuts.count_words(), "Nut Count");
+    assert_eq!(Kind::TurningWeights.part(), ("weight", "weights"));
+    assert_eq!(Act::SlotTurnedIn.words(), "Slot Turned In");
+    for k in Kind::ALL {
+        for a in k.acts() {
+            assert!(Kind::ALL.iter().filter(|o| o.acts().contains(a)).count() == 1);
+        }
+    }
+}
+
+/// A change to a kind with other parts starts them again, evenly spaced
+/// at that kind's count; screws with or without washers keep theirs.
+#[test]
+fn a_change_to_other_parts_starts_them_evenly() {
+    let mut b = Balance::new(Kind::Screws);
+    b.set_count(6).unwrap();
+    b.set_kind(Kind::Nuts);
+    assert_eq!(b.screws_back_deg, even_screws(4));
+    b.move_screw(1, 80.0);
+    b.set_kind(Kind::TurningWeights);
+    assert_eq!(b.screws_back_deg, even_screws(8));
+    b.set_kind(Kind::Screws);
+    assert_eq!(b.screws_back_deg, even_screws(FIRST_SCREW_COUNT));
+    b.set_kind(Kind::PlainRim);
+    assert!(b.screws_back_deg.is_empty() && b.usable());
+    let mut n = Balance::new(Kind::Nuts);
+    n.set_count(6).unwrap();
+    assert_eq!(n.screws_back_deg.len(), 6);
+}
+
+/// A weight is never turned part way as a trial, nor a nut given a
+/// screw's or washer's act: each is refused, made or read (R5).
+#[test]
+fn a_part_turn_or_another_kinds_act_is_refused() {
+    let w = Balance::new(Kind::TurningWeights);
+    let n = Balance::new(Kind::Nuts);
+    assert!(KeptTrial::new(0.0, Act::TurnedIn, &w).is_err());
+    assert!(KeptTrial::new(0.0, Act::MovedOut, &w).is_err());
+    assert!(KeptTrial::new(0.0, Act::WasherAdded, &n).is_err());
+    assert!(KeptTrial::new(0.0, Act::SlotTurnedIn, &n).is_err());
+    let dir = scratch("t9");
+    let t = KeptTrial::new(45.0, Act::SlotTurnedOut, &w).unwrap();
+    t.write(dir.path()).unwrap();
+    assert_eq!(KeptTrial::read(dir.path()), Ok(Some(t)));
+    let text = fs::read_to_string(dir.path().join(TRIAL_FILE)).unwrap();
+    assert!(text.contains("\"act\": \"slot_turned_out\""), "{text}");
+    assert!(text.contains("\"kind\": \"turning_weights\""), "{text}");
+    for bad in [
+        text.replace("slot_turned_out", "slot_turned_part"),
+        text.replace("slot_turned_out", "moved_in"),
+    ] {
+        fs::write(dir.path().join(TRIAL_FILE), bad).unwrap();
+        assert!(KeptTrial::read(dir.path()).is_err());
+    }
+}
+
+/// Each kind's trial reaches the correction as its own balance, its
+/// places named as a heavy spot is and whether it added.
+#[test]
+fn nuts_and_weights_reach_the_correction_as_their_own_kinds() {
+    let n = KeptTrial::new(90.0, Act::MovedOut, &Balance::new(Kind::Nuts)).unwrap();
+    assert_eq!(
+        n.trial().balance,
+        poise_correction::Balance::Nuts {
+            places_deg: vec![180.0, 90.0, 0.0, 270.0],
+            adds: true,
+        }
+    );
+    let w = KeptTrial::new(0.0, Act::SlotTurnedOut, &Balance::new(Kind::TurningWeights)).unwrap();
+    assert!(matches!(
+        w.trial().balance,
+        poise_correction::Balance::TurningWeights { adds: false, ref places_deg }
+            if places_deg.len() == 8
+    ));
+}
+
+/// Timing screws (#2704 item 3) are marked only on screwed balances, and
+/// at least two poising screws are left; a new count or a kind without
+/// them clears them; one out of range, twice, or on nuts is not usable.
+#[test]
+fn timing_screws_are_marked_on_screws_only_and_leave_two_to_poise_on() {
+    let mut b = Balance::new(Kind::Screws);
+    b.set_count(4).unwrap();
+    b.set_timing(1, true).unwrap();
+    b.set_timing(3, true).unwrap();
+    assert_eq!(b.timing_screws, vec![1, 3]);
+    assert_eq!(b.poising(), vec![0, 2]);
+    assert!(b.set_timing(0, true).is_err());
+    assert!(b.set_timing(9, true).is_err());
+    // Marked again, the list is unchanged.
+    b.set_timing(1, true).unwrap();
+    assert_eq!(b.timing_screws, vec![1, 3]);
+    b.set_timing(3, false).unwrap();
+    assert_eq!(b.timing_screws, vec![1]);
+    b.set_kind(Kind::ScrewsWithWashers);
+    assert_eq!(b.timing_screws, vec![1]);
+    assert!(b.usable());
+    for bad in [vec![4], vec![1, 1], vec![2, 1], vec![0, 1, 2]] {
+        let mut odd = b.clone();
+        odd.timing_screws = bad.clone();
+        assert!(!odd.usable(), "{bad:?}");
+    }
+    let mut nuts = b.clone();
+    nuts.kind = Kind::Nuts;
+    assert!(!nuts.usable());
+    b.set_count(6).unwrap();
+    assert!(b.timing_screws.is_empty());
+    // Out of range is refused while poising screws are plenty.
+    assert!(b.set_timing(6, true).is_err());
+    assert!(b.timing_screws.is_empty());
+    b.set_timing(2, true).unwrap();
+    b.set_kind(Kind::Nuts);
+    assert!(b.timing_screws.is_empty());
+    for k in [Kind::Nuts, Kind::TurningWeights, Kind::PlainRim] {
+        assert!(Balance::new(k).set_timing(0, true).is_err(), "{k:?}");
+    }
+}
+
+/// A timing screw is never named by the heavy spot, split onto, snapped
+/// to for a trial, or a trial's place: the correction skips it.
+#[test]
+fn the_correction_never_uses_a_timing_screw() {
+    let mut b = Balance::new(Kind::Screws);
+    b.set_count(8).unwrap();
+    // A heavy spot at 40° seen from the back lies between the screws at
+    // 0° and 45°; with 45° a timing screw, between 0° and 90°.
+    let bearing = from_back_view_deg(40.0);
+    let mut lit = b.heavy_screws(bearing);
+    lit.sort();
+    assert_eq!(lit, vec![0, 1]);
+    b.set_timing(1, true).unwrap();
+    let mut lit = b.heavy_screws(bearing);
+    lit.sort();
+    assert_eq!(lit, vec![0, 2]);
+    assert_eq!(b.screw_near(44.0, 10.0), Some(1));
+    assert_eq!(b.poising_near(44.0, 10.0), None);
+    assert_eq!(b.poising_near(44.0, 50.0), Some(0));
+    let named = b.screws_named();
+    let w = screw_split(1.0, named[1], &named).unwrap();
+    assert!(b.split_screws(&w).is_empty());
+    let why = KeptTrial::new(45.0, Act::TurnedOut, &b).unwrap_err();
+    assert!(why.contains("screw 2 is a timing screw"), "{why}");
+    // Nearer the timing screw than any poising screw, 2° off it, is
+    // refused too (Hugh 79 on #2722); nearer a poising screw is not.
+    for off in [43.0, 47.0, 25.0] {
+        assert!(KeptTrial::new(off, Act::TurnedOut, &b).is_err(), "{off}");
+    }
+    assert_eq!(b.timing_at(21.0), None);
+    assert!(KeptTrial::new(21.0, Act::TurnedOut, &b).is_ok());
+    let t = KeptTrial::new(90.0, Act::TurnedOut, &b).unwrap();
+    let poise_correction::Balance::Screws { places_deg, .. } = t.trial().balance else {
+        panic!("{:?}", t.trial());
+    };
+    assert_eq!(places_deg.len(), 7);
+    assert!(!places_deg.contains(&from_back_view_deg(45.0)));
+    // A kept trial whose place is a timing screw is not one this build
+    // can use.
+    let dir = scratch("t10");
+    t.write(dir.path()).unwrap();
+    let text = fs::read_to_string(dir.path().join(TRIAL_FILE)).unwrap();
+    let on_timing = text.replace(
+        &format!("\"place_deg\": {:?}", t.place_deg),
+        &format!("\"place_deg\": {:?}", from_back_view_deg(45.0)),
+    );
+    assert_ne!(on_timing, text);
+    fs::write(dir.path().join(TRIAL_FILE), on_timing).unwrap();
+    assert!(KeptTrial::read(dir.path()).is_err());
+}
+
+/// A watch keeps its timing screws in `[balance]` and reads them back.
+#[test]
+fn a_watch_keeps_its_timing_screws() {
+    let dir = scratch("t11");
+    let mut w = Watch::new("Timed");
+    let mut b = Balance::new(Kind::Screws);
+    b.set_count(6).unwrap();
+    b.set_timing(0, true).unwrap();
+    b.set_timing(3, true).unwrap();
+    w.set_balance(&b).unwrap();
+    let text = toml::to_string_pretty(&w).unwrap();
+    assert!(text.contains("timing_screws = ["), "{text}");
+    fs::write(dir.path().join(crate::library::WATCH_FILE), &text).unwrap();
+    assert_eq!(Watch::read(dir.path()).unwrap().balance(), Some(b));
+    let mut n = Watch::new("Nuts");
+    n.set_balance(&Balance::new(Kind::Nuts)).unwrap();
+    let text = toml::to_string_pretty(&n).unwrap();
+    assert!(
+        text.contains("kind = \"nuts\"") && !text.contains("timing"),
+        "{text}"
+    );
 }
