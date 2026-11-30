@@ -542,11 +542,7 @@ impl LongReport {
     /// one rule for every grid of the take's series read beside the
     /// report ([`Self::judged`]).
     pub fn withholds(&self, kind: crate::steadiness::SeriesKind) -> bool {
-        use crate::steadiness::SeriesKind;
-        match kind {
-            SeriesKind::Rate => self.rate_withheld(),
-            SeriesKind::Amplitude | SeriesKind::BeatError => self.no_watch().is_some(),
-        }
+        crate::measure::withholds(kind, self.no_watch().is_none(), !self.rate_withheld())
     }
 
     /// A grid of `kind`'s readings as the report's verdict leaves it
