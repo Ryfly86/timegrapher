@@ -46,12 +46,20 @@ pub struct RateComponent {
 /// pattern for one, is stated as a timing swing in ms instead.
 pub const TIMING_UNIT_BELOW_S: f64 = 30.0;
 
+/// Whether a rate cycle of `period_s` is sized as a timing swing in ms
+/// rather than a rate swing in s/d: shorter than [`TIMING_UNIT_BELOW_S`].
+/// The one rule the shown size ([`RateComponent::size`]) and the line's
+/// floor ([`crate::longterm::timing_line_shows`]) both read (#2394).
+pub fn sized_in_ms(period_s: f64) -> bool {
+    period_s < TIMING_UNIT_BELOW_S
+}
+
 impl RateComponent {
     /// The size to show people, with its unit: the timing swing in ms for a
     /// cycle shorter than [`TIMING_UNIT_BELOW_S`], the rate swing in s/d
     /// otherwise.
     pub fn size(&self) -> (f64, &'static str) {
-        if self.component.period_s < TIMING_UNIT_BELOW_S {
+        if sized_in_ms(self.component.period_s) {
             (self.timing_swing_ms, "ms")
         } else {
             (self.rate_swing_s_per_day, "s/d")

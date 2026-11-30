@@ -1848,11 +1848,12 @@ pub const MIN_TIMING_SWING_MS: f64 = 0.0005;
 
 /// Whether a line on the timing, of `shape` over `period_s` with
 /// `peak_to_peak` seconds highest to lowest, is big enough to name in the
-/// unit its size is shown in ([`crate::longrun::RateComponent::size`]):
-/// its timing swing below [`crate::longrun::TIMING_UNIT_BELOW_S`], its rate
-/// swing from there up.
+/// unit its size is shown in ([`crate::longrun::sized_in_ms`], as
+/// [`crate::longrun::RateComponent::size`] reads it): its timing swing
+/// below [`crate::longrun::TIMING_UNIT_BELOW_S`], its rate swing from
+/// there up.
 pub fn timing_line_shows(shape: &[f64], period_s: f64, peak_to_peak: f64) -> bool {
-    if period_s < crate::longrun::TIMING_UNIT_BELOW_S {
+    if crate::longrun::sized_in_ms(period_s) {
         peak_to_peak * 1000.0 >= MIN_TIMING_SWING_MS
     } else {
         rate_swing(shape, period_s) >= MIN_RATE_SWING_S_PER_DAY
