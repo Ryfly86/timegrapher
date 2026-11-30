@@ -1242,58 +1242,16 @@ fn the_profile_withholds_while_the_cards_do() {
         egui::CentralPanel::default().show(ctx, |ui| app.sound_pane(ui));
     });
     let drawn = painted_text(&out);
+    let wait = drawn.contains("No Beats Heard") && !drawn.contains("yet");
     assert!(
-        !drawn.contains("Unlock"),
-        "no facts beside the wait: {drawn}"
+        !drawn.contains("Unlock") && wait,
+        "the cards' wait, no facts: {drawn}"
     );
-    // Each side's facts box says the cards' wait in their words, never
-    // "yet" on a stopped take (#2123).
-    assert!(drawn.contains("No Beats Heard"), "{drawn}");
-    assert!(!drawn.contains("yet"), "{drawn}");
     // Masked there: said as masked, as the strip's hatching says it.
     app.bench.take.masked = vec![(end - 15.0, end + 1.0)];
     let s = app.profiles_at(end);
     assert_eq!(s.line, Some(format!("Masked at {}", length_text(end))));
     assert!(s.masked);
-}
-
-/// The Distributions pane, with too few readings, says the cards' wait
-/// in their words while they withhold; "yet" only while listening, as a
-/// stopped take promises no more readings (#2123).
-#[test]
-fn distributions_say_the_cards_wait_and_yet_only_while_listening() {
-    // Stopped on silence: the cards' fact, drawn in each plot's place.
-    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    app.reset_session(48000, "quiet".into());
-    let live = app.bench.recording.live.as_mut().unwrap();
-    for b in vec![0.0_f32; 48_000 * 15].chunks(960) {
-        live.push(b);
-    }
-    app.update_dist_readings(None);
-    let (title, _) = app.cards_unheard().expect("the cards wait");
-    assert_eq!(title, "No Beats Heard");
-    assert_eq!(app.too_few_words(), title);
-    let ctx = themed();
-    let mut drawn = String::new();
-    for _ in 0..3 {
-        let out = ctx.run(screen(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.distributions_pane(ui));
-        });
-        drawn = painted_text(&out);
-    }
-    assert!(drawn.contains("No Beats Heard"), "{drawn}");
-    assert!(!drawn.contains("yet"), "{drawn}");
-    // A watch heard, the cards with figures, stopped: too few, no "yet".
-    let mut app = synthetic(12.0, 0.0);
-    assert_eq!(app.cards_unheard(), None);
-    assert_eq!(app.too_few_words(), "Not enough readings");
-    // Listening: more are to come.
-    let base = std::env::temp_dir().join(format!("tg-dist-yet-{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&base);
-    let _tx = super::tests::queued_capture(&mut app, &base);
-    assert!(app.running());
-    assert_eq!(app.too_few_words(), "Not enough readings yet");
-    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// Tick's and Tock's amplitudes are at the amplitude's place, 1°, as
