@@ -266,6 +266,26 @@ pub fn back_view_deg(bearing_deg: f64) -> f64 {
     (180.0 - bearing_deg).rem_euclid(360.0)
 }
 
+/// A place on the balance seen from the back, `back_deg` clockwise from
+/// 12H seen from there, named as a heavy spot is named: [`back_view_deg`]
+/// turned back. The mirror and the half turn are each their own inverse,
+/// so it is the same sum.
+pub fn from_back_view_deg(back_deg: f64) -> f64 {
+    back_view_deg(back_deg)
+}
+
+/// The hour at the top when the crown hangs lowest: the crown is at the
+/// dial's 3H, so 9H.
+pub const CROWN_DOWN_BEARING_DEG: f64 = 270.0;
+
+/// Where the crown is drawn round a case seen from the back, degrees
+/// clockwise from 12H seen from there: 9H, where the dial's 3H is (Hugh's
+/// amendment on #2672). From [`back_view_deg`], so the crown and every
+/// heavy spot are mirrored by the one sum.
+pub fn crown_back_deg() -> f64 {
+    back_view_deg(CROWN_DOWN_BEARING_DEG)
+}
+
 /// `share` trials at `place_deg`, put onto the two screws of `screws_deg`
 /// either side of it, by the sine rule: w₁ = share·sin(φ₂ − γ)/sin(φ₂ − φ₁)
 /// and w₂ = share·sin(γ − φ₁)/sin(φ₂ − φ₁). Assumes identical screws at

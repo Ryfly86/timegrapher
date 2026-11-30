@@ -167,6 +167,10 @@ pub struct Watch {
     /// is saved with its hours since then (#1665). None where not given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full_wind: Option<String>,
+    /// Its balance, as the Dynamic Poise pane draws it (#2672): read it
+    /// through [`Watch::balance`]. None where not given.
+    #[serde(default, rename = "balance", skip_serializing_if = "Option::is_none")]
+    pub balance_kept: Option<crate::poise_balance::Balance>,
 }
 
 /// The lift angle and beat rate a watch's calibre gives, each where the
@@ -315,6 +319,14 @@ impl Watch {
         Ok(())
     }
 
+    /// Its balance as kept, where it can be drawn and used
+    /// ([`crate::poise_balance::Balance::usable`]): one edited by hand
+    /// into anything else reads as none, as a beat rate out of range is
+    /// set aside ([`Watch::beat_rate`]).
+    pub fn balance(&self) -> Option<&crate::poise_balance::Balance> {
+        self.balance_kept.as_ref().filter(|b| b.usable())
+    }
+
     /// A new watch of this name, with a fresh id.
     pub fn new(name: &str) -> Watch {
         Watch {
@@ -327,6 +339,7 @@ impl Watch {
             archived: false,
             fields: Vec::new(),
             full_wind: None,
+            balance_kept: None,
         }
     }
 
@@ -2166,6 +2179,7 @@ fn unsorted_entry(root: &Path) -> WatchEntry {
             archived: false,
             fields: Vec::new(),
             full_wind: None,
+            balance_kept: None,
         },
         takes: Vec::new(),
         photos: Vec::new(),

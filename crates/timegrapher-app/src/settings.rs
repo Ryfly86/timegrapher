@@ -111,9 +111,10 @@ pub struct Settings {
     /// The Current Position card's 6 | 10: ten offers the four 45° stops
     /// too. One setting with the Dynamic Poise pane's.
     pub ten_positions: bool,
-    /// The Dynamic Poise pane's Plot and Dial, each on or off (#1729),
-    /// and its Info panel.
-    pub poise_views: [bool; 2],
+    /// The Dynamic Poise pane's Plot, Dial and Balance, each on or off
+    /// (#1729, #2672), and its Info panel.
+    #[serde(deserialize_with = "poise_views_kept")]
+    pub poise_views: [bool; 3],
     pub poise_info: bool,
     /// The Complication pane's Info panel.
     pub complication_info: bool,
@@ -253,6 +254,19 @@ impl Default for Settings {
     }
 }
 
+/// The Dynamic Poise pane's views as kept: a build before Balance kept
+/// Plot and Dial alone, and Balance then starts on, as it does at first
+/// (#2672). Anything else reads as the views at first, so an odd value
+/// never loses the other settings.
+fn poise_views_kept<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[bool; 3], D::Error> {
+    let first = crate::app::POISE_VIEWS;
+    Ok(match Vec::<bool>::deserialize(d).as_deref() {
+        Ok([plot, dial]) => [*plot, *dial, first[2]],
+        Ok([plot, dial, balance]) => [*plot, *dial, *balance],
+        _ => first,
+    })
+}
+
 /// The settings kept last time, if any could be read.
 pub fn load(storage: &dyn eframe::Storage) -> Option<Settings> {
     serde_json::from_str(&storage.get_string(KEY)?).ok()
@@ -293,5 +307,24 @@ mod tests {
         o.insert("maps_log".into(), true.into());
         let s: Settings = serde_json::from_value(v).unwrap();
         assert!(s.periods_db && s.maps_db);
+    }
+
+    /// Settings kept before the Balance view keep their Plot and Dial,
+    /// and Balance starts on; a three-view choice is kept as it was.
+    #[test]
+    fn older_poise_views_keep_plot_and_dial_and_balance_starts_on() {
+        let mut v = serde_json::to_value(Settings::default()).unwrap();
+        v["poise_views"] = serde_json::json!([false, true]);
+        v["poise_info"] = true.into();
+        let s: Settings = serde_json::from_value(v.clone()).unwrap();
+        assert_eq!(s.poise_views, [false, true, true]);
+        assert!(s.poise_info);
+        v["poise_views"] = serde_json::json!([true, false, false]);
+        let s: Settings = serde_json::from_value(v.clone()).unwrap();
+        assert_eq!(s.poise_views, [true, false, false]);
+        v["poise_views"] = serde_json::json!("odd");
+        let s: Settings = serde_json::from_value(v).unwrap();
+        assert_eq!(s.poise_views, crate::app::POISE_VIEWS);
+        assert!(s.poise_info);
     }
 }
