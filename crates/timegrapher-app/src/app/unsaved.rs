@@ -164,9 +164,9 @@ impl TimegrapherApp {
             return;
         }
         self.open_new_watch_form();
-        let w = self.new_watch_of_take();
-        if let Some(f) = self.watches_view.watch_form.as_mut() {
-            f.watch = w;
+        if let Some(mut f) = self.watches_view.watch_form.take() {
+            self.fill_from_take(&mut f.watch);
+            self.watches_view.watch_form = Some(f);
         }
         self.bench.keeping.keep_after_form = true;
     }

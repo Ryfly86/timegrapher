@@ -1455,7 +1455,9 @@ fn a_watch_picked_over_a_recording_from_outside_leaves_the_card_the_takes() {
     let mut daydate = library::Watch::new("DayDate 36");
     daydate.calibre = Some(c.calibre.clone());
     lib.add(&daydate).unwrap();
-    lib.add(&library::Watch::new("Pepsi")).unwrap();
+    let mut pepsi = library::Watch::new("Pepsi");
+    pepsi.lift = Some(57.0);
+    lib.add(&pepsi).unwrap();
     let daydate = lib.find("DayDate 36").unwrap().watch.id.clone();
     let pepsi = lib.find("Pepsi").unwrap().watch.id.clone();
     drop(lib);
@@ -1475,10 +1477,19 @@ fn a_watch_picked_over_a_recording_from_outside_leaves_the_card_the_takes() {
         assert!(card.contains("Not Set"), "the take's own calibre: {card}");
     }
     // A lift set on the card is the take's: Pepsi, with no calibre, keeps
-    // none of its own.
-    app.set_lift(57.0);
+    // its own.
+    app.set_lift(55.0);
     app.save_card_to_watch();
-    assert_eq!(app.open_watch().unwrap().watch.lift, None);
+    assert_eq!(app.open_watch().unwrap().watch.lift, Some(57.0));
+    // A calibre picked on the card is the take's: its beat rate is the
+    // take's, and the card keeps the take's Calibre pop-up and fields,
+    // never the watch's calibre line.
+    app.set_calibre(c.calibre.clone());
+    assert_eq!(app.bench.take.bph, c.bph);
+    assert!(app.take_shows_rate_and_lift());
+    // Cleared, the lift goes back to the one assumed, not Pepsi's own.
+    app.set_calibre(String::new());
+    assert_eq!(app.bench.take.lift_deg, DEFAULT_LIFT_DEG);
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }
