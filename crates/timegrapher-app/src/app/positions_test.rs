@@ -811,10 +811,18 @@ impl TimegrapherApp {
                 self.ready_test() == Some(NewTake::Positions),
             ),
         );
-        let Some(action) = action else { return };
+        if let Some(action) = action {
+            self.positions_pane_action(action, now);
+        }
+    }
+
+    /// A button in the Positions Test pane, the take's latest second
+    /// `now` where one listens: Clear lets the full-wind test go, a take
+    /// still being read for it included, and 24 Hours After with it; the
+    /// rest are the test's own ([`Self::apply_guided_action`]).
+    pub(super) fn positions_pane_action(&mut self, action: guided::Action, now: Option<f64>) {
         if action == guided::Action::ClearEarlier {
-            self.bench.test.guided_earlier = None;
-            self.bench.test.guided_earlier_file = false;
+            self.set_compare_with(None, false);
             self.bench.test.guided_after = false;
             return;
         }
