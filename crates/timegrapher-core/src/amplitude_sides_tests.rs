@@ -341,3 +341,22 @@ fn a_side_not_apart_keeps_its_edges_but_no_amplitude() {
     x.withhold_side(1);
     assert_eq!(x.not_apart(), [None, None]);
 }
+
+/// A side whose drop was not apart counts as read when two templates are
+/// weighed ([`reads_fewer_sides`]): that is the watch's sound, not the
+/// template reading it worse, so withholding its amplitude must not flip
+/// which template a take keeps (#2641; the Omega 8500's 16 h take).
+#[test]
+fn a_side_not_apart_counts_as_read_when_templates_are_weighed() {
+    let old: Vec<AmplitudeWindow> = (0..60).map(|i| win(i, 9.0, 6.0, 280.0)).collect();
+    let mut new = old.clone();
+    for w in new.iter_mut().take(40) {
+        w.even_deg = None;
+        w.set_not_apart([Some([-9.0, 0.0]), None]);
+    }
+    assert!(!reads_fewer_sides(&old, &new));
+    for w in new.iter_mut().take(40) {
+        w.set_not_apart([None, None]);
+    }
+    assert!(reads_fewer_sides(&old, &new));
+}

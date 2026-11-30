@@ -501,7 +501,7 @@ pub(crate) fn reads_fewer_sides(old: &[AmplitudeWindow], new: &[AmplitudeWindow]
     };
     let count = |ws: &[AmplitudeWindow]| {
         let ws: Vec<_> = ws.iter().filter(|w| w.start_s >= from - 1e-6).collect();
-        let both = ws.iter().filter(|w| w.mean().is_some()).count();
+        let both = ws.iter().filter(|w| w.reads_both()).count();
         (both as f64, ws.len() as f64)
     };
     let ((k1, n1), (k2, n2)) = (count(old), count(new));
@@ -699,6 +699,16 @@ impl AmplitudeWindow {
     /// Sets each side's not-apart edges ([`Extra::not_apart_ms`]).
     pub fn set_not_apart(&mut self, c: Culled) {
         self.edit_extra(|x| x.not_apart_ms = c);
+    }
+
+    /// Whether both sides were read on their drops: each with an
+    /// amplitude, or with its edges kept where its drop was not apart from
+    /// the sound before it (#2641). That a drop is not apart is a fact of
+    /// the watch's sound, not a template reading it worse, so a template is
+    /// judged alike with or without it ([`reads_fewer_sides`]).
+    fn reads_both(&self) -> bool {
+        let a = self.not_apart();
+        (self.even_deg.is_some() || a[0].is_some()) && (self.odd_deg.is_some() || a[1].is_some())
     }
 
     /// Whether side `k`'s unlock was heard: its edges kept, or kept with
