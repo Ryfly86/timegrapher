@@ -197,7 +197,7 @@ pub(super) fn names_this_take(dir: &Path, started: &str) -> bool {
     super::read_settled(&dir.join(crate::take::RECORD))
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .is_some_and(|v| v["started_utc"].as_str() == Some(started))
+        .is_some_and(|v| crate::library::started_utc_of(&v).as_deref() == Some(started))
 }
 
 /// For a look only, never a save: whether `dir`'s `session.json`, read
@@ -209,7 +209,7 @@ pub(super) fn names_this_take(dir: &Path, started: &str) -> bool {
 pub(super) fn names_another_take(dir: &Path, started: &str) -> bool {
     fs::read(dir.join(crate::take::RECORD)).is_ok_and(|b| {
         !serde_json::from_slice::<serde_json::Value>(&b)
-            .is_ok_and(|v| v["started_utc"].as_str() == Some(started))
+            .is_ok_and(|v| crate::library::started_utc_of(&v).as_deref() == Some(started))
     })
 }
 
