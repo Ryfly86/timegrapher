@@ -288,7 +288,7 @@ fn share_at(screws: Option<ScrewSplit>, level: Option<Level>) -> Share {
 fn correction(outcome: Outcome, trial: &KeptTrial) -> Correction {
     let side = timegrapher_core::poise_compare::Side {
         wind_h: None,
-        let_down: false,
+        marked: None,
         positions: 8,
         amplitude_deg: Some(270.0),
     };
@@ -384,7 +384,7 @@ fn state(u: f64, deg: f64) -> State {
         .collect();
     State {
         wind_h: None,
-        let_down: false,
+        marked: None,
         points,
     }
 }

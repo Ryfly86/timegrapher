@@ -993,8 +993,9 @@ with its own dotted mean, and without the Fastest names, which the lines
 give; with two tests, each mean's name keeps off both waves' lines and
 fastest lines too. Info's third paragraph is core's whole
 `Comparison::text`, after this test's fit and the 219.5° note. Core
-names each test by its hours since full wind where given, else "let
-down" where its mark says so, else "wind not given" (`State::let_down`).
+names each test by its hours since full wind where given, else the
+Wind its mark gives, "full wind" or "let down", else "wind not given"
+(`State::marked`).
 Compare With leaves out a test read with no position measured.
 
 **The balance seen from the back** (#2672). The Balance view draws the

@@ -112,7 +112,7 @@ impl Case {
             } else {
                 self.winds.1
             }),
-            let_down: false,
+            marked: None,
             points,
         }
     }

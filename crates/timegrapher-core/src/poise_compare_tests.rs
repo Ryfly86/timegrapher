@@ -41,7 +41,7 @@ const TRIALS: usize = 100;
 fn states(rng: &mut Rng, c: &Case) -> (State, State) {
     let make = |rng: &mut Rng, amp: f64, mean: f64, wind_h: f64| State {
         wind_h: Some(wind_h),
-        let_down: false,
+        marked: None,
         points: (0..c.n)
             .map(|i| {
                 let deg = i as f64 * 360.0 / c.n as f64;
@@ -256,7 +256,7 @@ fn t7_four_positions_in_a_test_give_no_comparison() {
             Outcome::CantTell {
                 why: CantTell::NoFit {
                     wind_h: Some(24.0),
-                    let_down: false,
+                    marked: None,
                     lacks: Lacks::Positions
                 }
             }
@@ -812,7 +812,7 @@ fn a_session_names_the_test_that_lacks_a_fit() {
             Outcome::CantTell {
                 why: CantTell::NoFit {
                     wind_h: short_wind,
-                    let_down: false,
+                    marked: None,
                     lacks: Lacks::Positions
                 }
             }
@@ -848,7 +848,7 @@ fn a_positions_test_at_two_winds_gets_no_comparison() {
         Some(Outcome::CantTell {
             why: CantTell::NoFit {
                 wind_h: Some(24.0),
-                let_down: false,
+                marked: None,
                 lacks: Lacks::Positions
             }
         })
@@ -1086,7 +1086,7 @@ fn the_heavy_rows_say_why_two_tests_cant_be_compared() {
     };
     let lacks = |lacks| CantTell::NoFit {
         wind_h: None,
-        let_down: false,
+        marked: None,
         lacks,
     };
     assert_eq!(
@@ -1111,7 +1111,7 @@ fn the_heavy_rows_say_why_two_tests_cant_be_compared() {
     );
     let band = CantTell::NullBand {
         wind_h: None,
-        let_down: false,
+        marked: None,
         angle_deg: 0.0,
         amplitude_deg: 221.0,
         reached_by_se: None,
@@ -1148,7 +1148,7 @@ fn a_pair_in_either_order_is_one_comparison() {
     assert_eq!(c, compare(&full, &low, None));
     let bare = State {
         wind_h: None,
-        let_down: false,
+        marked: None,
         points: Vec::new(),
     };
     assert!(is_fuller(&full, &bare) && !is_fuller(&bare, &full));
@@ -1156,12 +1156,14 @@ fn a_pair_in_either_order_is_one_comparison() {
 }
 
 /// A test is named by the best fact it has (Hugh 79 on #2721): its hours
-/// since full wind, else "let down" where the take says it was run let
-/// down, else "wind not given".
+/// since full wind, else the Wind its take is marked with, "full wind"
+/// or "let down", else "wind not given".
 #[test]
-fn a_test_run_let_down_is_named_let_down() {
-    let (full, mut low) = states(&mut Rng::new(23), &BASE);
-    (low.wind_h, low.let_down) = (None, true);
+fn a_test_is_named_by_its_marked_wind_without_hours() {
+    use crate::poise_test::Wind;
+    let (mut full, mut low) = states(&mut Rng::new(23), &BASE);
+    (full.wind_h, full.marked) = (None, Some(Wind::FullWind));
+    (low.wind_h, low.marked) = (None, Some(Wind::LetDown));
     let c = compare(&full, &low, None);
     assert_eq!(
         c.text,
@@ -1171,31 +1173,40 @@ fn a_test_run_let_down_is_named_let_down() {
          the balance; it is not proof. Compares two tests of the same watch, with nothing \
          adjusted between them."
     );
-    low.points.truncate(3);
-    let short = compare(&full, &low, None);
+    let mut short = low.clone();
+    short.points.truncate(3);
     assert_eq!(
-        short.text,
+        compare(&full, &short, None).text,
         "Full wind at 280° against let down at 171°. Can't compare the tests: the test let \
          down has 3 upright positions, and a comparison needs 5."
     );
-    // Hours given win over the mark: Full Wind sets them.
-    let mut fuller = full.clone();
-    fuller.let_down = true;
-    assert!(compare(&fuller, &low, None)
+    let mut few = full.clone();
+    few.points.truncate(3);
+    assert!(
+        compare(&few, &low, None)
+            .text
+            .contains("Can't compare the tests: the test at full wind has 3 upright"),
+        "{}",
+        compare(&few, &low, None).text
+    );
+    // Hours given win over the mark.
+    let mut later = low.clone();
+    later.wind_h = Some(24.0);
+    assert!(compare(&full, &later, None)
         .text
-        .starts_with("Full wind at "));
+        .starts_with("Full wind at 280° against 24 h after winding at 171°."));
     // Neither: as before.
-    low.let_down = false;
+    low.marked = None;
     assert!(compare(&full, &low, None)
         .text
-        .contains(" against wind not given at "));
+        .starts_with("Full wind at 280° against wind not given at 171°."));
 }
 
 /// Two tests at equal mean amplitude: the session's comparison and the
-/// app's pair take the same one as the fuller, the earlier (Trevor 165
-/// on #2721).
+/// app's pair, in either order, take the fuller-wound as the fuller
+/// (Trevor 165, Max 93 on #2721).
 #[test]
-fn equal_amplitudes_make_the_earlier_test_the_fuller_everywhere() {
+fn equal_amplitudes_make_the_fuller_wound_test_the_fuller_everywhere() {
     use crate::session::Position as P;
     let order = [
         P::H12,
@@ -1223,9 +1234,29 @@ fn equal_amplitudes_make_the_earlier_test_the_fuller_everywhere() {
     let c = compare_states(&readings, None).unwrap();
     assert_eq!((c.full.wind_h, c.low.wind_h), (Some(0.0), Some(24.0)));
     let (pair, a_full) = compare_pair(&full, &later, None);
-    assert!(a_full && is_fuller(&full, &later) && is_fuller(&later, &full));
+    assert!(a_full && is_fuller(&full, &later) && !is_fuller(&later, &full));
     assert_eq!(pair, c);
+    // In either order, as the app gives them: the fuller-wound is full.
     let (swapped, a_full) = compare_pair(&later, &full, None);
-    assert!(a_full, "the first given is the fuller");
-    assert_eq!(swapped.full.wind_h, Some(24.0));
+    assert!(!a_full);
+    assert_eq!(swapped, c);
+    // By the marks alone: Full Wind before none before Let Down; of two
+    // alike, the first.
+    let marked = |wind_h, marked| State {
+        wind_h,
+        marked,
+        ..full.clone()
+    };
+    use crate::poise_test::Wind;
+    let order = [
+        marked(None, Some(Wind::FullWind)),
+        marked(Some(3.0), Some(Wind::LetDown)),
+        marked(None, None),
+        marked(None, Some(Wind::LetDown)),
+    ];
+    for (i, a) in order.iter().enumerate() {
+        for (j, b) in order.iter().enumerate() {
+            assert_eq!(is_fuller(a, b), i <= j, "{i} against {j}");
+        }
+    }
 }

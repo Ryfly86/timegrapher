@@ -149,7 +149,7 @@ fn the_list_holds_the_other_wind_only_newest_first() {
     let empty = Other {
         readings: Vec::new(),
         wind_h: None,
-        let_down: false,
+        marked: None,
     };
     let st = &mut app.bench.test.poise_compare;
     st.read.insert(old3, Ok(empty));
@@ -312,7 +312,8 @@ fn body(
                     (None, None, None),
                     (Some(this), &[], true),
                     None,
-                    ([true, true, false], w >= 2000.0, None),
+                    // At 1920 all three views and Info, as Walter 99 saw.
+                    ([true, true, w == 1920.0], w >= 1900.0, None),
                     ((20.0, 60.0), Some(compared)),
                 );
             });
@@ -355,11 +356,29 @@ fn a_kept_test_reopens_with_its_comparison_drawn() {
             ..stop.clone()
         })
         .collect();
+    // A stopped test whose one reading is no upright position: "0
+    // positions", so never offered (Walter 99 on #2721).
+    let flat = Other {
+        readings: vec![Reading {
+            position: timegrapher_core::session::Position::CH,
+            ..stop.clone()
+        }],
+        wind_h: None,
+        marked: None,
+    };
+    let st = &mut app.bench.test.poise_compare;
+    let stopped = takes.join("stopped");
+    st.read.insert(stopped.clone(), Ok(flat));
+    st.listed = Some(((String::new(), false, Vec::new()), vec![stopped.clone()]));
+    assert!(st.labels(&stopped)[0].contains(" · 0 positions"));
+    assert!(st.rows().is_empty());
+    st.listed = None;
     let full = waved(&kept, 280.0, 20.0, 45.0);
     let other = Other {
         readings: full.clone(),
-        wind_h: Some(0.0),
-        let_down: false,
+        // Walter 99's case: a test marked Full Wind with no hours.
+        wind_h: None,
+        marked: Some(Wind::FullWind),
     };
     app.bench.test.poise_compare.read.insert(fuller, Ok(other));
     let got = app
@@ -368,11 +387,18 @@ fn a_kept_test_reopens_with_its_comparison_drawn() {
     assert_eq!(got.readings.len(), 8);
     // The two drawn: the one on show let down, the other fuller.
     let low = waved(&kept, 170.0, 20.0, 45.0);
-    let c = compared(&low, (None, true), Some(got)).unwrap();
+    let c = compared(&low, (None, Some(Wind::LetDown)), Some(got)).unwrap();
     assert!(!c.this_full);
+    assert!(
+        c.comparison
+            .text
+            .starts_with("Full wind at 280° against let down at 170°. "),
+        "each named by its mark: {}",
+        c.comparison.text
+    );
     let [(_, place), (_, answer)] = c.comparison.heavy_rows();
     assert_eq!(answer, "one heavy spot fits both waves");
-    for w in [2560.0, 1000.0, 800.0] {
+    for w in [2560.0, 1920.0, 1000.0, 800.0] {
         let (shapes, rect) = body(w, &low, &c);
         let words: Vec<String> = shapes
             .iter()
@@ -398,27 +424,8 @@ fn a_kept_test_reopens_with_its_comparison_drawn() {
         for t in [&place, &answer, &"Two Amplitudes".to_string()] {
             assert!(words.contains(t), "{w}: {t} in {words:?}");
         }
-        let at = |want: &str| -> Vec<egui::Rect> {
-            shapes
-                .iter()
-                .filter_map(|s| match &s.shape {
-                    egui::Shape::Text(t) if t.galley.text() == want => {
-                        Some(t.galley.rect.translate(t.pos.to_vec2()))
-                    }
-                    _ => None,
-                })
-                .collect()
-        };
-        // The plot's unit, the lowest "s/d": the table's are over it.
-        let plot_top = at("s/d").iter().map(|r| r.top()).fold(f32::MIN, f32::max);
-        for t in [&place, &answer] {
-            let r = at(t)[0];
-            assert!(
-                r.bottom() < plot_top,
-                "{w}: {t} at {r:?}, plot at {plot_top}"
-            );
-            assert!(r.right() <= w, "{w}: {t} at {r:?}");
-        }
+        facts_over_the_plot(&shapes, w, [&place, &answer]);
+        means_cover_no_point(&shapes, w);
         assert!(words.contains(&"169–171°".to_string()), "{w}: {words:?}");
         assert!(
             !words.iter().any(|t| t.starts_with("Fastest")),
@@ -535,9 +542,9 @@ fn this_fuller_is_drawn_hollow_on_one_scale(low: &[Reading], full: &[Reading]) {
     let other = Other {
         readings: low.to_vec(),
         wind_h: None,
-        let_down: true,
+        marked: Some(Wind::LetDown),
     };
-    let c = compared(&faster, (Some(0.0), false), Some(other)).unwrap();
+    let c = compared(&faster, (Some(0.0), Some(Wind::FullWind)), Some(other)).unwrap();
     assert!(c.this_full);
     let [l, h] = c.low_high(&faster);
     assert_eq!(
@@ -575,5 +582,63 @@ fn this_fuller_is_drawn_hollow_on_one_scale(low: &[Reading], full: &[Reading]) {
             (top..=bottom).contains(y),
             "inside the plot: {y} in {top}..{bottom}"
         );
+    }
+}
+
+/// Core's two rows over the plot, inside the pane `w` wide (Walter 99 on
+/// #2721): above the plot's "s/d", the lowest, since the table's are
+/// over it.
+fn facts_over_the_plot(shapes: &[egui::epaint::ClippedShape], w: f32, rows: [&String; 2]) {
+    let at = |want: &str| -> Vec<egui::Rect> {
+        shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == want => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let plot_top = at("s/d").iter().map(|r| r.top()).fold(f32::MIN, f32::max);
+    for t in rows {
+        let r = at(t)[0];
+        assert!(
+            r.bottom() < plot_top,
+            "{w}: {t} at {r:?}, plot at {plot_top}"
+        );
+        assert!(r.right() <= w, "{w}: {t} at {r:?}");
+    }
+}
+
+/// No mean's name covers or touches a point: its dot clear of the name's
+/// backing, with a gap as wide (Walter 99 on #2721: at 1920 two Dial
+/// names hid hollow points).
+fn means_cover_no_point(shapes: &[egui::epaint::ClippedShape], w: f32) {
+    let names: Vec<egui::Rect> = shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text().starts_with("Mean ") => {
+                Some(t.galley.rect.translate(t.pos.to_vec2()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(!names.is_empty(), "{w}: the means are named");
+    for s in shapes {
+        // The points' dots, not the dial's rings.
+        if let egui::Shape::Circle(c) = &s.shape {
+            if c.radius > 5.0 {
+                continue;
+            }
+            for r in &names {
+                // Its dot clear of the name's backing, with a gap.
+                assert!(
+                    !r.expand(c.radius + 2.0 * 2.0).contains(c.center),
+                    "{w}: a point at {:?} under a mean's name at {r:?}",
+                    c.center
+                );
+            }
+        }
     }
 }

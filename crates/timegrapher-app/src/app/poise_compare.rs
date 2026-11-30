@@ -22,17 +22,17 @@ use timegrapher_core::session::Reading;
 const COMPARE_W: f32 = 300.0;
 
 /// A kept test read to compare with: its upright readings, its hours
-/// since full wind and whether its mark says it was run let down.
+/// since full wind and the Wind its mark gives.
 #[derive(Debug, Clone)]
 pub(super) struct Other {
     pub(super) readings: Vec<Reading>,
     pub(super) wind_h: Option<f64>,
-    pub(super) let_down: bool,
+    pub(super) marked: Option<Wind>,
 }
 
-/// Whether the take in `dir` was run let down, as its mark says.
-fn let_down_in(dir: &Path) -> bool {
-    Mark::read(dir).ok().flatten().and_then(|m| m.wind) == Some(Wind::LetDown)
+/// The Wind the take in `dir` was run at, as its mark says.
+fn marked_in(dir: &Path) -> Option<Wind> {
+    Mark::read(dir).ok().flatten().and_then(|m| m.wind)
 }
 
 /// Each take read: its folder, and its readings or why they can't be.
@@ -126,8 +126,8 @@ impl CompareState {
     /// stopped before its first position left out once read, since it can
     /// never compare (Hugh 79 on #2721).
     pub(super) fn rows(&self) -> Vec<(PathBuf, String)> {
-        let none_measured =
-            |d: &PathBuf| matches!(self.read.get(d), Some(Ok(o)) if o.readings.is_empty());
+        // By core's count, as the label's "0 positions" (Walter 99).
+        let none_measured = |d: &PathBuf| matches!(self.read.get(d), Some(Ok(o)) if poise_picture::points(&o.readings).is_empty());
         self.listed
             .iter()
             .flat_map(|l| &l.1)
@@ -392,7 +392,7 @@ impl TimegrapherApp {
                 .and_then(|t| t.wind_h)
         });
         let settings = self.entry_settings(&m);
-        let let_down = let_down_in(&dir);
+        let marked = marked_in(&dir);
         let st = &mut self.bench.test.poise_compare;
         let tx = st
             .channel
@@ -413,7 +413,7 @@ impl TimegrapherApp {
                 .map(|t| Other {
                     readings: t.upright.0,
                     wind_h,
-                    let_down,
+                    marked,
                 })
                 .map_err(|e| format!("{}: {e}", dir.display()));
             // Let go before the answer goes back: once it is in, the take
@@ -458,14 +458,13 @@ impl TimegrapherApp {
         }
     }
 
-    /// Whether the test on show was run let down: the test running's
-    /// Wind, else the take on show's mark.
-    pub(super) fn poise_let_down(&self) -> bool {
+    /// The Wind the test on show was run at: the test running's, else
+    /// the take on show's mark's.
+    pub(super) fn poise_marked(&self) -> Option<Wind> {
         if self.poise_test().is_some() {
-            let run = self.bench.test.poise_compare.run.as_ref();
-            return run.is_some_and(|r| r.0 == Wind::LetDown);
+            return self.bench.test.poise_compare.run.as_ref().map(|r| r.0);
         }
-        self.take_on_show().is_some_and(|t| let_down_in(&t))
+        marked_in(&self.take_on_show()?)
     }
 
     /// The Dynamic Poise Test's mark for its take: its Wind and the test
@@ -481,19 +480,19 @@ impl TimegrapherApp {
 }
 
 /// The two tests compared, where there is another: core's answer on
-/// both, the one on show at `wind_h`, run let down or not.
+/// both, the one on show at `wind_h`, run at the Wind `marked`.
 pub(super) fn compared(
     this: &[Reading],
-    (wind_h, let_down): (Option<f64>, bool),
+    (wind_h, marked): (Option<f64>, Option<Wind>),
     other: Option<Other>,
 ) -> Option<Compared> {
     let other = other?;
     let a = State {
-        let_down,
+        marked,
         ..State::of(this, wind_h)
     };
     let b = State {
-        let_down: other.let_down,
+        marked: other.marked,
         ..State::of(&other.readings, other.wind_h)
     };
     let (comparison, this_full) = poise_compare::compare_pair(&a, &b, None);
