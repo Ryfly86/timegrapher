@@ -294,6 +294,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// The session on show can't be kept as its analysis while the next
+    /// session's input opens: once open, the new session takes its sound
+    /// away from under the read (Felix 136 on #2726).
+    #[test]
+    fn the_session_shown_is_not_kept_while_the_next_opens() {
+        let dir = base("keep");
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.reset_session(48000, "test".into());
+        app.session.listen();
+        let info = app.info("test", 48000, 16);
+        app.session.recorder = Some(Recorder::start(&dir.join("live"), info).unwrap());
+        assert!(app.can_save_analysis());
+        let (tx, rx) = channel();
+        app.put_opening(Opening {
+            away: Away::on(rx),
+            open_for: OpenFor::Start(clockstore::ClockStore::default()),
+            then: Vec::new(),
+        });
+        assert!(!app.can_save_analysis());
+        tx.send(Err("no".into())).unwrap();
+        app.poll();
+        assert!(app.can_save_analysis(), "the session stays when it fails");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// With nothing opening, what waits on the input goes ahead at once.
     #[test]
     fn with_nothing_opening_what_waits_goes_ahead_now() {
