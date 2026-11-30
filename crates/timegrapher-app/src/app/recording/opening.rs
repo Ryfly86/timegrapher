@@ -371,6 +371,42 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Asks that would open the input again, or set up another take, are
+    /// refused while it opens: a Resume asked twice (a test's Start during
+    /// a Resume opening) and a new take (Trevor 168 on #2726).
+    #[test]
+    fn nothing_opens_or_sets_up_another_take_while_the_input_opens() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let (_tx, rx) = channel::<Answer>();
+        app.put_opening(Opening {
+            device: None,
+            away: Away::on(rx),
+            open_for: OpenFor::Resume,
+            then: Vec::new(),
+        });
+        app.resume_microphone();
+        assert!(app.opening_input(), "{:?}", app.message);
+        assert_eq!(app.message, Some((OPENING_TEXT.to_string(), false)));
+        app.new_take(NewTake::Positions, true);
+        assert_eq!(app.bench.test.test_ready, None, "no take set up");
+        assert!(app.opening_input());
+    }
+
+    /// New Session while the input opens lets that opening go and opens
+    /// the input again for the new session, as it does while listening.
+    #[test]
+    fn a_new_session_while_the_input_opens_opens_it_again() {
+        let (mut app, tx) = opening_app();
+        app.new_session();
+        assert!(tx.send(Err("late".into())).is_err(), "the first let go");
+        // Opened again: in tests, as on a computer with no input.
+        assert!(
+            app.bench.recording.input_fault.is_some(),
+            "{:?}",
+            app.message
+        );
+    }
+
     /// With nothing opening, what waits on the input goes ahead at once.
     #[test]
     fn with_nothing_opening_what_waits_goes_ahead_now() {

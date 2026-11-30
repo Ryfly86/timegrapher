@@ -519,3 +519,18 @@ fn an_analysis_only_take_is_reported_with_its_analysis() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Play whose output fails to open says why under the clip and offers
+/// Play again (Trevor 168 on #2726): the output opens off the frame.
+#[test]
+fn play_says_why_when_the_output_does_not_open() {
+    let mut d = ReportDialog {
+        player: Some(Player::Opening(Away::answered(Err(
+            "no sound output found".to_string(),
+        )))),
+        ..Default::default()
+    };
+    d.take_player();
+    assert!(d.player.is_none());
+    assert_eq!(d.player_error.as_deref(), Some("no sound output found"));
+}
