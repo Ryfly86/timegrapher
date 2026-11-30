@@ -75,7 +75,9 @@ impl TimegrapherApp {
         resp
     }
 
-    /// Find the selected input's level control and read it.
+    /// Find the selected input's level control, and read its level off
+    /// the frame (#2736). The automatic gain switch is read from the
+    /// card's own mixer, which answers while a sound server is stuck.
     fn read_gain(&mut self) {
         self.bench.recording.meter.gain_device = self.bench.recording.device.clone();
         // Before the inputs are listed, the system default's level control:
@@ -88,16 +90,50 @@ impl TimegrapherApp {
             (None, false) => Some("default"),
             (None, true) => None,
         };
-        self.bench.recording.meter.gain = id.and_then(InputGain::for_device);
-        self.bench.recording.meter.gain_state = self
-            .bench
-            .recording
-            .meter
-            .gain
-            .as_ref()
-            .and_then(|g| g.read());
-        self.bench.recording.meter.gain_read_at = Instant::now();
+        let gain = id.and_then(InputGain::for_device);
+        let meter = &mut self.bench.recording.meter;
+        if meter.gain != gain {
+            // Another control: the last one's level isn't this one's.
+            meter.gain_state = None;
+        }
+        meter.gain = gain;
+        self.read_level(None);
         self.bench.recording.meter.agc_read = self.input_agc(None).and_then(Result::ok);
+    }
+
+    /// Read the level of the input's level control off the frame, setting
+    /// it to `set` (from 0 to 1) first when asked; a read still under way
+    /// is let go. With no level control, there is no level.
+    fn read_level(&mut self, set: Option<f64>) {
+        let meter = &mut self.bench.recording.meter;
+        meter.gain_read_at = Instant::now();
+        meter.gain_reading = meter.gain.clone().map(|g| input_meter::gain_away(g, set));
+        if meter.gain_reading.is_none() {
+            meter.gain_state = None;
+        }
+        self.take_level();
+    }
+
+    /// The level read off the frame, once it has answered.
+    pub(super) fn take_level(&mut self) {
+        let meter = &mut self.bench.recording.meter;
+        let Some(answer) = meter.gain_reading.as_ref().and_then(|a| a.answer()) else {
+            return;
+        };
+        meter.gain_reading = None;
+        meter.gain_read_at = Instant::now();
+        match answer {
+            Ok(done) => {
+                if let Some(set) = done.set {
+                    meter.gain_error = set.err();
+                }
+                meter.gain_state = done.state;
+            }
+            Err(e) => {
+                applog::error(&format!("the input level wasn't read: {e}"));
+                meter.gain_state = None;
+            }
+        }
     }
 
     /// The key Settings keeps the selected input's automatic gain under.
@@ -175,13 +211,13 @@ impl TimegrapherApp {
             });
         }
         let g = self.bench.recording.meter.gain.as_ref()?;
-        self.bench.recording.meter.gain_state.as_ref()?.agc?;
+        g.agc()?;
         if let Some(want) = set {
             if let Err(e) = g.set_agc(want) {
                 return Some(Err(e));
             }
         }
-        g.read()?.agc.map(Ok)
+        g.agc().map(Ok)
     }
 
     /// Turn the selected input's automatic gain off, or leave it on where
@@ -212,21 +248,22 @@ impl TimegrapherApp {
     }
 
     /// Read the picked input's level afresh when it changed or has not
-    /// been read for a while.
+    /// been read for a while, off the frame; a read under way is waited
+    /// on, not asked again (#2736).
     pub(super) fn refresh_gain(&mut self) {
+        self.take_level();
         let every = if self.running() { 2.0 } else { 10.0 };
-        if self.bench.recording.meter.gain_device != self.bench.recording.device
-            || self
-                .bench
-                .recording
-                .meter
-                .gain_read_at
-                .elapsed()
-                .as_secs_f64()
-                > every
+        let meter = &self.bench.recording.meter;
+        if meter.gain_device != self.bench.recording.device
+            || (meter.gain_reading.is_none() && meter.gain_read_at.elapsed().as_secs_f64() > every)
         {
             self.read_gain();
         }
+    }
+
+    /// Whether the input's level is being read off the frame.
+    pub(super) fn reading_level(&self) -> bool {
+        self.bench.recording.meter.gain_reading.is_some()
     }
 
     /// The Input Level slider and its value, `w` wide; where the system
@@ -244,7 +281,7 @@ impl TimegrapherApp {
                     self.bench.recording.meter.gain.clone(),
                     self.bench.recording.meter.gain_state.clone(),
                 ) {
-                    (Some(g), Some(st)) => {
+                    (Some(_), Some(st)) => {
                         let mut pct = st.level * 100.0;
                         ui.spacing_mut().slider_width = (w - 64.0).max(60.0);
                         let r = ui
@@ -257,11 +294,12 @@ impl TimegrapherApp {
                         ui.label(RichText::new(&st.text).color(pal.text_secondary));
                         // Set it once the drag ends (or on a click or key),
                         // not on every pixel.
+                        // Set off the frame, as it is read (#2736).
                         if (r.changed() && !r.dragged()) || r.drag_stopped() {
-                            self.bench.recording.meter.gain_error = g.set_level(pct / 100.0).err();
                             applog::info(&format!("input level set to {pct:.0}%"));
-                            self.read_gain();
-                        } else if r.changed() {
+                            self.read_level(Some(pct / 100.0));
+                        }
+                        if r.changed() {
                             if let Some(s) = self.bench.recording.meter.gain_state.as_mut() {
                                 s.level = pct / 100.0;
                             }

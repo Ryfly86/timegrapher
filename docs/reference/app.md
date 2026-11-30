@@ -121,7 +121,9 @@ or a Power Reserve Test, the buttons only show the position, the take's
 latest or the one the test set: a take's positions can't be changed
 afterwards. **Listen** has a **Listen** icon, which starts Quick Listen
 (below), or with a watch picked that watch's Listen take, and becomes a
-**Stop** icon while listening; beside it a **Save** icon (a floppy disk),
+**Stop** icon while the microphone opens and while listening (Stop while
+it opens lets the opening go, however long the sound system takes);
+beside it a **Save** icon (a floppy disk),
 whose menu offers **Keep in a Watch** (your watches, then **New
 Watch…**; shown for a Quick Listen take, and for a recording opened from
 outside the Watches folder) and **Save in a Folder…**, which asks where,
