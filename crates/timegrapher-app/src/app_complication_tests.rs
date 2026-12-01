@@ -28,6 +28,13 @@ fn the_intro_names_new_test_then_start_test() {
         !before.contains("Start Test, on the Listen card"),
         "{before}"
     );
+    // Another test set up is not this one: still New Test (Vernon 164).
+    app.new_take(NewTake::Poise, false);
+    let other = text(&mut app);
+    assert!(
+        other.contains("New Test measures the watch in the position the card shows"),
+        "{other}"
+    );
     app.new_take(NewTake::Complication, false);
     let set_up = text(&mut app);
     assert!(

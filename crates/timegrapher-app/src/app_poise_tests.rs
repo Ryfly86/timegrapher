@@ -52,6 +52,13 @@ fn the_intro_names_new_test_then_start_test() {
         !before.contains("Start Test, on the Listen card"),
         "{before}"
     );
+    // Another test set up is not this one: still New Test (Vernon 164).
+    app.new_take(NewTake::Complication, false);
+    let other = draw(&mut app, Pane::DynamicPoise);
+    assert!(
+        other.contains("New Test leads you through the eight upright positions"),
+        "{other}"
+    );
     app.new_take(NewTake::Poise, false);
     let set_up = draw(&mut app, Pane::DynamicPoise);
     assert!(
