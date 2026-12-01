@@ -439,21 +439,18 @@ impl TimegrapherApp {
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         self.microphone_page(ui);
-                        let listening = self
-                            .bench
-                            .recording
-                            .clock_track
-                            .as_ref()
-                            .map(|t| t.device.clone());
+                        let listening = self.listening_kept();
+                        let names = self.kept_row_names();
                         let timing = self.clock_timing();
                         match settings_window::quartz_section(
                             ui,
                             &self.kept_clocks,
-                            listening.as_deref(),
+                            &names,
+                            listening.as_ref(),
                             timing.as_ref(),
                         ) {
-                            Some(settings_window::QuartzAct::Forget(device)) => {
-                                self.forget_ask = Some(device);
+                            Some(settings_window::QuartzAct::Forget(kept)) => {
+                                self.forget_ask = Some(kept);
                             }
                             Some(settings_window::QuartzAct::Keep) => {
                                 self.keep_clock();
@@ -571,14 +568,13 @@ impl TimegrapherApp {
     /// Forget asks first, saying what is lost: the kept clock took 20
     /// minutes or more of listening to measure.
     fn forget_dialog(&mut self, ctx: &egui::Context) {
-        let Some(device) = self.forget_ask.clone() else {
+        let Some(asked) = self.forget_ask.clone() else {
             return;
         };
-        let kept = self
-            .kept_clocks
-            .as_ref()
-            .ok()
-            .and_then(|s| s.get(&device))
+        let store = self.kept_clocks.as_ref().ok();
+        let device = self.kept_row_name(&asked);
+        let kept = store
+            .and_then(|s| s.devices.iter().find(|d| d.input() == asked.input()))
             .cloned();
         let mut choice = None;
         let modal = theme::sheet(egui::Id::new("forget clock")).show(ctx, |ui| {
@@ -616,7 +612,7 @@ impl TimegrapherApp {
         if let Some(go) = dialogs::yes_no(choice, &modal) {
             self.forget_ask = None;
             if go {
-                self.forget_clock(&device);
+                self.forget_clock(&asked);
             }
         }
     }
@@ -722,11 +718,61 @@ impl TimegrapherApp {
         });
     }
 
-    /// Forget the kept clock of `device`: its rates are read on its own
+    /// The input listening, with the clock kept for it in the list as
+    /// last read ([`clockstore::ClockStore::for_input`]).
+    pub(super) fn listening_kept(&self) -> Option<settings_window::Listening> {
+        let input = self.bench.recording.clock_track.as_ref()?.input();
+        let kept = match &self.kept_clocks {
+            Ok(s) => s.for_input(&input, self.has_twin(&input)),
+            Err(_) => clockstore::Kept::None,
+        };
+        Some(settings_window::Listening {
+            kept: kept.clock().cloned(),
+            ambiguous: kept == clockstore::Kept::Ambiguous,
+            input,
+        })
+    }
+
+    /// How Quartz Correction names each kept clock, in the list's order:
+    /// where kept clocks share a name, as the microphone menu names its
+    /// input when that is listed and its label is the menu's only one,
+    /// else by its id or "(by name)" ([`clockstore::ClockStore::label`]).
+    pub(super) fn kept_row_names(&self) -> Vec<String> {
+        let Ok(store) = &self.kept_clocks else {
+            return Vec::new();
+        };
+        let menu = capture::choices(&self.bench.recording.devices);
+        let named = |label: &str| menu.iter().filter(|m| m.label == label).count() == 1;
+        let row = |c: &clockstore::DeviceClock| {
+            let label = store.label(c);
+            let listed =
+                c.id.as_ref()
+                    .and_then(|id| menu.iter().find(|m| &m.id == id));
+            match listed {
+                Some(m) if label != c.device && named(&m.label) => m.label.clone(),
+                _ => label,
+            }
+        };
+        store.devices.iter().map(row).collect()
+    }
+
+    /// How Quartz Correction names the kept clock `kept` (its row's name,
+    /// [`Self::kept_row_names`]), for Forget's question and status line.
+    pub(super) fn kept_row_name(&self, kept: &clockstore::DeviceClock) -> String {
+        let Ok(store) = &self.kept_clocks else {
+            return kept.device.clone();
+        };
+        let at = store.devices.iter().position(|d| d.input() == kept.input());
+        at.and_then(|i| self.kept_row_names().get(i).cloned())
+            .unwrap_or_else(|| store.label(kept))
+    }
+
+    /// Forget the kept clock `kept`: its input's rates are read on its own
     /// clock again, here and for the command line and the MCP server.
-    pub(super) fn forget_clock(&mut self, device: &str) {
+    pub(super) fn forget_clock(&mut self, kept: &clockstore::DeviceClock) {
+        let device = self.kept_row_name(kept);
         let forgot = clockstore::ClockStore::update(|s| {
-            s.remove(device);
+            s.remove_input(kept);
             Ok(())
         });
         match forgot {
@@ -738,7 +784,7 @@ impl TimegrapherApp {
                     .recording
                     .clock
                     .as_ref()
-                    .is_some_and(|c| c.device == device)
+                    .is_some_and(|c| c.input() == kept.input())
                 {
                     self.put_input_clock(None);
                 }
