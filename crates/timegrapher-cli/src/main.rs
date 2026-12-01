@@ -176,9 +176,10 @@ enum Command {
         /// Average Over).
         #[arg(long, default_value_t = timegrapher_core::live::DEFAULT_AVERAGE_S, value_parser = parse_trend_average)]
         trend_average: f64,
-        /// Correct the rate with the clock error stored for this input
-        /// (see `clock`). Without it, the input named in the recording's
-        /// sidecar is used when one is stored.
+        /// Correct the rate with the clock error stored for this input,
+        /// by its name or its id (see `clock list`); a name several stored
+        /// inputs share is refused. Without it, the input named in the
+        /// recording's sidecar is used when one is stored.
         #[arg(long)]
         device: Option<String>,
         /// Correct the rate for a sound card this many ppm fast (negative
@@ -274,7 +275,8 @@ enum Command {
         #[arg(long)]
         clock: Option<PathBuf>,
         /// Without a clock log: correct with the clock error stored for
-        /// this input (see `clock`).
+        /// this input, by its name or its id (see `clock list`); a name
+        /// several stored inputs share is refused.
         #[arg(long)]
         device: Option<String>,
         /// Without a clock log: correct for a sound card this many ppm fast
@@ -900,7 +902,8 @@ enum ClockAction {
     },
     /// Remove an input's stored correction.
     Forget {
-        /// The input, as `devices` names it.
+        /// The input, as `devices` names it, or its id where two inputs
+        /// share a name.
         device: String,
     },
 }
