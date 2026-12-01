@@ -2785,7 +2785,7 @@ fn a_run_too_short_is_not_called_scattered() {
         reason: NoWatchReason::TooShort,
     }];
     assert_eq!(
-        no_watch_hover(Some(&r)),
+        no_watch_hover(&r),
         "No regular beat found (the beats were regular, but no run of them lasted the 10 s \
          a reading needs)."
     );
@@ -2793,7 +2793,8 @@ fn a_run_too_short_is_not_called_scattered() {
     r.caveats = vec![Caveat::NoWatch {
         reason: NoWatchReason::Scatter,
     }];
-    assert!(no_watch_hover(Some(&r)).ends_with(*help::NO_REGULAR_BEAT));
+    let why = NoWatchReason::Scatter.why_text().expect("a reason");
+    assert!(no_watch_hover(&r).ends_with(&why));
     assert!(!beats_were_regular(&r));
 }
 
