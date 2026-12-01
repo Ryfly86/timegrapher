@@ -1218,9 +1218,10 @@ fn the_profile_withholds_while_the_cards_do() {
         egui::CentralPanel::default().show(ctx, |ui| app.sound_pane(ui));
     });
     let drawn = painted_text(&out);
+    let wait = drawn.contains("No Beats Heard") && !drawn.contains("yet");
     assert!(
-        !drawn.contains("Unlock"),
-        "no facts beside the wait: {drawn}"
+        !drawn.contains("Unlock") && wait,
+        "the cards' wait, no facts: {drawn}"
     );
     // Masked there: said as masked, as the strip's hatching says it.
     app.bench.take.masked = vec![(end - 15.0, end + 1.0)];
