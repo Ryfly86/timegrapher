@@ -266,7 +266,7 @@ impl TimegrapherApp {
         }
         let Some(d) = worked.d.as_ref() else {
             ui.label(
-                RichText::new(self.too_few_words())
+                RichText::new(self.too_few_words(short))
                     .small()
                     .color(pal.text_secondary),
             );
@@ -330,16 +330,17 @@ impl TimegrapherApp {
 
     /// What a distribution with too few readings says in its plot's
     /// place: the reading cards' wait while they withhold, in their words
-    /// ([`Self::cards_unheard`]); else, while listening or while the
-    /// readings are still being read ([`Self::dist_readings_current`]),
+    /// ([`Self::cards_unheard`]); else, while listening, or while a plot
+    /// of the readings (not the `short` 2 s values, worked out here and
+    /// now) waits on them being read ([`Self::dist_readings_current`]),
     /// that more are to come; once the sound is over (stopped, or an
     /// opened take) and they are read, that there are too few, as no more
     /// will come (#2123).
-    pub(super) fn too_few_words(&self) -> String {
+    pub(super) fn too_few_words(&self, short: bool) -> String {
         if let Some((wait, _)) = self.cards_unheard() {
             return wait;
         }
-        if self.running() || !self.dist_readings_current() {
+        if self.running() || (!short && !self.dist_readings_current()) {
             TOO_FEW_YET.to_string()
         } else {
             TOO_FEW.to_string()
@@ -356,16 +357,15 @@ impl TimegrapherApp {
         }
     }
 
-    /// Whether the pane's readings are read for the take as it now is:
-    /// the trend current, no job reading them again, and the readings
-    /// kept for this [`DistKey`]. Until then more may come (Trevor 189 on
-    /// #2782).
+    /// Whether the pane's readings are read for the take as it now is: no
+    /// job reading them again, and the readings kept for this [`DistKey`].
+    /// Until then more may come (Trevor 189 on #2782). The trend needn't be
+    /// asked: its key (revision, Average Over) is part of the `DistKey`,
+    /// and readings are read only while the trend is current.
     fn dist_readings_current(&self) -> bool {
         let key = self.dist_key();
         let results = &self.bench.results;
-        self.trend_current()
-            && results.dist_job.is_none()
-            && results.dist_readings.as_ref().is_some_and(|d| d.key == key)
+        results.dist_job.is_none() && results.dist_readings.as_ref().is_some_and(|d| d.key == key)
     }
 
     /// `reading`'s plot, worked out again only when what it rests on
@@ -1487,7 +1487,7 @@ mod wait_tests {
         app.update_dist_readings(None);
         let (title, _) = app.cards_unheard().expect("the cards wait");
         assert_eq!(title, "No Beats Heard");
-        assert_eq!(app.too_few_words(), title);
+        assert_eq!(app.too_few_words(false), title);
         let ctx = themed();
         let mut drawn = String::new();
         for _ in 0..3 {
@@ -1504,13 +1504,13 @@ mod wait_tests {
         app.update_dist_readings(None);
         assert_eq!(app.cards_unheard(), None);
         assert!(app.dist_readings_current());
-        assert_eq!(app.too_few_words(), "Not enough readings");
+        assert_eq!(app.too_few_words(false), "Not enough readings");
         // Listening: more are to come.
         let base = std::env::temp_dir().join(format!("tg-dist-yet-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&base);
         let _tx = tests::queued_capture(&mut app, &base);
         assert!(app.running());
-        assert_eq!(app.too_few_words(), "Not enough readings yet");
+        assert_eq!(app.too_few_words(false), "Not enough readings yet");
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -1536,7 +1536,7 @@ mod wait_tests {
         app.bench.take.average_s = 20.0;
         assert!(!app.trend_current() && !app.running());
         assert_eq!(app.cards_unheard(), None, "figures on the cards");
-        assert_eq!(app.too_few_words(), "Not enough readings yet");
+        assert_eq!(app.too_few_words(false), "Not enough readings yet");
         let drawn = draw(&mut app);
         assert!(drawn.contains("Not enough readings yet"), "{drawn}");
         let finals = drawn.matches("Not enough readings").count();
@@ -1546,6 +1546,50 @@ mod wait_tests {
         app.update_dist_readings(None);
         assert!(app.dist_readings_current());
         assert!(!draw(&mut app).contains("Not enough readings"));
+    }
+
+    /// Each part of the readings being current, alone: a job reading them
+    /// again, or readings kept for another Average Over, means more may
+    /// come; the 2 s values, worked out here and now, never wait on them,
+    /// so a stopped take with too few 2 s stretches says the final form
+    /// (Trevor 189 on #2782).
+    #[test]
+    fn distributions_wait_on_each_part_of_their_readings_and_only_for_them() {
+        let mut app = synthetic(122.0, 5.0);
+        app.update_dist_readings(None);
+        assert!(app.dist_readings_current());
+        // A job pending over readings at the current key.
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let key = app.dist_key();
+        app.bench.results.dist_job = Some(DistRead {
+            key,
+            upto_s: 0.0,
+            got: rx,
+        });
+        assert_eq!(app.too_few_words(false), "Not enough readings yet");
+        app.bench.results.dist_job = None;
+        // Readings at an old Average Over, the trend read again.
+        app.bench.take.average_s = 20.0;
+        app.refresh_trend();
+        assert!(app.trend_current() && app.bench.results.dist_job.is_none());
+        assert_eq!(app.too_few_words(false), "Not enough readings yet");
+        // The 2 s values don't wait on the readings.
+        assert_eq!(app.too_few_words(true), "Not enough readings");
+        // Drawn: 2 s view, stopped, too few stretches outside a mask.
+        let mut app = synthetic(20.0, 5.0);
+        app.bench.panes_view.hist_readings = false;
+        app.bench.take.masked = vec![(0.0, 15.0)];
+        assert_eq!(app.cards_unheard(), None, "figures on the cards");
+        let ctx = themed();
+        let mut drawn = String::new();
+        for _ in 0..3 {
+            let out = ctx.run(screen(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.distributions_pane(ui));
+            });
+            drawn = painted_text(&out);
+        }
+        assert!(drawn.contains("Not enough readings"), "{drawn}");
+        assert!(!drawn.contains("yet"), "{drawn}");
     }
 
     /// A Profile side with no facts says "yet" only while listening at the
