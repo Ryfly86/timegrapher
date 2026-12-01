@@ -900,6 +900,10 @@ listening's, the line at the top of the pane says "These are the figures heard w
 listening: the take was saved without its sound, so it couldn't be
 analysed again. Opened again, the take may read slightly differently.",
 and its file says `listened: true` too.
+A test stopped before any position was measured has nothing to read
+again: whatever comes of the read, that line says "The test was stopped
+before any position was measured." ("The test was stopped before
+anything was measured." for a Complication Test; #2147).
 
 The take also keeps the test's marks in `test-marks.json` (format
 `timegrapher.test-marks/1`; #1957): `format`, `test` (`positions`,
