@@ -138,6 +138,7 @@ impl TimegrapherApp {
         let Some(o) = self.bench.recording.opening_input.take() else {
             return;
         };
+        self.bench.test.ready_while_opening = None;
         if self.message.as_ref().is_some_and(|m| m.0 == OPENING_TEXT) {
             self.message = None;
         }
@@ -151,8 +152,20 @@ impl TimegrapherApp {
         }
     }
 
+    /// Stop pressed while the input opens: let the opening go, and set up
+    /// again the test whose Start Test waited on it, as before the press
+    /// (#2735).
+    pub(in crate::app) fn stop_opening(&mut self) {
+        let ready = self.bench.test.ready_while_opening.take();
+        self.drop_opening();
+        if ready.is_some() {
+            self.bench.test.test_ready = ready;
+        }
+    }
+
     /// Let go of the input being opened, and of what waits on it.
     pub(in crate::app) fn drop_opening(&mut self) {
+        self.bench.test.ready_while_opening = None;
         if self.bench.recording.opening_input.take().is_some() {
             if self.message.as_ref().is_some_and(|m| m.0 == OPENING_TEXT) {
                 self.message = None;
@@ -385,6 +398,120 @@ mod tests {
         assert!(!app.running());
         assert!(!ran.load(Ordering::SeqCst));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Listen's one button, as drawn, clicked.
+    fn click_listen(app: &mut TimegrapherApp) {
+        let ctx = crate::app::tests::themed();
+        let at = egui::pos2(8.0 + LISTEN_BUTTON / 2.0, 8.0 + LISTEN_BUTTON / 2.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let frames = [
+            Vec::new(),
+            Vec::new(),
+            vec![egui::Event::PointerMoved(at), button(true), button(false)],
+        ];
+        for events in frames {
+            let input = egui::RawInput {
+                events,
+                ..crate::app::tests::screen()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.listen_buttons(ui, false));
+            });
+        }
+    }
+
+    /// However long the input takes to open, Listen's button is Stop, and
+    /// pressing it lets the opening go: what waited on it never goes
+    /// ahead, and Listen is offered again (#2735).
+    #[test]
+    fn stop_lets_an_opening_go_however_long_it_takes() {
+        let (mut app, tx) = opening_app();
+        let ran = Arc::new(AtomicBool::new(false));
+        let seen = ran.clone();
+        app.when_opened(move |_| seen.store(true, Ordering::SeqCst));
+        let ctx = crate::app::tests::themed();
+        let at = egui::pos2(8.0 + LISTEN_BUTTON / 2.0, 8.0 + LISTEN_BUTTON / 2.0);
+        let pass = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..crate::app::tests::screen()
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.listen_buttons(ui, false));
+            });
+            crate::app::tests::painted_text(&out)
+        };
+        for _ in 0..2 {
+            pass(&mut app, Vec::new());
+        }
+        assert!(app.opening_input());
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        pass(
+            &mut app,
+            vec![egui::Event::PointerMoved(at), button(true), button(false)],
+        );
+        assert!(!app.opening_input(), "Stop let the opening go");
+        assert_eq!(app.message, None, "the opening line goes with it");
+        let dir = base("stop-button");
+        let (c, _audio) = quiet_input(&dir);
+        assert!(tx.send(Ok(c)).is_err(), "nothing waits for it");
+        app.poll();
+        assert!(!app.running());
+        assert!(!ran.load(Ordering::SeqCst));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Stop while a test's Start Test waits on the input opening sets the
+    /// test up again: Start Test is offered once more, as before the
+    /// press (#2735, Hugh 95).
+    #[test]
+    fn stop_while_a_tests_opening_sets_the_test_up_again() {
+        for kind in [NewTake::Positions, NewTake::Poise] {
+            let (mut app, tx) = opening_app();
+            app.bench.test.test_ready = Some(kind);
+            app.start_ready_test();
+            assert_eq!(app.bench.test.test_ready, None, "{kind:?} started");
+            assert!(app.opening_input());
+            // Stop, as drawn while the input opens (Trevor 187).
+            click_listen(&mut app);
+            assert!(!app.opening_input());
+            assert!(tx.send(Err("late".into())).is_err(), "let go");
+            assert_eq!(app.ready_test(), Some(kind));
+        }
+        // Once the opening has answered, a later Stop sets nothing up.
+        let (mut app, tx) = opening_app();
+        app.bench.test.test_ready = Some(NewTake::Positions);
+        app.start_ready_test();
+        tx.send(Err("no".into())).unwrap();
+        app.poll();
+        assert_eq!(app.bench.test.ready_while_opening, None);
+        // Nor once the opening was let go another way (File > Open): a
+        // later Listen's Stop brings no test back (Trevor 187).
+        let (mut app, _tx) = opening_app();
+        app.bench.test.test_ready = Some(NewTake::Positions);
+        app.start_ready_test();
+        app.drop_opening();
+        let (_tx2, rx) = channel::<Answer>();
+        app.put_opening(Opening {
+            device: None,
+            away: Away::on(rx),
+            open_for: OpenFor::Start(clockstore::ClockStore::default()),
+            then: Vec::new(),
+        });
+        click_listen(&mut app);
+        assert!(!app.opening_input());
+        assert_eq!(app.bench.test.test_ready, None, "no test comes back");
     }
 
     /// The session on show can't be kept as its analysis while the next
