@@ -217,16 +217,27 @@ mod tests {
             full_steps: 0,
         };
         assert_eq!(read(wide).unwrap_err(), want);
-        // Readings enough, in one step fewer than needed: too still.
-        let narrow = steps(ISO_MIN_BINS - 1, 2 * ISO_MIN_READINGS);
-        assert!(narrow.len() >= need);
+        // Readings enough across exactly the steps needed, too few in
+        // one of them: too short, not too still (Vernon 165).
+        let mut three: Vec<f64> = steps(ISO_MIN_BINS - 1, 2 * ISO_MIN_READINGS);
+        three.extend([220.5 + ISO_BIN_DEG * (ISO_MIN_BINS - 1) as f64; 5]);
+        let want = IsoShort::Short {
+            readings: three.len(),
+            full_steps: ISO_MIN_BINS - 1,
+        };
+        assert_eq!(read(three).unwrap_err(), want);
+        // Exactly the readings needed, in one step fewer than needed: too
+        // still, with the amplitude's 2% to 98% span as the bins read it.
+        let narrow = steps(ISO_MIN_BINS - 1, need / (ISO_MIN_BINS - 1));
+        assert_eq!(narrow.len(), need);
+        let mut sorted = narrow.clone();
+        sorted.sort_by(f64::total_cmp);
+        let span = (quantile(&sorted, 0.02), quantile(&sorted, 0.98));
         let IsoShort::Still { from_deg, to_deg } = read(narrow).unwrap_err() else {
             panic!("not still");
         };
-        assert!(
-            from_deg >= 220.0 && to_deg < 224.0,
-            "{from_deg} to {to_deg}"
-        );
+        assert_eq!((from_deg, to_deg), span);
+        assert!(from_deg < to_deg, "{from_deg} to {to_deg}");
         // Too few readings in too few steps reads as too short: the gate on
         // the readings comes first.
         let few = steps(ISO_MIN_BINS - 1, ISO_MIN_READINGS);
