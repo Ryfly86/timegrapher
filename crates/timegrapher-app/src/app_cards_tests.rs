@@ -2184,6 +2184,16 @@ fn the_strip_no_watch_card_explains_its_own_reason() {
     assert!(app.session.paused() && !app.running());
     let (_, below, _) = card(&app, NoWatchReason::NoBeatSound);
     assert_eq!(below, no_watch_below(false));
+    // Listening: the sound so far, as more can come.
+    let base = std::env::temp_dir().join(format!("tg-no-watch-card-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&base);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "listening".into());
+    let _tx = super::tests::queued_capture(&mut app, &base);
+    assert!(app.running());
+    let (_, below, _) = card(&app, NoWatchReason::NoBeatSound);
+    assert_eq!(below, no_watch_below(true));
+    let _ = std::fs::remove_dir_all(base);
 }
 
 /// An opened recording whose beats scatter like noise (#2119): the
