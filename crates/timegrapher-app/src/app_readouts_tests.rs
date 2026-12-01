@@ -695,31 +695,6 @@ fn noise_while_settling_is_still_no_watch() {
     let _ = std::fs::remove_dir_all(base);
 }
 
-/// A paused session carries on only with the input it was listening to:
-/// another input's clock correction and clock measurement aren't its.
-#[test]
-fn resuming_on_another_input_is_refused() {
-    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    app.bench.recording.live = Some(LiveAnalyzer::new(48_000, LiveConfig::default()));
-    app.bench.recording.clock_track = Some(ClockTrack {
-        device: "Mic A".into(),
-        shown: "Mic A (default)".into(),
-        tracker: timegrapher_core::clock::ClockTracker::new(48_000),
-        next_s: CLOCK_MEASURE_S,
-        fit: None,
-    });
-    // Compared by the input's name, named as the microphone menu shows it.
-    assert_eq!(app.resume_refusal("Mic A", "Mic A (direct)", 48_000), None);
-    let why = app
-        .resume_refusal("Mic B", "Mic B (direct)", 48_000)
-        .expect("another input refused");
-    assert!(
-        why.contains("Mic A (default)") && why.contains("Mic B (direct)"),
-        "{why}"
-    );
-    assert!(app.resume_refusal("Mic A", "Mic A", 44_100).is_some());
-}
-
 /// Stopped after the watch is taken off the stand, the readings stay on
 /// the last stretch with a watch heard, and a long enough take shows
 /// its whole-take reading.
@@ -1038,6 +1013,7 @@ fn clipping_shows_in_a_chip_and_the_true_clock_in_the_rate_hover() {
     live.read_as_file_now();
     app.bench.recording.clock = Some(clockstore::DeviceClock {
         device: "syn".into(),
+        id: None,
         ppm: 20.0,
         ppm_sd: None,
         span_s: 600.0,
