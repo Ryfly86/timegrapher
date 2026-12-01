@@ -2113,27 +2113,78 @@ fn trace_colours_painted(app: &TimegrapherApp, ctx: &egui::Context) -> (String, 
     (painted_text(&out), traced)
 }
 
-/// No regular beat because the beats' sound shows no unlock or drop
-/// (#2119): the cards' hover explains that reason, not the timing
-/// scatter, which is another verdict.
-#[test]
-fn a_no_watch_hover_explains_its_own_reason() {
-    use super::readouts::no_watch_hover;
+/// A reading heard as no watch for `reason`: beats found (a beat rate,
+/// beats used), none a watch's.
+fn no_watch_reading(
+    reason: timegrapher_core::measure::NoWatchReason,
+) -> timegrapher_core::live::LiveReading {
     use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
-    use timegrapher_core::measure::{Caveat, NoWatchReason};
     let mut r = LiveAnalyzer::new(48_000, LiveConfig::default()).reading(2.0);
-    r.caveats = vec![Caveat::NoWatch {
-        reason: NoWatchReason::NoBeatSound,
-    }];
+    r.bph = Some(28_800);
+    r.beats_used = 80;
+    r.watch_heard = false;
+    r.finding_beat = false;
+    r.jitter_us = Some(900.0);
+    r.caveats = vec![timegrapher_core::measure::Caveat::NoWatch { reason }];
+    r
+}
+
+/// No regular beat because the beats' sound shows no unlock or drop
+/// (#2119): the cards' hover, as the cards take it, explains that reason,
+/// not the timing scatter, which is another verdict.
+#[test]
+fn the_cards_no_watch_hover_explains_its_own_reason() {
+    use timegrapher_core::measure::{NoWatchReason, NO_WATCH_TITLE};
+    let app = TimegrapherApp::with_devices(Vec::new(), None);
+    let r = no_watch_reading(NoWatchReason::NoBeatSound);
     let why = NoWatchReason::NoBeatSound.why_text().expect("a reason");
+    let (_, heard, unheard) = app.cards_state(Some(r));
+    assert!(!heard);
     assert_eq!(
-        no_watch_hover(Some(&r)),
-        format!(
-            "No regular beat found (neither the Tick's nor the Tock's sound shows an unlock \
-             or a drop).\n\n{why}"
-        )
+        unheard,
+        Some((
+            NO_WATCH_TITLE.to_string(),
+            format!(
+                "No regular beat found (neither the Tick's nor the Tock's sound shows an \
+                 unlock or a drop).\n\n{why}"
+            )
+        ))
     );
-    assert!(!no_watch_hover(Some(&r)).contains("scatter"));
+}
+
+/// The strip's no-watch card (#2119): its hover explains its own line's
+/// reason, none for a run too short, whose line says it all (Hugh on
+/// #2311); under it, a stopped take speaks of the whole take, and a
+/// paused one, which can carry on, of the sound so far (Trevor 188 on
+/// #2776).
+#[test]
+fn the_strip_no_watch_card_explains_its_own_reason() {
+    use super::readouts::no_watch_below;
+    use timegrapher_core::measure::NoWatchReason;
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let card = |app: &TimegrapherApp, reason| app.no_watch_words(Some(&no_watch_reading(reason)));
+    let (line, below, hover) = card(&app, NoWatchReason::NoBeatSound);
+    assert_eq!(
+        line,
+        "No regular beat found (neither the Tick's nor the Tock's sound shows an unlock or \
+         a drop)"
+    );
+    assert_eq!(below, no_watch_below(false));
+    assert_eq!(hover, NoWatchReason::NoBeatSound.why_text());
+    assert!(hover.is_some());
+    let (_, _, hover) = card(&app, NoWatchReason::Scatter);
+    assert_eq!(hover, NoWatchReason::Scatter.why_text());
+    let (line, _, hover) = card(&app, NoWatchReason::TooShort);
+    assert!(line.contains("no run of them lasted"), "{line}");
+    assert_eq!(hover, None);
+    app.session.listen();
+    app.session
+        .pause(0.0)
+        .expect("a listening take pauses")
+        .expect("no recorder to close");
+    assert!(app.session.paused() && !app.running());
+    let (_, below, _) = card(&app, NoWatchReason::NoBeatSound);
+    assert_eq!(below, no_watch_below(true));
 }
 
 /// An opened recording whose beats scatter like noise (#2119): the
