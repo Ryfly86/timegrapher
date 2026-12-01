@@ -1546,21 +1546,24 @@ impl TimegrapherApp {
         })
     }
 
+    /// The microphone's clock as timed, as Keep stores it: for the input's
+    /// endpoint id and name (#2406).
+    pub(super) fn clock_to_keep(&self) -> Option<clockstore::DeviceClock> {
+        let (fit, t) = (
+            self.clock_measured()?,
+            self.bench.recording.clock_track.as_ref()?,
+        );
+        let now = timegrapher_core::recorder::utc(std::time::SystemTime::now());
+        let d = clockstore::DeviceClock::from_fit(&t.device, fit, now, "measure");
+        Some(d.with_id(t.id.clone()))
+    }
+
     /// Keep the microphone's clock as timed: corrected rates from now on,
     /// for the command line and the MCP server too.
     pub(super) fn keep_clock(&mut self) {
-        let (Some(fit), Some(t)) = (
-            self.clock_measured(),
-            self.bench.recording.clock_track.as_ref(),
-        ) else {
+        let Some(d) = self.clock_to_keep() else {
             return;
         };
-        let d = clockstore::DeviceClock::from_fit(
-            &t.device,
-            fit,
-            timegrapher_core::recorder::utc(std::time::SystemTime::now()),
-            "measure",
-        );
         let saved = clockstore::ClockStore::update(|s| {
             s.set(d.clone());
             Ok(())
