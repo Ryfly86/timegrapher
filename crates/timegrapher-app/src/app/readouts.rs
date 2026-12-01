@@ -2110,8 +2110,10 @@ impl TimegrapherApp {
     /// it and the line's hover. A stretch with no beat at all says the
     /// cards' wait. Otherwise the hover explains the line's own reason
     /// (#2119), and the line under it speaks of the whole take once it is
-    /// over, never "so far"; a paused take can still carry on, so it keeps
-    /// the listening line (Trevor 188 on #2776).
+    /// over, never "so far". A microphone take stopped is left paused
+    /// (`stop` pauses it, and the Listen card says "Stopped"), so only
+    /// listening keeps the listening line; a guided test's Pause keeps
+    /// listening (Walter 117 on #2776).
     pub(super) fn no_watch_words(
         &self,
         reading: Option<&LiveReading>,
@@ -2123,9 +2125,8 @@ impl TimegrapherApp {
             || timegrapher_core::beats::no_regular_beat_text(None, None),
             no_regular_beat,
         );
-        let going_on = self.running() || self.session.paused();
         let hover = reading.and_then(no_watch_why);
-        (line, no_watch_below(going_on).to_string(), hover)
+        (line, no_watch_below(self.running()).to_string(), hover)
     }
 
     /// Recording chosen while a stopped microphone session is in hand: the

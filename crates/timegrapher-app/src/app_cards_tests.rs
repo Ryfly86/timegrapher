@@ -2154,9 +2154,8 @@ fn the_cards_no_watch_hover_explains_its_own_reason() {
 
 /// The strip's no-watch card (#2119): its hover explains its own line's
 /// reason, none for a run too short, whose line says it all (Hugh on
-/// #2311); under it, a stopped take speaks of the whole take, and a
-/// paused one, which can carry on, of the sound so far (Trevor 188 on
-/// #2776).
+/// #2311); under it, a stopped take speaks of the whole take, a
+/// microphone take too, which Stop leaves paused (Walter 117 on #2776).
 #[test]
 fn the_strip_no_watch_card_explains_its_own_reason() {
     use super::readouts::no_watch_below;
@@ -2180,11 +2179,11 @@ fn the_strip_no_watch_card_explains_its_own_reason() {
     app.session.listen();
     app.session
         .pause(0.0)
-        .expect("a listening take pauses")
+        .expect("a listening take stops as a pause")
         .expect("no recorder to close");
     assert!(app.session.paused() && !app.running());
     let (_, below, _) = card(&app, NoWatchReason::NoBeatSound);
-    assert_eq!(below, no_watch_below(true));
+    assert_eq!(below, no_watch_below(false));
 }
 
 /// An opened recording whose beats scatter like noise (#2119): the
