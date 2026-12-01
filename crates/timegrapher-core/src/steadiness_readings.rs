@@ -115,9 +115,9 @@ pub enum IsoShort {
 /// with readings enough and an amplitude across fewer than
 /// [`ISO_MIN_BINS`] steps, more readings would fill no more steps.
 pub(super) fn short_of(readings: usize, full_steps: usize, lo: f64, hi: f64) -> IsoShort {
-    let spanned = (hi / ISO_BIN_DEG).floor() - (lo / ISO_BIN_DEG).floor() + 1.0;
+    let spanned = amplitude_steps(lo, hi).count();
     let enough = readings >= ISO_MIN_BINS * ISO_MIN_READINGS;
-    if enough && spanned < ISO_MIN_BINS as f64 {
+    if enough && spanned < ISO_MIN_BINS {
         IsoShort::Still {
             from_deg: lo,
             to_deg: hi,

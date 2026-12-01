@@ -2691,6 +2691,13 @@ pub const ISO_BIN_DEG: f64 = 2.0;
 pub const ISO_MIN_READINGS: usize = 10;
 pub const ISO_MIN_BINS: usize = 3;
 
+/// The indices of the [`ISO_BIN_DEG`] steps of amplitude from `lo` to
+/// `hi`: step `b` spans `b` to `b + 1` times [`ISO_BIN_DEG`]. One grid
+/// for the curve's bins and for why there is none (#2769).
+pub(super) fn amplitude_steps(lo: f64, hi: f64) -> std::ops::RangeInclusive<i64> {
+    (lo / ISO_BIN_DEG).floor() as i64..=(hi / ISO_BIN_DEG).floor() as i64
+}
+
 /// The 2° bins of `(amplitude, rate, hours from the take's start)` from
 /// `lo` to `hi` that hold at least [`ISO_MIN_READINGS`] readings, each
 /// with its hours since full wind when `wind_h` was given.
@@ -2701,9 +2708,7 @@ fn amplitude_bins(
     wind_h: Option<f64>,
 ) -> Vec<AmplitudeBin> {
     let mut bins: Vec<AmplitudeBin> = Vec::new();
-    let first = (lo / ISO_BIN_DEG).floor() as i64;
-    let last = (hi / ISO_BIN_DEG).floor() as i64;
-    for b in first..=last {
+    for b in amplitude_steps(lo, hi) {
         let (a0, a1) = (b as f64 * ISO_BIN_DEG, (b + 1) as f64 * ISO_BIN_DEG);
         let inbin: Vec<&(f64, f64, f64)> = pairs.iter().filter(|p| p.0 >= a0 && p.0 < a1).collect();
         if inbin.len() < ISO_MIN_READINGS {
