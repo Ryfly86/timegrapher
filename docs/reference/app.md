@@ -655,7 +655,7 @@ is measured from them; the readings and charts appear once a regular
 beat is found. With nothing heard at all, one card says so in the
 strip's place. With beats heard but no faint dots to draw, that card
 gives the no-regular-beat sentence, with its reason's hover as on the
-cards: while listening it
+cards: while listening or paused it
 says the readings and charts appear once a regular beat is found; once
 stopped or opened, that no regular beat was found anywhere in the
 take (#2119).
