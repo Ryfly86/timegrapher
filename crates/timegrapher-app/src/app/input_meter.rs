@@ -61,6 +61,14 @@ pub(super) struct GainDone {
     pub(super) state: Option<GainState>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// While a test sets this, a level read doesn't answer until the test
+    /// sends on the sender kept here.
+    pub(super) static HELD: std::cell::RefCell<Option<Vec<std::sync::mpsc::Sender<GainDone>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Set the level of `gain` to `set` (from 0 to 1) when asked, then read
 /// it, on a thread of its own (#2736). In tests, as on a computer whose
 /// level can't be reached: the app's own tests never reach the sound
@@ -74,6 +82,17 @@ pub(super) fn gain_away(gain: InputGain, set: Option<f64>) -> Away<GainDone> {
     #[cfg(test)]
     {
         let _ = gain;
+        // A test holding reads: they answer when it sends.
+        let held = HELD.with_borrow_mut(|h| {
+            h.as_mut().map(|senders| {
+                let (tx, rx) = std::sync::mpsc::channel();
+                senders.push(tx);
+                Away::on(rx)
+            })
+        });
+        if let Some(away) = held {
+            return away;
+        }
         Away::answered(GainDone {
             set: set.map(|_| Err("no sound system in tests".into())),
             state: None,
@@ -311,5 +330,51 @@ mod tests {
             app.bench.recording.meter.gain_error.is_some(),
             "a set was asked"
         );
+    }
+
+    /// A read that answers with no level shows none: the last level isn't
+    /// kept as if it were still the input's (Trevor 187).
+    #[test]
+    fn a_read_with_no_level_shows_none() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let (tx, rx) = channel();
+        let meter = &mut app.bench.recording.meter;
+        meter.gain_state = Some(GainState {
+            level: 0.55,
+            text: "55%".into(),
+            agc: None,
+        });
+        meter.gain_reading = Some(Away::on(rx));
+        tx.send(GainDone {
+            set: None,
+            state: None,
+        })
+        .unwrap();
+        app.take_level();
+        assert_eq!(app.bench.recording.meter.gain_state, None);
+    }
+
+    /// Another input's level control picked: the last control's level
+    /// isn't shown while the new one's is read (Trevor 187).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn another_controls_level_is_not_shown_while_read() {
+        HELD.with_borrow_mut(|h| *h = Some(Vec::new()));
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.bench.recording.device = Some("hw:CARD=B,DEV=0".into());
+        let meter = &mut app.bench.recording.meter;
+        meter.gain_device = Some("hw:CARD=A,DEV=0".into());
+        meter.gain = Some(InputGain::Alsa { card: "A".into() });
+        meter.gain_state = Some(GainState {
+            level: 0.55,
+            text: "55%".into(),
+            agc: None,
+        });
+        app.refresh_gain();
+        let meter = &app.bench.recording.meter;
+        assert_eq!(meter.gain, Some(InputGain::Alsa { card: "B".into() }));
+        assert!(app.reading_level(), "B's level is being read");
+        assert_eq!(meter.gain_state, None, "A's level isn't B's");
+        HELD.with_borrow_mut(|h| *h = None);
     }
 }
