@@ -898,6 +898,10 @@ listening's, the line at the top of the pane says "These are the figures heard w
 listening: the take was saved without its sound, so it couldn't be
 analysed again. Opened again, the take may read slightly differently.",
 and its file says `listened: true` too.
+A test stopped before any position was measured has nothing to read
+again: whatever comes of the read, that line says "The test was stopped
+before any position was measured." ("The test was stopped before
+anything was measured." for a Complication Test; #2147).
 
 The take also keeps the test's marks in `test-marks.json` (format
 `timegrapher.test-marks/1`; #1957): `format`, `test` (`positions`,
@@ -1955,7 +1959,10 @@ public test corpus. The zip holds the excerpt and `analyze --json` of it
 `results/app.json`, the log and crash records from the last week and the
 stored clock corrections, with the home folder, user name and host name
 removed. Saving opens the zip's folder and the matching GitHub form; the app
-sends nothing itself.
+sends nothing itself. While **Move Watches…** moves the folder a take is in,
+the window reads none of its sound and says so where the waveform goes (a
+waveform already shown stays); once the move ends, the window reads and saves
+the take where it went (#2763, #2764).
 
 **Appearance.** In Settings, under General: Auto follows the desktop's
 light or dark setting; Light and Dark override it.
